@@ -53,7 +53,7 @@ index 69307b7..32d179f 100644
          if (event.keyCode == KeyEvent.KEYCODE_MENU) {
              if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && calendarReminders.onMenuKey()) {
 diff --git a/app/src/main/java/com/nuvio/tv/ui/v2/navigation/V2TopNavigation.kt b/app/src/main/java/com/nuvio/tv/ui/v2/navigation/V2TopNavigation.kt
-index b771237..48a2cc4 100644
+index b771237..7454627 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/v2/navigation/V2TopNavigation.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/v2/navigation/V2TopNavigation.kt
 @@ -1,6 +1,12 @@
@@ -101,7 +101,7 @@ index b771237..48a2cc4 100644
  import androidx.compose.ui.focus.FocusRequester
  import androidx.compose.ui.focus.focusProperties
  import androidx.compose.ui.focus.focusRequester
-@@ -55,6 +72,17 @@ import com.nuvio.tv.ui.v2.components.NuvioAvatar
+@@ -55,6 +72,19 @@ import com.nuvio.tv.ui.v2.components.NuvioAvatar
  import com.nuvio.tv.ui.v2.components.NuvioGlassSurface
  
  val LocalV2TopChrome = staticCompositionLocalOf { false }
@@ -115,11 +115,13 @@ index b771237..48a2cc4 100644
 +private val MOD_NAV_AVATAR_SIZE = 20.dp
 +// Nuvio Mod: how long after an Up press focus arriving in the menu counts as "entered with Up".
 +private const val MOD_MENU_UP_WINDOW_MS = 500L
++/** Nuvio Mod: after coming back from a page, how long focus landing on the bar by itself is sent back to Home's poster. */
++private const val MOD_BACK_FROM_PAGE_WINDOW_MS = 1500L
 +
  
  /** Alternative chrome around the same navigation controller and destination graph. */
  @Composable
-@@ -71,13 +99,39 @@ fun V2TopNavigation(
+@@ -71,18 +101,70 @@ fun V2TopNavigation(
      onExit: () -> Unit
  ) {
      val visible = currentRoute in rootRoutes
@@ -136,6 +138,19 @@ index b771237..48a2cc4 100644
 +    val modUpJustPressed = { android.os.SystemClock.uptimeMillis() - modLastUpMs < MOD_MENU_UP_WINDOW_MS }
 +    val modMenuCanFocus = { !modOnDetail || modBarEnterable || modUpJustPressed() }
      val contentFocus = remember { FocusRequester() }
++    // Nuvio Mod: just back from a page (Back while it was still opening): the focused button left with the page and
++    // focus fell on the first thing there, the bar (traced). Focus landing here by itself then goes back to Home's
++    // poster (the content restores its last focus), retried while Home is still settling.
++    var modBackFromPageMs by remember { mutableStateOf(0L) }
++    var modPrevRoute by remember { mutableStateOf(currentRoute) }
++    if (currentRoute != modPrevRoute) {
++        if (modPrevRoute?.startsWith("detail/") == true && currentRoute in rootRoutes) modBackFromPageMs = android.os.SystemClock.uptimeMillis()
++        modPrevRoute = currentRoute
++    }
++    var modBackToBar by remember { mutableStateOf(false) } // Back on Home sends focus to the bar on purpose
++    var modRedirect by remember { mutableStateOf(0) }
++    var modRedirecting by remember { mutableStateOf(false) } // the bar stays hidden meanwhile (no flash)
++    val modJustBack = { android.os.SystemClock.uptimeMillis() - modBackFromPageMs < MOD_BACK_FROM_PAGE_WINDOW_MS }
 +    // Nuvio Mod: the bar uses the original Nuvio frosted glass (blurred page behind a dark tint).
 +    val navHazeState = remember { HazeState() }
      val routes = items.map { it.route }
@@ -145,7 +160,7 @@ index b771237..48a2cc4 100644
      var returnToContent by remember { mutableStateOf(false) }
 +    // Nuvio Mod: the bar only shows while the remote is in it (press Up to bring it in).
 +    val navBarAlpha = androidx.compose.animation.core.animateFloatAsState(
-+        targetValue = if (navFocused && (!modOnDetail || modBarEnterable)) 1f else 0f,
++        targetValue = if (navFocused && !modRedirecting && (!modOnDetail || modBarEnterable)) 1f else 0f, // Nuvio Mod: not while focus is handed back
 +        animationSpec = androidx.compose.animation.core.tween(durationMillis = 140),
 +        label = "modTopBarAlpha"
 +    )
@@ -159,7 +174,25 @@ index b771237..48a2cc4 100644
  
      // Destination BackHandlers are composed later and retain priority for sheets/settings.
      BackHandler(enabled = visible) {
-@@ -91,46 +145,88 @@ fun V2TopNavigation(
++        if (!navFocused) modBackToBar = true // Nuvio Mod: on purpose
+         if (navFocused) onExit() else entryFocus.requestFocus()
+     }
++    LaunchedEffect(modRedirect) { // Nuvio Mod: give focus back to the poster until it takes it (at most ~0.5 s)
++        if (modRedirect == 0) return@LaunchedEffect
++        try {
++            repeat(30) {
++                if (!navFocused) return@LaunchedEffect
++                contentFocus.requestFocus()
++                withFrameNanos { }
++            }
++        } finally {
++            modRedirecting = false
++        }
++    }
+     LaunchedEffect(returnToContent, currentRoute) {
+         if (returnToContent) {
+             repeat(2) { withFrameNanos { } }
+@@ -91,46 +173,90 @@ fun V2TopNavigation(
          }
      }
      Box(Modifier.fillMaxSize()) {
@@ -216,8 +249,10 @@ index b771237..48a2cc4 100644
 +                // Nuvio Mod: same 3dp gap on every side, so the item pills sit evenly inside the bar.
 +                Row(Modifier.padding(3.dp)
 +                    .onFocusChanged {
++                        val gained = it.hasFocus && !navFocused
 +                        navFocused = it.hasFocus
-+                        if (!it.hasFocus) modBarEnterable = false
++                        if (!it.hasFocus) { modBarEnterable = false; modBackToBar = false }
++                        else if (gained && !modOnDetail && modJustBack() && !modUpJustPressed() && !modBackToBar) { modRedirecting = true; modRedirect++ } // Nuvio Mod: landed here by itself
 +                        else if (modOnDetail && !modBarEnterable) {
 +                            // Nuvio Mod: on the details page, focus that arrives right after Up enters the menu;
 +                            // focus that lands here by itself (page opening) goes back to the page.
@@ -269,7 +304,7 @@ index b771237..48a2cc4 100644
                                      contentColor = if (isSelected) Color.White else NuvioTheme.colors.TextSecondary,
                                      focusedContentColor = Color.White)) {
                                  when {
-@@ -143,21 +239,24 @@ fun V2TopNavigation(
+@@ -143,21 +269,24 @@ fun V2TopNavigation(
                          }
                      }
                      if (profile != null) {

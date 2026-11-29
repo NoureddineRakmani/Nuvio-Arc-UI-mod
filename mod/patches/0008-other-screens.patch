@@ -34,6 +34,464 @@ index 0000000..96f14e1
 +# Nuvio Mod: Android pre-compiles ALL of the app's code when it installs or updates (like `cmd package compile -m speed`),
 +# not only the parts in Arc's own list (generated/baselineProfiles). Without it about 30% was compiled (35 vs 122 MB).
 +HSPL**->**(**)**
+diff --git a/app/src/main/java/com/nuvio/tv/NuvioApplication.kt b/app/src/main/java/com/nuvio/tv/NuvioApplication.kt
+index 0094e68..cffcd8a 100644
+--- a/app/src/main/java/com/nuvio/tv/NuvioApplication.kt
++++ b/app/src/main/java/com/nuvio/tv/NuvioApplication.kt
+@@ -137,6 +137,8 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
+         com.nuvio.tv.core.util.StartupLatencyTrace.coldOnce("app_create")
+         com.nuvio.tv.core.image.PosterUpdates.started(System.currentTimeMillis(), android.os.SystemClock.elapsedRealtime())
+         warmStartPreferences()
++        com.nuvio.tv.core.metadata.ModMetaRouting.init(this) // Nuvio Mod: titles' languages (loaded off the main thread)
++        com.nuvio.tv.core.metadata.ModMetaTextStore.init(this) // Nuvio Mod: titles' words kept on the box
+         com.nuvio.tv.core.network.ArcDns.init(this)
+         (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).let { am ->
+             val info = ActivityManager.MemoryInfo().also(am::getMemoryInfo)
+diff --git a/app/src/main/java/com/nuvio/tv/core/metadata/ModMetaMerge.kt b/app/src/main/java/com/nuvio/tv/core/metadata/ModMetaMerge.kt
+new file mode 100644
+index 0000000..bbd68fa
+--- /dev/null
++++ b/app/src/main/java/com/nuvio/tv/core/metadata/ModMetaMerge.kt
+@@ -0,0 +1,109 @@
++package com.nuvio.tv.core.metadata
++
++import com.nuvio.tv.core.tmdb.TmdbEnrichment
++import com.nuvio.tv.core.tmdb.TmdbEpisodeEnrichment
++import com.nuvio.tv.core.tmdb.TmdbHeroContent
++import com.nuvio.tv.domain.model.Meta
++import com.nuvio.tv.domain.model.MetaPreview
++import com.nuvio.tv.domain.model.TmdbSettings
++import com.nuvio.tv.domain.model.Video
++
++/**
++ * Nuvio Mod: TMDB's information laid over an addon's, the one way every screen does it (see [MetaPick]). The receiver
++ * holds what the addon gave; the result keeps, per field, the first source in the policy's order that has a value.
++ */
++object ModMetaMerge {
++
++    /**
++     * Which parts of a list item a screen takes from TMDB. Arc's screens differ here and the differences are kept:
++     * the rows keep their own posters, Home's focused title has no country/language, the classic Home keeps the addon's
++     * title. [text] false: the addon's words for this title aren't in yet and come first, so TMDB's would show, then be
++     * replaced; its pictures (and an age rating the addon lacks) still apply.
++     */
++    data class Parts(
++        val title: Boolean = true,
++        val poster: Boolean = false,
++        val countryAndLanguage: Boolean = false,
++        val text: Boolean = true
++    )
++
++    fun MetaPreview.withTmdb(e: TmdbEnrichment, tmdb: TmdbSettings, parts: Parts = Parts()): MetaPreview {
++        val pick = MetaPick.of(apiType, tmdb, id, imdbId)
++        val t = parts.text
++        return copy(
++            name = if (parts.title && t) pick.text(MetaGroup.TEXT, e.localizedTitle, name) ?: name else name,
++            description = if (t) pick.text(MetaGroup.TEXT, e.description, description) else description,
++            genres = if (t) pick.list(MetaGroup.TEXT, e.genres, genres) else genres,
++            background = pick.text(MetaGroup.ARTWORK, e.backdrop, background),
++            logo = pick.text(MetaGroup.ARTWORK, e.logo, logo),
++            poster = if (parts.poster) pick.text(MetaGroup.ARTWORK, e.poster, poster) else poster,
++            runtime = if (t) pick.text(MetaGroup.FACTS, e.runtimeMinutes?.toString(), runtime) else runtime,
++            status = if (t) pick.text(MetaGroup.FACTS, e.status, status) else status,
++            ageRating = pick.text(MetaGroup.FACTS, e.ageRating, ageRating),
++            country = if (parts.countryAndLanguage && t) pick.text(MetaGroup.FACTS, e.countries?.joinToString(", "), country) else country,
++            language = if (parts.countryAndLanguage && t) pick.text(MetaGroup.FACTS, e.language, language) else language
++        )
++    }
++
++    /**
++     * An addon's full information laid over a list item (Home asks it when a title is focused). [pictures] false: it
++     * was asked only for its words (the policy puts them first), so the item keeps its pictures and trailers; those stay
++     * TMDB's/the catalog's as before (an addon logo shown, then TMDB's, would swap in front of the viewer).
++     */
++    fun MetaPreview.withAddonInfo(meta: Meta, seasonCount: Int?, pictures: Boolean): MetaPreview = copy(
++        name = if (!pictures) meta.name.takeIf { it.isNotBlank() } ?: name else name, // asked for its words: its title is one of them
++        background = if (pictures) meta.background ?: meta.landscapePoster ?: background else background,
++        logo = if (pictures) meta.logo ?: logo else logo,
++        description = meta.description?.takeIf { it.isNotBlank() } ?: description,
++        imdbRating = if (pictures) meta.imdbRating ?: imdbRating else imdbRating,
++        genres = meta.genres.ifEmpty { genres },
++        runtime = meta.runtime ?: runtime,
++        status = meta.status ?: status,
++        ageRating = meta.ageRating ?: ageRating,
++        language = meta.language ?: language,
++        country = meta.country ?: country,
++        seasonCount = seasonCount ?: this.seasonCount,
++        trailerYtIds = if (pictures && meta.trailerYtIds.isNotEmpty()) meta.trailerYtIds else trailerYtIds,
++        imdbId = imdbId ?: meta.imdbId
++    )
++
++    /** A title page's information. */
++    fun Meta.withTmdb(e: TmdbEnrichment, tmdb: TmdbSettings): Meta {
++        val pick = MetaPick.of(apiType, tmdb, id, imdbId)
++        return copy(
++            name = pick.text(MetaGroup.TEXT, e.localizedTitle, name) ?: name,
++            description = pick.text(MetaGroup.TEXT, e.description, description),
++            genres = pick.list(MetaGroup.TEXT, e.genres, genres),
++            background = pick.text(MetaGroup.ARTWORK, e.backdrop, background),
++            logo = pick.text(MetaGroup.ARTWORK, e.logo, logo),
++            runtime = pick.text(MetaGroup.FACTS, e.runtimeMinutes?.toString(), runtime),
++            status = pick.text(MetaGroup.FACTS, e.status, status),
++            ageRating = pick.text(MetaGroup.FACTS, e.ageRating, ageRating),
++            country = pick.text(MetaGroup.FACTS, e.countries?.joinToString(", "), country),
++            language = pick.text(MetaGroup.FACTS, e.language, language)
++        )
++    }
++
++    /** A title page's first, quick TMDB answer (shown before the full one). */
++    fun Meta.withTmdbHero(h: TmdbHeroContent, tmdb: TmdbSettings): Meta {
++        val pick = MetaPick.of(apiType, tmdb, id, imdbId)
++        return copy(
++            background = pick.text(MetaGroup.ARTWORK, h.backdrop, background),
++            logo = pick.text(MetaGroup.ARTWORK, h.logo, logo),
++            description = pick.text(MetaGroup.TEXT, h.description, description),
++            genres = pick.list(MetaGroup.TEXT, h.genres, genres),
++            runtime = pick.text(MetaGroup.FACTS, h.runtimeMinutes?.toString(), runtime)
++        )
++    }
++
++    /** One episode (episodes only exist for series); [routed]: its show takes its words from its language's addon. */
++    fun Video.withTmdb(ep: TmdbEpisodeEnrichment?, tmdb: TmdbSettings, routed: Boolean = false): Video {
++        val pick = MetaPick(MetaKind.SERIES, tmdb, routed)
++        return copy(
++            title = pick.text(MetaGroup.EPISODE_TEXT, ep?.title, title) ?: title,
++            overview = pick.text(MetaGroup.EPISODE_TEXT, ep?.overview, overview),
++            thumbnail = pick.text(MetaGroup.EPISODE_ART, ep?.thumbnail, thumbnail),
++            runtime = pick.value(MetaGroup.EPISODE_TEXT, ep?.runtimeMinutes, runtime)
++        )
++    }
++}
+diff --git a/app/src/main/java/com/nuvio/tv/core/metadata/ModMetaRouting.kt b/app/src/main/java/com/nuvio/tv/core/metadata/ModMetaRouting.kt
+new file mode 100644
+index 0000000..cfcbd31
+--- /dev/null
++++ b/app/src/main/java/com/nuvio/tv/core/metadata/ModMetaRouting.kt
+@@ -0,0 +1,78 @@
++package com.nuvio.tv.core.metadata
++
++import android.content.Context
++import com.nuvio.tv.domain.model.TmdbSettings
++import java.io.File
++import java.util.Locale
++import java.util.concurrent.ConcurrentHashMap
++
++/** Nuvio Mod: language codes as TMDB writes them ("fr"), from any of ISO 639-1/639-2 ("fra", "fre") or "fr-FR". */
++object ModLanguages {
++    private val iso3to2: Map<String, String> by lazy {
++        buildMap {
++            for (l in Locale.getISOLanguages()) {
++                runCatching { Locale(l).isO3Language }.getOrNull()?.let { put(it.lowercase(), l) }
++            }
++            put("fre", "fr"); put("ger", "de"); put("dut", "nl"); put("chi", "zh"); put("cze", "cs") // ISO 639-2/B
++        }
++    }
++
++    fun iso2(code: String?): String? {
++        val c = code?.trim()?.lowercase()?.substringBefore('-')?.substringBefore('_')?.takeIf { it.isNotEmpty() } ?: return null
++        return when (c.length) {
++            2 -> c
++            3 -> iso3to2[c]
++            else -> null
++        }
++    }
++}
++
++/**
++ * Nuvio Mod: each title's original language, remembered on the box (learned from TMDB's answers), and the addon a title
++ * takes its words from because of it ([ModSourceSettings.languageAddons]). Kept in memory (read with no disk access);
++ * on disk a journal that only ever gets one line appended per newly learned title ("id<TAB>language"), loaded off the
++ * main thread at start. A title not known yet is simply not routed until its language is learned.
++ */
++object ModMetaRouting {
++    private const val FILE = "mod_title_languages.tsv"
++    private val memory = ConcurrentHashMap<String, String>()
++    @Volatile private var journal: File? = null
++    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "mod-title-languages") }
++
++    fun init(context: Context) {
++        val f = File(context.applicationContext.filesDir, FILE)
++        writer.execute {
++            runCatching {
++                val read = HashMap<String, String>() // the last line for a title wins
++                if (f.isFile) f.forEachLine { line ->
++                    val tab = line.indexOf('\t')
++                    if (tab > 0) read[line.substring(0, tab)] = line.substring(tab + 1)
++                }
++                read.forEach { (k, v) -> memory.putIfAbsent(k, v) } // one learned meanwhile is newer
++            }
++            journal = f
++        }
++    }
++
++    /** Remembers [language] (any common code) for a title known by [ids]. */
++    fun remember(language: String?, vararg ids: String?) {
++        val l = ModLanguages.iso2(language) ?: return
++        val lines = StringBuilder()
++        for (id in ids) {
++            if (id.isNullOrBlank() || id.contains('\t') || id.contains('\n') || memory[id] == l) continue
++            memory[id] = l
++            lines.append(id).append('\t').append(l).append('\n')
++        }
++        if (lines.isEmpty()) return
++        writer.execute { runCatching { journal?.appendText(lines.toString()) } } // queued after the start-up load
++    }
++
++    fun languageOf(vararg ids: String?): String? = ids.firstNotNullOfOrNull { id -> id?.let { memory[it] } }
++
++    /** The addon (base URL) a title known by [ids] takes its words from, or null to use the usual one. */
++    fun addonFor(tmdb: TmdbSettings, vararg ids: String?): String? =
++        tmdb.modSources.languageAddons.takeIf { it.isNotEmpty() }?.let { tmdb.modSources.addonForLanguage(languageOf(*ids)) }
++
++    /** Some language has its own addon: a title whose language isn't known yet must learn it before asking an addon. */
++    fun routingOn(tmdb: TmdbSettings): Boolean = tmdb.modSources.languageAddons.isNotEmpty()
++}
+diff --git a/app/src/main/java/com/nuvio/tv/core/metadata/ModMetaSources.kt b/app/src/main/java/com/nuvio/tv/core/metadata/ModMetaSources.kt
+new file mode 100644
+index 0000000..3722e38
+--- /dev/null
++++ b/app/src/main/java/com/nuvio/tv/core/metadata/ModMetaSources.kt
+@@ -0,0 +1,136 @@
++package com.nuvio.tv.core.metadata
++
++import androidx.datastore.preferences.core.MutablePreferences
++import androidx.datastore.preferences.core.Preferences
++import androidx.datastore.preferences.core.booleanPreferencesKey
++import androidx.datastore.preferences.core.stringPreferencesKey
++import com.nuvio.tv.domain.model.TmdbSettings
++import com.nuvio.tv.domain.model.isSeriesLikeType
++
++/*
++ * Nuvio Mod: where a title's information comes from.
++ *
++ * Arc lays TMDB over whatever the metadata addon gave, everywhere, one copy of that rule per screen. Here every screen
++ * asks one place: a value is taken from the sources in the order the policy gives for its kind of title and group of
++ * fields; the next source only fills what the first left empty. A new source is added to [MetaSource] and [MetaPick];
++ * screens don't change.
++ *
++ * Her setup: the metadata addon (PG Dex = AIOMetadata) picks TVDB for series and TMDB for films, in English; a second
++ * one (PG Dex FR) answers in French. Titles originally in a language that has its own addon take their words from it
++ * (French shows in French); otherwise series take the addon's words and films TMDB's (Arc's way). Pictures stay TMDB
++ * first. Arc's TMDB toggles ("Basic info", "Details", "Artwork", "Episodes") keep their meaning: TMDB takes part in
++ * that group or not. The settings live with Arc's TMDB settings, per profile.
++ */
++
++enum class MetaKind {
++    MOVIE, SERIES;
++
++    companion object {
++        /** From the addon's own type ("series", "tv", "anime"…): the enum turns "anime" into UNKNOWN. */
++        fun of(apiType: String?): MetaKind = if (isSeriesLikeType(apiType)) SERIES else MOVIE
++    }
++}
++
++enum class MetaGroup {
++    /** Title, description, genres. */
++    TEXT,
++    /** Duration, status, age rating, country, language. */
++    FACTS,
++    /** Episode titles, summaries, durations. */
++    EPISODE_TEXT,
++    /** Logo, background, poster. */
++    ARTWORK,
++    /** Episode pictures. */
++    EPISODE_ART
++}
++
++enum class MetaSource { ADDON, TMDB }
++
++/** Settings > TMDB > Sources (stored per profile with Arc's TMDB settings). */
++data class ModSourceSettings(
++    val seriesInfoFromAddon: Boolean = true,
++    val movieInfoFromAddon: Boolean = false,
++    /** Original language (ISO 639-1) -> the metadata addon (its base URL) that answers in it. */
++    val languageAddons: Map<String, String> = emptyMap()
++) {
++    /** The addon a title in [language] takes its words from, if one is set for that language. */
++    fun addonForLanguage(language: String?): String? = ModLanguages.iso2(language)?.let { languageAddons[it] }
++
++    fun infoFromAddon(kind: MetaKind, routed: Boolean): Boolean =
++        routed || if (kind == MetaKind.SERIES) seriesInfoFromAddon else movieInfoFromAddon
++
++    fun order(kind: MetaKind, group: MetaGroup, routed: Boolean): List<MetaSource> = when (group) {
++        MetaGroup.TEXT, MetaGroup.FACTS, MetaGroup.EPISODE_TEXT ->
++            if (infoFromAddon(kind, routed)) listOf(MetaSource.ADDON, MetaSource.TMDB) else listOf(MetaSource.TMDB, MetaSource.ADDON)
++        MetaGroup.ARTWORK, MetaGroup.EPISODE_ART -> listOf(MetaSource.TMDB, MetaSource.ADDON)
++    }
++
++    /** The addon's information is wanted as soon as such a title is shown, since its words come first. */
++    fun needsAddonInfoEarly(kind: MetaKind, routed: Boolean): Boolean = infoFromAddon(kind, routed)
++
++    /** Read/written by Arc's TMDB settings store (one line each there). */
++    object Prefs {
++        private val series = booleanPreferencesKey("mod_series_info_from_addon")
++        private val movies = booleanPreferencesKey("mod_movie_info_from_addon")
++        private val languages = stringPreferencesKey("mod_language_addons")
++
++        fun read(p: Preferences): ModSourceSettings {
++            val d = ModSourceSettings()
++            return ModSourceSettings(
++                seriesInfoFromAddon = p[series] ?: d.seriesInfoFromAddon,
++                movieInfoFromAddon = p[movies] ?: d.movieInfoFromAddon,
++                languageAddons = p[languages]?.split('\n')?.mapNotNull { line ->
++                    val lang = line.substringBefore('=', "").trim()
++                    val url = line.substringAfter('=', "").trim()
++                    if (lang.isNotEmpty() && url.isNotEmpty()) lang to url else null
++                }?.toMap().orEmpty()
++            )
++        }
++
++        fun write(p: MutablePreferences, s: ModSourceSettings) {
++            p[series] = s.seriesInfoFromAddon
++            p[movies] = s.movieInfoFromAddon
++            p[languages] = s.languageAddons.entries.joinToString("\n") { "${it.key}=${it.value}" }
++        }
++    }
++}
++
++/**
++ * Picks each value for one title from TMDB and the addon in the policy's order. A group TMDB is switched off for
++ * (Arc's TMDB toggles) takes the addon's only. [routed]: the title's words come from its language's addon.
++ */
++class MetaPick(
++    val kind: MetaKind,
++    private val tmdb: TmdbSettings,
++    private val routed: Boolean = false
++) {
++    private val sources = tmdb.modSources
++
++    fun tmdbTakesPart(group: MetaGroup): Boolean = when (group) {
++        MetaGroup.TEXT -> tmdb.useBasicInfo
++        MetaGroup.FACTS -> tmdb.useDetails
++        MetaGroup.EPISODE_TEXT, MetaGroup.EPISODE_ART -> tmdb.useEpisodes
++        MetaGroup.ARTWORK -> tmdb.useArtwork
++    }
++
++    fun <T> value(group: MetaGroup, fromTmdb: T?, fromAddon: T?, has: (T) -> Boolean = { true }): T? {
++        for (source in sources.order(kind, group, routed)) {
++            val v = when (source) {
++                MetaSource.ADDON -> fromAddon
++                MetaSource.TMDB -> if (tmdbTakesPart(group)) fromTmdb else null
++            }
++            if (v != null && has(v)) return v
++        }
++        return fromAddon
++    }
++
++    fun text(group: MetaGroup, fromTmdb: String?, fromAddon: String?): String? = value(group, fromTmdb, fromAddon) { it.isNotBlank() }
++
++    fun <T> list(group: MetaGroup, fromTmdb: List<T>, fromAddon: List<T>): List<T> = value(group, fromTmdb, fromAddon) { it.isNotEmpty() } ?: fromAddon
++
++    companion object {
++        /** For a title known by [ids] (its id, IMDb id…): routed when its remembered language has an addon. */
++        fun of(apiType: String?, tmdb: TmdbSettings, vararg ids: String?) =
++            MetaPick(MetaKind.of(apiType), tmdb, ModMetaRouting.addonFor(tmdb, *ids) != null)
++    }
++}
+diff --git a/app/src/main/java/com/nuvio/tv/core/metadata/ModMetaTextStore.kt b/app/src/main/java/com/nuvio/tv/core/metadata/ModMetaTextStore.kt
+new file mode 100644
+index 0000000..3e9ae24
+--- /dev/null
++++ b/app/src/main/java/com/nuvio/tv/core/metadata/ModMetaTextStore.kt
+@@ -0,0 +1,98 @@
++package com.nuvio.tv.core.metadata
++
++import android.content.Context
++import android.util.LruCache
++import com.nuvio.tv.domain.model.Meta
++import com.nuvio.tv.domain.model.MetaPreview
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++import org.json.JSONArray
++import org.json.JSONObject
++import java.io.File
++import java.security.MessageDigest
++
++/**
++ * Nuvio Mod: a title's words as its metadata addon last gave them, kept on the box, so Home shows them with the
++ * title's picture at once (no network) and the same words everywhere. A fresh answer only updates the stored copy:
++ * what is on screen never changes in front of the viewer; the new words show the next time the title is shown.
++ * One small file per title and addon; a few hundred kept in memory.
++ */
++object ModMetaTextStore {
++    data class Text(
++        val name: String?,
++        val description: String?,
++        val genres: List<String>,
++        val runtime: String?,
++        val status: String?,
++        val ageRating: String?,
++        val country: String?,
++        val language: String?,
++        val releaseInfo: String?
++    )
++
++    private val memory = LruCache<String, Text>(400)
++    @Volatile private var dir: File? = null
++
++    fun init(context: Context) {
++        dir = File(context.applicationContext.filesDir, "mod_meta_text")
++    }
++
++    private fun key(addonBaseUrl: String, type: String, id: String): String {
++        val d = MessageDigest.getInstance("SHA-1").digest("${addonBaseUrl.trimEnd('/')}|${type.lowercase()}|$id".toByteArray())
++        return d.joinToString("") { "%02x".format(it) }
++    }
++
++    suspend fun get(addonBaseUrl: String?, type: String, id: String): Text? {
++        if (addonBaseUrl.isNullOrBlank()) return null
++        val k = key(addonBaseUrl, type, id)
++        memory.get(k)?.let { return it }
++        val f = dir?.let { File(it, "$k.json") } ?: return null
++        return withContext(Dispatchers.IO) {
++            runCatching { if (f.isFile) parse(JSONObject(f.readText())) else null }.getOrNull()
++        }?.also { memory.put(k, it) }
++    }
++
++    suspend fun put(addonBaseUrl: String?, type: String, id: String, meta: Meta) {
++        if (addonBaseUrl.isNullOrBlank()) return
++        val t = Text(meta.name, meta.description, meta.genres, meta.runtime, meta.status, meta.ageRating, meta.country, meta.language, meta.releaseInfo)
++        if (t.description.isNullOrBlank() && t.genres.isEmpty()) return
++        val k = key(addonBaseUrl, type, id)
++        if (memory.get(k) == t) return
++        memory.put(k, t)
++        val d = dir ?: return
++        withContext(Dispatchers.IO) {
++            runCatching {
++                d.mkdirs()
++                val tmp = File(d, "$k.tmp")
++                tmp.writeText(json(t).toString())
++                tmp.renameTo(File(d, "$k.json"))
++            }
++        }
++    }
++
++    /** The stored words laid over a list item (pictures untouched). */
++    fun MetaPreview.withStored(t: Text): MetaPreview = copy(
++        name = t.name?.takeIf { it.isNotBlank() } ?: name,
++        description = t.description?.takeIf { it.isNotBlank() } ?: description,
++        genres = t.genres.ifEmpty { genres },
++        runtime = t.runtime ?: runtime,
++        status = t.status ?: status,
++        ageRating = t.ageRating ?: ageRating,
++        country = t.country ?: country,
++        language = t.language ?: language,
++        releaseInfo = t.releaseInfo ?: releaseInfo
++    )
++
++    private fun json(t: Text) = JSONObject().apply {
++        put("name", t.name); put("description", t.description); put("genres", JSONArray(t.genres))
++        put("runtime", t.runtime); put("status", t.status); put("ageRating", t.ageRating)
++        put("country", t.country); put("language", t.language); put("releaseInfo", t.releaseInfo)
++    }
++
++    private fun parse(o: JSONObject): Text {
++        fun s(k: String) = if (o.isNull(k)) null else o.optString(k).takeIf { it.isNotEmpty() }
++        val g = o.optJSONArray("genres")
++        return Text(s("name"), s("description"), (0 until (g?.length() ?: 0)).map { g!!.getString(it) },
++            s("runtime"), s("status"), s("ageRating"), s("country"), s("language"), s("releaseInfo"))
++    }
++}
 diff --git a/app/src/main/java/com/nuvio/tv/core/party/PartyRuntime.kt b/app/src/main/java/com/nuvio/tv/core/party/PartyRuntime.kt
 index 2718283..ff2742d 100644
 --- a/app/src/main/java/com/nuvio/tv/core/party/PartyRuntime.kt
@@ -107,6 +565,18 @@ index 460f1ce..3115994 100644
          authManager.authState.value is AuthState.FullAccount &&
              profileManager.activeProfileId.value == profileId
  
+diff --git a/app/src/main/java/com/nuvio/tv/core/tmdb/MetaPreviewEnricher.kt b/app/src/main/java/com/nuvio/tv/core/tmdb/MetaPreviewEnricher.kt
+index 475e50a..bbbc24c 100644
+--- a/app/src/main/java/com/nuvio/tv/core/tmdb/MetaPreviewEnricher.kt
++++ b/app/src/main/java/com/nuvio/tv/core/tmdb/MetaPreviewEnricher.kt
+@@ -96,6 +96,7 @@ class MetaPreviewEnricher @Inject constructor(
+ 
+         if (enrichment == null) return@coroutineScope enriched
+ 
++        if (true) return@coroutineScope with(com.nuvio.tv.core.metadata.ModMetaMerge) { enriched.withTmdb(enrichment, settings, com.nuvio.tv.core.metadata.ModMetaMerge.Parts(poster = true, countryAndLanguage = true)) } // Nuvio Mod: the shared merge (core/metadata); Arc's below is off
+         if (settings.useArtwork) {
+             enriched = enriched.copy(
+                 background = enrichment.backdrop ?: enriched.background,
 diff --git a/app/src/main/java/com/nuvio/tv/core/torrent/TorrentSettings.kt b/app/src/main/java/com/nuvio/tv/core/torrent/TorrentSettings.kt
 index 3f0eed5..46e2d58 100644
 --- a/app/src/main/java/com/nuvio/tv/core/torrent/TorrentSettings.kt
@@ -120,6 +590,19 @@ index 3f0eed5..46e2d58 100644
              enableUpload = prefs[Keys.ENABLE_UPLOAD] ?: true,
              hideTorrentStats = prefs[Keys.HIDE_TORRENT_STATS] ?: true,
              torrentProfile = prefs[Keys.TORRENT_PROFILE]
+diff --git a/app/src/main/java/com/nuvio/tv/domain/model/TmdbSettings.kt b/app/src/main/java/com/nuvio/tv/domain/model/TmdbSettings.kt
+index 5b8c153..c19b7c2 100644
+--- a/app/src/main/java/com/nuvio/tv/domain/model/TmdbSettings.kt
++++ b/app/src/main/java/com/nuvio/tv/domain/model/TmdbSettings.kt
+@@ -25,5 +25,7 @@ data class TmdbSettings(
+     // Group: Recommendations (more like this)
+     val useMoreLikeThis: Boolean = true,
+     // Group: Collections
+-    val useCollections: Boolean = true
++    val useCollections: Boolean = true,
++    // Nuvio Mod: where series'/films' words come from, and the addon per original language (core/metadata)
++    val modSources: com.nuvio.tv.core.metadata.ModSourceSettings = com.nuvio.tv.core.metadata.ModSourceSettings()
+ )
 diff --git a/app/src/main/java/com/nuvio/tv/ui/brand/ArcBrandArt.kt b/app/src/main/java/com/nuvio/tv/ui/brand/ArcBrandArt.kt
 index 19210b3..bb0ed4e 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/brand/ArcBrandArt.kt
@@ -263,7 +746,7 @@ index 2369d7d..bc51a55 100644
              focusedContentColor = contentColor
          ),
 diff --git a/app/src/main/java/com/nuvio/tv/ui/components/SourceBadgeRow.kt b/app/src/main/java/com/nuvio/tv/ui/components/SourceBadgeRow.kt
-index 4ed6709..9cb6a42 100644
+index 4ed6709..1418588 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/components/SourceBadgeRow.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/components/SourceBadgeRow.kt
 @@ -1,5 +1,9 @@
@@ -284,7 +767,7 @@ index 4ed6709..9cb6a42 100644
  import androidx.compose.foundation.layout.Arrangement
  import androidx.compose.foundation.layout.Row
  import androidx.compose.foundation.layout.height
-@@ -57,13 +62,15 @@ import com.nuvio.tv.domain.model.DebridStreamVisualTag
+@@ -57,15 +62,46 @@ import com.nuvio.tv.domain.model.DebridStreamVisualTag
  fun SourceBadgeRow(
      signal: SourcePrefetchSignal?,
      modifier: Modifier = Modifier,
@@ -293,7 +776,35 @@ index 4ed6709..9cb6a42 100644
 +    modMatch: Color? = null, // Nuvio Mod: outlined badges drawn in this colour…
 +    modMatchAlpha: Float = 1f // Nuvio Mod: …at this strength (the genre line's)
  ) {
++    // Nuvio Mod: on the title page the searching line cross-fades into the badges, or out when nothing is found
++    // (each was swapped in one frame).
++    if (modMatch != null && signal != null) {
++        val latest = androidx.compose.runtime.rememberUpdatedState(signal)
++        val lastBadges = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<SourcePrefetchSignal?>(null) }
++        if (signal.phase == SourcePrefetchPhase.RANKED || signal.phase == SourcePrefetchPhase.READY) lastBadges.value = signal
++        val step = when (signal.phase) { SourcePrefetchPhase.SEARCHING -> 0; SourcePrefetchPhase.EMPTY -> 2; else -> 1 }
++        androidx.compose.animation.Crossfade(targetState = step, animationSpec = androidx.compose.animation.core.tween(380), label = "modSourceLine") { s ->
++            val now = latest.value
++            when (s) {
++                0 -> SourceBadgeRowContent(now.copy(phase = SourcePrefetchPhase.SEARCHING), modifier, badgeHeight, modMatch, modMatchAlpha)
++                1 -> lastBadges.value?.let { SourceBadgeRowContent(it, modifier, badgeHeight, modMatch, modMatchAlpha) } // still drawn while it fades out
++                else -> Unit
++            }
++        }
++        return
++    }
      if (signal == null || signal.phase == SourcePrefetchPhase.EMPTY) return
++    SourceBadgeRowContent(signal, modifier, badgeHeight, modMatch, modMatchAlpha)
++}
++
++@Composable
++private fun SourceBadgeRowContent( // Nuvio Mod: Arc's row, split out for the cross-fade
++    signal: SourcePrefetchSignal,
++    modifier: Modifier,
++    badgeHeight: androidx.compose.ui.unit.Dp,
++    modMatch: Color?,
++    modMatchAlpha: Float
++) {
      Row(
          modifier = modifier,
          verticalAlignment = Alignment.CenterVertically,
@@ -301,8 +812,11 @@ index 4ed6709..9cb6a42 100644
 +        horizontalArrangement = Arrangement.spacedBy(6.dp) // Nuvio Mod: closer (was 9)
      ) {
          when (signal.phase) {
++            SourcePrefetchPhase.EMPTY -> Unit // Nuvio Mod: (the split-out row can't know the caller skipped it)
              SourcePrefetchPhase.SEARCHING -> {
-@@ -90,7 +97,7 @@ fun SourceBadgeRow(
+                 SourceLineSpinner()
+                 Text(
+@@ -90,7 +126,7 @@ fun SourceBadgeRow(
                          )
                      }
                  }
@@ -311,7 +825,7 @@ index 4ed6709..9cb6a42 100644
              }
          }
      }
-@@ -101,7 +108,9 @@ private fun SourceBadges(
+@@ -101,7 +137,9 @@ private fun SourceBadges(
      facts: DirectDebridStreamFilter.StreamFacts?,
      fusionBadges: List<com.nuvio.tv.domain.model.StreamBadge>,
      badgeHeight: androidx.compose.ui.unit.Dp,
@@ -322,7 +836,7 @@ index 4ed6709..9cb6a42 100644
  ) {
      val useFusion = fusionBadges.isNotEmpty()
      val resources = if (useFusion) emptyList() else facts?.let(::sourceBadgeResources).orEmpty()
-@@ -113,7 +122,9 @@ private fun SourceBadges(
+@@ -113,7 +151,9 @@ private fun SourceBadges(
          content = {
              if (useFusion) {
                  for (badge in fusionBadges) {
@@ -333,7 +847,7 @@ index 4ed6709..9cb6a42 100644
                  }
              } else {
                  for (res in resources) {
-@@ -140,7 +151,7 @@ private fun SourceBadges(
+@@ -140,7 +180,7 @@ private fun SourceBadges(
          val placeables = measurables.map { it.measure(loose) }
          val tail = placeables.takeLast(tailCount)
          val badges = placeables.dropLast(tailCount)
@@ -342,7 +856,7 @@ index 4ed6709..9cb6a42 100644
          val budget = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
          val kept = mutableListOf<Placeable>()
          var used = tail.sumOf { it.width } + spacingPx * (tail.size - 1).coerceAtLeast(0)
-@@ -247,4 +258,25 @@ private fun SourceLineSpinner() {
+@@ -247,4 +287,25 @@ private fun SourceLineSpinner() {
              style = Stroke(width = 2.dp.toPx())
          )
      }
@@ -371,10 +885,46 @@ index 4ed6709..9cb6a42 100644
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/components/Synopsis.kt b/app/src/main/java/com/nuvio/tv/ui/components/Synopsis.kt
-index 7a23d12..1ea4e30 100644
+index 7a23d12..a22b7c2 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/components/Synopsis.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/components/Synopsis.kt
-@@ -140,7 +140,7 @@ fun SynopsisDescription(
+@@ -84,17 +84,30 @@ fun SynopsisDescription(
+ ) {
+     var isFocused by remember { mutableStateOf(false) }
+     var isTruncated by rememberSaveable(description, maxLines) { mutableStateOf(false) }
++    var modLaidOut by remember(description, maxLines) { mutableStateOf(false) } // Nuvio Mod: the text has reported once
+     val interactionSource = remember { MutableInteractionSource() }
+     val highlightInset = 12.dp
+     val readMoreLabel = stringResource(R.string.hero_synopsis_read_more)
+ 
+-    LaunchedEffect(isTruncated) {
+-        onTruncationChanged(isTruncated)
++    // Nuvio Mod: whether the text is cut off is measured before its first frame: found only after it, the "Read more"
++    // line and the frame came one frame late and the block grew by 36 dp (the title page's logo jumped).
++    val modStyle = com.nuvio.tv.ui.v2.components.ModLook.readable(MaterialTheme.typography.bodyMedium).copy(textDirection = description.contentTextDirection())
++    val modMeasurer = androidx.compose.ui.text.rememberTextMeasurer()
++    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
++    val modMaxW = constraints.maxWidth
++    val modCut = remember(description, maxLines, modMaxW, modStyle) {
++        if (modMaxW == androidx.compose.ui.unit.Constraints.Infinity) null
++        else modMeasurer.measure(description, modStyle, TextOverflow.Ellipsis, maxLines = maxLines,
++            constraints = androidx.compose.ui.unit.Constraints(maxWidth = modMaxW)).hasVisualOverflow
++    }
++    // Measured ahead (no state written while composing); the drawn text's own report still corrects it if it ever differs.
++    val modTruncated = if (modCut != null && modCut != isTruncated && !modLaidOut) modCut else isTruncated
++    LaunchedEffect(modTruncated) {
++        onTruncationChanged(modTruncated)
+     }
+-
+     Column(
+-        modifier = modifier.then(
+-            if (isTruncated) {
++        modifier = Modifier.then(
++            if (modTruncated) {
+                 Modifier
+                     .offset(x = -highlightInset)
+                     .then(
+@@ -140,19 +153,20 @@ fun SynopsisDescription(
      ) {
          Text(
              text = description,
@@ -383,6 +933,28 @@ index 7a23d12..1ea4e30 100644
                  textDirection = description.contentTextDirection()
              ),
              color = NuvioTheme.colors.TextPrimary,
+             maxLines = maxLines,
+             overflow = TextOverflow.Ellipsis,
+             onTextLayout = { result ->
++                modLaidOut = true // Nuvio Mod
+                 if (result.hasVisualOverflow != isTruncated) {
+                     isTruncated = result.hasVisualOverflow
+                 }
+             }
+         )
+-        if (isTruncated) {
++        if (modTruncated) {
+             Text(
+                 text = stringResource(R.string.hero_synopsis_read_more),
+                 style = MaterialTheme.typography.labelMedium,
+@@ -165,6 +179,7 @@ fun SynopsisDescription(
+             )
+         }
+     }
++    } // Nuvio Mod: BoxWithConstraints
+ }
+ 
+ @Composable
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/ExperienceModeSelectionScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/ExperienceModeSelectionScreen.kt
 index 6b2d4bd..a982f51 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/ExperienceModeSelectionScreen.kt
@@ -1601,6 +2173,62 @@ index 4e2f699..c20736a 100644
                  ) {
                      Icon(Icons.Default.Delete, stringResource(R.string.cd_delete))
                  }
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/collection/FolderDetailViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/collection/FolderDetailViewModel.kt
+index d17598f..ece8042 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/collection/FolderDetailViewModel.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/collection/FolderDetailViewModel.kt
+@@ -1343,7 +1343,8 @@ class FolderDetailViewModel @Inject constructor(
+                 updateItemInTabs(item.id) { merged ->
+                     var result = merged
+                 if (finalEnrichment != null) {
+-                    if (tmdbSettings.useBasicInfo) {
++                    result = with(com.nuvio.tv.core.metadata.ModMetaMerge) { result.withTmdb(finalEnrichment, tmdbSettings, com.nuvio.tv.core.metadata.ModMetaMerge.Parts(title = _uiState.value.homeLayout == HomeLayout.MODERN)) } // Nuvio Mod: the shared merge (core/metadata); Arc's below is off
++                    if (false && tmdbSettings.useBasicInfo) {
+                         val isModern = _uiState.value.homeLayout == HomeLayout.MODERN
+                         result = result.copy(
+                             name = if (isModern) finalEnrichment.localizedTitle ?: result.name else result.name,
+@@ -1351,13 +1352,13 @@ class FolderDetailViewModel @Inject constructor(
+                             genres = if (finalEnrichment.genres.isNotEmpty()) finalEnrichment.genres else result.genres
+                         )
+                     }
+-                    if (tmdbSettings.useArtwork) {
++                    if (false && tmdbSettings.useArtwork) {
+                         result = result.copy(
+                             background = finalEnrichment.backdrop ?: result.background,
+                             logo = finalEnrichment.logo ?: result.logo
+                         )
+                     }
+-                    if (tmdbSettings.useDetails) {
++                    if (false && tmdbSettings.useDetails) {
+                         result = result.copy(
+                             runtime = finalEnrichment.runtimeMinutes?.toString() ?: result.runtime,
+                             ageRating = finalEnrichment.ageRating ?: result.ageRating,
+@@ -1654,7 +1655,8 @@ class FolderDetailViewModel @Inject constructor(
+                             }
+                             updateItemInTabs(item.id) { merged ->
+                                 var result = merged
+-                                if (tmdbSettings.useBasicInfo) {
++                                result = with(com.nuvio.tv.core.metadata.ModMetaMerge) { result.withTmdb(enrichment, tmdbSettings, com.nuvio.tv.core.metadata.ModMetaMerge.Parts(title = _uiState.value.homeLayout == HomeLayout.MODERN)) } // Nuvio Mod: the shared merge (core/metadata); Arc's below is off
++                                if (false && tmdbSettings.useBasicInfo) {
+                                     val isModern = _uiState.value.homeLayout == HomeLayout.MODERN
+                                     result = result.copy(
+                                         name = if (isModern) enrichment.localizedTitle ?: result.name else result.name,
+@@ -1662,13 +1664,13 @@ class FolderDetailViewModel @Inject constructor(
+                                         genres = if (enrichment.genres.isNotEmpty()) enrichment.genres else result.genres
+                                     )
+                                 }
+-                                if (tmdbSettings.useArtwork) {
++                                if (false && tmdbSettings.useArtwork) {
+                                     result = result.copy(
+                                         background = enrichment.backdrop ?: result.background,
+                                         logo = enrichment.logo ?: result.logo
+                                     )
+                                 }
+-                                if (tmdbSettings.useDetails) {
++                                if (false && tmdbSettings.useDetails) {
+                                     result = result.copy(
+                                         runtime = enrichment.runtimeMinutes?.toString() ?: result.runtime,
+                                         ageRating = enrichment.ageRating ?: result.ageRating,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/party/PartyFriendsUi.kt b/app/src/main/java/com/nuvio/tv/ui/screens/party/PartyFriendsUi.kt
 index 2bf7f12..49c82cb 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/party/PartyFriendsUi.kt
@@ -1732,6 +2360,61 @@ index d5df468..6772fda 100644
      val partyState by rememberPartyRuntime().state.collectAsState()
      val cinematicGlass = LocalV2Appearance.current?.visualStyle == com.nuvio.tv.domain.model.VisualStyle.CINEMATIC_GLASS
      val v2Focus = remember { V2PlayerFocusState() }
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/PostPlayRecommendationMetadata.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/PostPlayRecommendationMetadata.kt
+index b0f1626..fa38cb0 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/player/PostPlayRecommendationMetadata.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/PostPlayRecommendationMetadata.kt
+@@ -28,6 +28,7 @@ internal fun resolvePostPlayRecommendation(
+     val useArtwork = settings.enabled && settings.useArtwork
+     val useBasicInfo = settings.enabled && settings.useBasicInfo
+     val useDetails = settings.enabled && settings.useDetails
++    val modPick = com.nuvio.tv.core.metadata.MetaPick.of(candidate.apiType, settings, candidate.id, candidate.imdbId) // Nuvio Mod: sources in the policy's order (core/metadata)
+     val country = if (useDetails) enrichment?.countries?.joinToString(", ") ?: meta?.country ?: candidate.country
+     else meta?.country ?: candidate.country
+     val language = if (useDetails) enrichment?.language ?: meta?.language ?: candidate.language
+@@ -36,7 +37,8 @@ internal fun resolvePostPlayRecommendation(
+     return PostPlayRecommendation(
+         id = candidate.id,
+         contentType = candidate.apiType,
+-        title = if (useBasicInfo) {
++        title = if (useBasicInfo && true) modPick.text(com.nuvio.tv.core.metadata.MetaGroup.TEXT, enrichment?.localizedTitle, baseTitle) ?: baseTitle // Nuvio Mod
++        else if (useBasicInfo) {
+             enrichment?.localizedTitle?.takeIf { it.isNotBlank() } ?: baseTitle
+         } else {
+             baseTitle
+@@ -44,16 +46,19 @@ internal fun resolvePostPlayRecommendation(
+         poster = basePoster,
+         backdrop = if (useArtwork) enrichment?.backdrop ?: baseBackdrop else baseBackdrop,
+         logo = if (useArtwork) enrichment?.logo ?: baseLogo else baseLogo,
+-        description = if (useBasicInfo) enrichment?.description ?: meta?.description ?: candidate.description
++        description = if (useBasicInfo && true) modPick.text(com.nuvio.tv.core.metadata.MetaGroup.TEXT, enrichment?.description, meta?.description ?: candidate.description) // Nuvio Mod
++        else if (useBasicInfo) enrichment?.description ?: meta?.description ?: candidate.description
+         else meta?.description ?: candidate.description,
+         releaseInfo = meta?.releaseInfo ?: candidate.releaseInfo,
+         rating = meta?.imdbRating ?: candidate.imdbRating,
+-        genres = if (useBasicInfo && !enrichment?.genres.isNullOrEmpty()) {
++        genres = if (useBasicInfo && true) modPick.list(com.nuvio.tv.core.metadata.MetaGroup.TEXT, enrichment?.genres.orEmpty(), meta?.genres?.takeIf { it.isNotEmpty() } ?: candidate.genres) // Nuvio Mod
++        else if (useBasicInfo && !enrichment?.genres.isNullOrEmpty()) {
+             enrichment.genres
+         } else {
+             meta?.genres?.takeIf { it.isNotEmpty() } ?: candidate.genres
+         },
+-        runtime = if (useDetails) {
++        runtime = if (useDetails && true) modPick.text(com.nuvio.tv.core.metadata.MetaGroup.FACTS, enrichment?.runtimeMinutes?.toString(), meta?.runtime ?: candidate.runtime) // Nuvio Mod
++        else if (useDetails) {
+             enrichment?.runtimeMinutes?.toString() ?: meta?.runtime ?: candidate.runtime
+         } else {
+             meta?.runtime ?: candidate.runtime
+@@ -63,7 +68,8 @@ internal fun resolvePostPlayRecommendation(
+         tmdbRating = if (useBasicInfo) enrichment?.rating?.toFloat() else null,
+         ageRating = if (useDetails) enrichment?.ageRating ?: meta?.ageRating ?: candidate.ageRating
+         else meta?.ageRating ?: candidate.ageRating,
+-        status = if (useDetails) enrichment?.status ?: meta?.status ?: candidate.status
++        status = if (useDetails && true) modPick.text(com.nuvio.tv.core.metadata.MetaGroup.FACTS, enrichment?.status, meta?.status ?: candidate.status) // Nuvio Mod
++        else if (useDetails) enrichment?.status ?: meta?.status ?: candidate.status
+         else meta?.status ?: candidate.status,
+         country = country,
+         language = language,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/profile/ModProfileStart.kt b/app/src/main/java/com/nuvio/tv/ui/screens/profile/ModProfileStart.kt
 new file mode 100644
 index 0000000..e2897a1
@@ -2067,6 +2750,24 @@ index 5417c42..5d4d5d1 100644
                  } else {
                      Modifier
                  }
+diff --git a/app/src/main/java/com/nuvio/tv/ui/util/GenreLabelFormatter.kt b/app/src/main/java/com/nuvio/tv/ui/util/GenreLabelFormatter.kt
+index a421d7d..583710e 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/util/GenreLabelFormatter.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/util/GenreLabelFormatter.kt
+@@ -62,6 +62,13 @@ fun localizedGenreLabel(context: Context, genre: String): String {
+         "soap" -> context.getString(R.string.genre_soap)
+         "talk" -> context.getString(R.string.genre_talk)
+         "war & politics" -> context.getString(R.string.genre_war_politics)
++        // Nuvio Mod: TVDB's (series info from the addon)
++        "food" -> context.getString(R.string.mod_genre_food)
++        "travel" -> context.getString(R.string.mod_genre_travel)
++        "sport" -> context.getString(R.string.mod_genre_sport)
++        "indie" -> context.getString(R.string.mod_genre_indie)
++        "martial arts" -> context.getString(R.string.mod_genre_martial_arts)
++        "podcast" -> context.getString(R.string.mod_genre_podcast)
+         else -> genre
+     }
+ }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/voice/ModVoiceInbox.kt b/app/src/main/java/com/nuvio/tv/ui/voice/ModVoiceInbox.kt
 new file mode 100644
 index 0000000..1dc4225
@@ -2116,3 +2817,355 @@ index 0000000..1dc4225
 +    fun offerSearch(query: String) { _searchQuery.value = query }
 +    fun takeSearch(): String? = _searchQuery.value.also { _searchQuery.value = null }
 +}
+diff --git a/app/src/main/res/values-fr/mod_genre_strings.xml b/app/src/main/res/values-fr/mod_genre_strings.xml
+new file mode 100644
+index 0000000..93a0ef5
+--- /dev/null
++++ b/app/src/main/res/values-fr/mod_genre_strings.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Nuvio Mod: TVDB genre names Arc's list doesn't have. -->
++<resources>
++    <string name="mod_genre_food">Cuisine</string>
++    <string name="mod_genre_travel">Voyage</string>
++    <string name="mod_genre_sport">Sport</string>
++    <string name="mod_genre_indie">Indépendant</string>
++    <string name="mod_genre_martial_arts">Arts martiaux</string>
++    <string name="mod_genre_podcast">Podcast</string>
++</resources>
+diff --git a/app/src/main/res/values-fr/mod_source_strings.xml b/app/src/main/res/values-fr/mod_source_strings.xml
+new file mode 100644
+index 0000000..0a968bf
+--- /dev/null
++++ b/app/src/main/res/values-fr/mod_source_strings.xml
+@@ -0,0 +1,12 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Nuvio Mod: Réglages > TMDB > sources (core/metadata). -->
++<resources>
++    <string name="mod_sources_series_title">Infos des séries depuis votre addon de métadonnées</string>
++    <string name="mod_sources_series_subtitle">Titre, description, genres, durée et épisodes viennent d’abord de votre addon de métadonnées ; TMDB complète ce qui manque. Désactivé : TMDB d’abord</string>
++    <string name="mod_sources_movies_title">Infos des films depuis votre addon de métadonnées</string>
++    <string name="mod_sources_movies_subtitle">Titre, description, genres et durée viennent d’abord de votre addon de métadonnées ; TMDB complète ce qui manque. Désactivé : TMDB d’abord</string>
++    <string name="mod_sources_language_title">Titres en version originale %1$s</string>
++    <string name="mod_sources_language_subtitle">Leurs infos viennent de cet addon (réglé dans cette langue), séries comme films</string>
++    <string name="mod_sources_language_none">Addon habituel</string>
++    <string name="mod_sources_language_fr">française</string>
++</resources>
+diff --git a/app/src/main/res/values/mod_genre_strings.xml b/app/src/main/res/values/mod_genre_strings.xml
+new file mode 100644
+index 0000000..ef1ff9c
+--- /dev/null
++++ b/app/src/main/res/values/mod_genre_strings.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Nuvio Mod: TVDB genre names Arc's list doesn't have (series info comes from the addon, TVDB on hers). -->
++<resources>
++    <string name="mod_genre_food">Food</string>
++    <string name="mod_genre_travel">Travel</string>
++    <string name="mod_genre_sport">Sport</string>
++    <string name="mod_genre_indie">Indie</string>
++    <string name="mod_genre_martial_arts">Martial Arts</string>
++    <string name="mod_genre_podcast">Podcast</string>
++</resources>
+diff --git a/app/src/main/res/values/mod_source_strings.xml b/app/src/main/res/values/mod_source_strings.xml
+new file mode 100644
+index 0000000..514a75a
+--- /dev/null
++++ b/app/src/main/res/values/mod_source_strings.xml
+@@ -0,0 +1,12 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Nuvio Mod: Settings > TMDB > sources (core/metadata). -->
++<resources>
++    <string name="mod_sources_series_title">Series info from your metadata addon</string>
++    <string name="mod_sources_series_subtitle">Title, description, genres, duration and episodes come from your metadata addon first; TMDB fills what it lacks. Off: TMDB first</string>
++    <string name="mod_sources_movies_title">Movie info from your metadata addon</string>
++    <string name="mod_sources_movies_subtitle">Title, description, genres and duration come from your metadata addon first; TMDB fills what it lacks. Off: TMDB first</string>
++    <string name="mod_sources_language_title">Titles originally in %1$s</string>
++    <string name="mod_sources_language_subtitle">Their information comes from this addon (set it up in that language), series and movies alike</string>
++    <string name="mod_sources_language_none">Usual addon</string>
++    <string name="mod_sources_language_fr">French</string>
++</resources>
+diff --git a/app/src/test/java/com/nuvio/tv/core/metadata/ModMetaSourcesTest.kt b/app/src/test/java/com/nuvio/tv/core/metadata/ModMetaSourcesTest.kt
+new file mode 100644
+index 0000000..bb17342
+--- /dev/null
++++ b/app/src/test/java/com/nuvio/tv/core/metadata/ModMetaSourcesTest.kt
+@@ -0,0 +1,134 @@
++package com.nuvio.tv.core.metadata
++
++import androidx.datastore.preferences.core.mutablePreferencesOf
++import com.nuvio.tv.core.metadata.ModMetaMerge.withAddonInfo
++import com.nuvio.tv.core.metadata.ModMetaMerge.withTmdb
++import com.nuvio.tv.core.tmdb.TmdbEnrichment
++import com.nuvio.tv.domain.model.ContentType
++import com.nuvio.tv.domain.model.Meta
++import com.nuvio.tv.domain.model.MetaPreview
++import com.nuvio.tv.domain.model.PosterShape
++import com.nuvio.tv.domain.model.TmdbSettings
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Test
++
++/** Nuvio Mod: where a title's information comes from (core/metadata). */
++class ModMetaSourcesTest {
++
++    private val fr = "https://example.test/pg-dex-fr"
++    private val tmdb = TmdbSettings(enabled = true)
++    private val tmdbFr = tmdb.copy(modSources = ModSourceSettings(languageAddons = mapOf("fr" to fr)))
++
++    private fun enrichment(
++        title: String? = "TMDB title", description: String? = "TMDB words", genres: List<String> = listOf("Drama"),
++        logo: String? = "tmdb-logo", runtime: Int? = 50, ageRating: String? = "TV-MA", language: String? = "en"
++    ) = TmdbEnrichment(
++        localizedTitle = title, description = description, genres = genres, backdrop = "tmdb-bg", logo = logo,
++        poster = "tmdb-poster", directorMembers = emptyList(), writerMembers = emptyList(), castMembers = emptyList(),
++        releaseInfo = null, rating = null, runtimeMinutes = runtime, director = emptyList(), writer = emptyList(),
++        productionCompanies = emptyList(), networks = emptyList(), ageRating = ageRating, status = "Ended",
++        countries = null, language = language, collectionId = null, collectionName = null
++    )
++
++    private fun preview(id: String, type: ContentType, rawType: String = type.toApiString(), description: String? = "Addon words") = MetaPreview(
++        id = id, type = type, rawType = rawType, name = "Addon title", poster = "addon-poster", posterShape = PosterShape.POSTER,
++        background = "addon-bg", logo = "addon-logo", description = description, releaseInfo = null, imdbRating = null,
++        genres = listOf("Reality"), runtime = "35"
++    )
++
++    private fun meta(id: String, description: String? = "Mots de l'addon") = Meta(
++        id = id, type = ContentType.SERIES, name = "Titre addon", poster = null, posterShape = PosterShape.POSTER,
++        background = "addon-bg", logo = "addon-logo", description = description, releaseInfo = null, imdbRating = 7f,
++        genres = listOf("Food"), runtime = "1h59min", director = emptyList(), cast = emptyList(), videos = emptyList(),
++        country = null, awards = null, language = null, links = emptyList()
++    )
++
++    @Test fun animeCountsAsSeries() {
++        assertEquals(MetaKind.SERIES, MetaKind.of("anime"))
++        assertEquals(MetaKind.SERIES, MetaKind.of("tv"))
++        assertEquals(MetaKind.MOVIE, MetaKind.of("movie"))
++    }
++
++    @Test fun languageCodes() {
++        assertEquals("fr", ModLanguages.iso2("fra"))
++        assertEquals("fr", ModLanguages.iso2("fre"))
++        assertEquals("fr", ModLanguages.iso2("fr-FR"))
++        assertEquals("en", ModLanguages.iso2("EN"))
++        assertNull(ModLanguages.iso2(""))
++    }
++
++    @Test fun seriesTakeTheAddonsWordsAndTmdbsPictures() {
++        val r = preview("tt-series", ContentType.SERIES).withTmdb(enrichment(), tmdb)
++        assertEquals("Addon words", r.description)
++        assertEquals(listOf("Reality"), r.genres)
++        assertEquals("35", r.runtime)
++        assertEquals("tmdb-logo", r.logo)
++        assertEquals("TV-MA", r.ageRating) // the addon had none: TMDB fills it
++    }
++
++    @Test fun moviesTakeTmdbsWordsFirst() {
++        val r = preview("tt-movie", ContentType.MOVIE).withTmdb(enrichment(), tmdb)
++        assertEquals("TMDB words", r.description)
++        assertEquals(listOf("Drama"), r.genres)
++    }
++
++    @Test fun tmdbFillsWhatTheAddonLacks() {
++        val r = preview("tt-empty", ContentType.SERIES, description = " ").withTmdb(enrichment(), tmdb)
++        assertEquals("TMDB words", r.description)
++    }
++
++    @Test fun aTmdbToggleOffKeepsTheAddons() {
++        val r = preview("tt-movie2", ContentType.MOVIE).withTmdb(enrichment(), tmdb.copy(useBasicInfo = false, useArtwork = false))
++        assertEquals("Addon words", r.description)
++        assertEquals("addon-logo", r.logo)
++    }
++
++    @Test fun animeFromItsOwnTypeNotTheEnum() {
++        val r = preview("kitsu:1", ContentType.UNKNOWN, rawType = "anime").withTmdb(enrichment(), tmdb)
++        assertEquals("Addon words", r.description)
++    }
++
++    @Test fun aFrenchMovieTakesItsLanguagesAddonFirst() {
++        ModMetaRouting.remember("fr", "tt-french-movie")
++        val routed = preview("tt-french-movie", ContentType.MOVIE).withTmdb(enrichment(language = "fr"), tmdbFr)
++        assertEquals("Addon words", routed.description)
++        assertEquals(fr, ModMetaRouting.addonFor(tmdbFr, "tt-french-movie"))
++        // Without an addon for French, Arc's order: TMDB first.
++        val plain = preview("tt-french-movie", ContentType.MOVIE).withTmdb(enrichment(language = "fr"), tmdb)
++        assertEquals("TMDB words", plain.description)
++        assertNull(ModMetaRouting.addonFor(tmdb, "tt-french-movie"))
++    }
++
++    @Test fun wordsWaitForTheAddonWhenItComesFirst() {
++        val r = preview("tt-wait", ContentType.SERIES, description = null)
++            .withTmdb(enrichment(), tmdb, ModMetaMerge.Parts(text = false))
++        assertNull(r.description) // TMDB's would show, then be replaced by the addon's
++        assertEquals("tmdb-logo", r.logo)
++        assertEquals("TV-MA", r.ageRating)
++    }
++
++    @Test fun anAddonAskedForItsWordsLeavesThePictures() {
++        val r = preview("tt-words", ContentType.SERIES).withAddonInfo(meta("tt-words"), seasonCount = 3, pictures = false)
++        assertEquals("Mots de l'addon", r.description)
++        assertEquals("Titre addon", r.name)
++        assertEquals("addon-logo", r.logo) // unchanged: the item's own (TMDB/catalog) picture stays
++        assertEquals("addon-bg", r.background)
++        assertEquals(3, r.seasonCount)
++    }
++
++    @Test fun titlePageSeries() {
++        val r = meta("tt-page").withTmdb(enrichment(), tmdb)
++        assertEquals("Mots de l'addon", r.description)
++        assertEquals("tmdb-logo", r.logo)
++        assertEquals("1h59min", r.runtime)
++    }
++
++    @Test fun settingsRoundTrip() {
++        val s = ModSourceSettings(seriesInfoFromAddon = false, movieInfoFromAddon = true, languageAddons = mapOf("fr" to fr))
++        val p = mutablePreferencesOf()
++        ModSourceSettings.Prefs.write(p, s)
++        assertEquals(s, ModSourceSettings.Prefs.read(p))
++        assertEquals(ModSourceSettings(), ModSourceSettings.Prefs.read(mutablePreferencesOf()))
++    }
++}
+diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeCatalogIncrementalTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeCatalogIncrementalTest.kt
+index ea23a5e..8a06b13 100644
+--- a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeCatalogIncrementalTest.kt
++++ b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeCatalogIncrementalTest.kt
+@@ -125,6 +125,7 @@ class HomeCatalogIncrementalTest {
+                 every { getAllEpisodeProgress(any()) } returns flowOf(emptyMap())
+             }
+         val viewModel = HomeViewModel(
++            modSearchHistoryDataStore = io.mockk.mockk(relaxed = true), // Nuvio Mod: the mod's extra dependency
+             appContext = mockk(relaxed = true),
+             addonRepository = mockk(relaxed = true),
+             startupSyncService = mockk(relaxed = true),
+diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeContinueWatchingOwnershipTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeContinueWatchingOwnershipTest.kt
+index 179833f..a0fe0fb 100644
+--- a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeContinueWatchingOwnershipTest.kt
++++ b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeContinueWatchingOwnershipTest.kt
+@@ -236,6 +236,7 @@ class HomeContinueWatchingOwnershipTest {
+                 every { activeProviderContinueWatchingCutoffEpochMs(any(),any()) } returns null
+             }
+         val viewModel = HomeViewModel(
++            modSearchHistoryDataStore = io.mockk.mockk(relaxed = true), // Nuvio Mod: the mod's extra dependency
+             appContext = mockk(relaxed = true),
+             addonRepository = mockk(relaxed = true),
+             startupSyncService = mockk(relaxed = true),
+diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRepositoryBoundaryTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRepositoryBoundaryTest.kt
+index 7db2358..13de236 100644
+--- a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRepositoryBoundaryTest.kt
++++ b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRepositoryBoundaryTest.kt
+@@ -236,6 +236,7 @@ class HomeEnrichmentRepositoryBoundaryTest {
+                 every { getAllEpisodeProgress(any()) } returns flowOf(emptyMap())
+             }
+         val viewModel = HomeViewModel(
++            modSearchHistoryDataStore = io.mockk.mockk(relaxed = true), // Nuvio Mod: the mod's extra dependency
+             episodeShuffleStore = mockk(relaxed = true),
+             episodeShuffle = com.nuvio.tv.domain.model.EpisodeShuffle(),
+             appContext = mockk(relaxed = true),
+diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRetryTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRetryTest.kt
+index 60a0092..8f4b4b3 100644
+--- a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRetryTest.kt
++++ b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRetryTest.kt
+@@ -450,6 +450,7 @@ class HomeEnrichmentRetryTest {
+                 every { getAllEpisodeProgress(any()) } returns flowOf(emptyMap())
+             }
+         val viewModel = HomeViewModel(
++            modSearchHistoryDataStore = io.mockk.mockk(relaxed = true), // Nuvio Mod: the mod's extra dependency
+             episodeShuffleStore = mockk(relaxed = true),
+             episodeShuffle = com.nuvio.tv.domain.model.EpisodeShuffle(),
+             appContext = mockk(relaxed = true),
+diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomePosterWatchedTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomePosterWatchedTest.kt
+index 605ffbf..05b5a1c 100644
+--- a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomePosterWatchedTest.kt
++++ b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomePosterWatchedTest.kt
+@@ -111,6 +111,7 @@ class HomePosterWatchedTest {
+                 every { cacheCleared } returns MutableStateFlow(0)
+             }
+         val viewModel = HomeViewModel(
++            modSearchHistoryDataStore = io.mockk.mockk(relaxed = true), // Nuvio Mod: the mod's extra dependency
+             episodeShuffleStore = mockk(relaxed = true),
+             episodeShuffle = com.nuvio.tv.domain.model.EpisodeShuffle(),
+             appContext = mockk(relaxed = true),
+diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeTrailerCancellationTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeTrailerCancellationTest.kt
+index 4239b1f..14f7541 100644
+--- a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeTrailerCancellationTest.kt
++++ b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeTrailerCancellationTest.kt
+@@ -120,6 +120,7 @@ class HomeTrailerCancellationTest {
+                 every { getAllEpisodeProgress(any()) } returns flowOf(emptyMap())
+             }
+         val viewModel = HomeViewModel(
++            modSearchHistoryDataStore = io.mockk.mockk(relaxed = true), // Nuvio Mod: the mod's extra dependency
+             appContext = mockk(relaxed = true),
+             addonRepository = mockk(relaxed = true),
+             startupSyncService = mockk(relaxed = true),
+diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeTrailerLookupTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeTrailerLookupTest.kt
+index 631015f..8a2e7e8 100644
+--- a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeTrailerLookupTest.kt
++++ b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeTrailerLookupTest.kt
+@@ -251,6 +251,7 @@ class HomeTrailerLookupTest {
+                 every { getAllEpisodeProgress(any()) } returns flowOf(emptyMap())
+             }
+         val viewModel = HomeViewModel(
++            modSearchHistoryDataStore = io.mockk.mockk(relaxed = true), // Nuvio Mod: the mod's extra dependency
+             appContext = mockk(relaxed = true),
+             addonRepository = mockk(relaxed = true),
+             startupSyncService = mockk(relaxed = true),
+diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeWatchedTitlesPipelineTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeWatchedTitlesPipelineTest.kt
+index 1aa944a..cb29fd8 100644
+--- a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeWatchedTitlesPipelineTest.kt
++++ b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeWatchedTitlesPipelineTest.kt
+@@ -288,6 +288,7 @@ class HomeWatchedTitlesPipelineTest {
+                 every { observeWatchedMovieIds() } returns flowOf(emptySet())
+             }
+         val viewModel = HomeViewModel(
++            modSearchHistoryDataStore = io.mockk.mockk(relaxed = true), // Nuvio Mod: the mod's extra dependency
+             appContext = mockk(relaxed = true),
+             addonRepository = mockk(relaxed = true),
+             startupSyncService = mockk(relaxed = true),
+diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/search/SearchViewModelConcurrencyTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/search/SearchViewModelConcurrencyTest.kt
+index 6896b21..ac53c34 100644
+--- a/app/src/test/java/com/nuvio/tv/ui/screens/search/SearchViewModelConcurrencyTest.kt
++++ b/app/src/test/java/com/nuvio/tv/ui/screens/search/SearchViewModelConcurrencyTest.kt
+@@ -133,6 +133,7 @@ class SearchViewModelConcurrencyTest {
+         every { watchedSeries.fullyWatchedSeriesIds } returns MutableStateFlow(emptySet())
+ 
+         return SearchViewModel(
++            modCollectionsDataStore = io.mockk.mockk(relaxed = true), // Nuvio Mod: the mod's extra dependency
+             addonRepository = addonRepository,
+             catalogRepository = catalogRepository,
+             metaRepository = mockk(relaxed = true),
+diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/search/SearchViewModelPaginationTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/search/SearchViewModelPaginationTest.kt
+index 2a4614c..f1780c9 100644
+--- a/app/src/test/java/com/nuvio/tv/ui/screens/search/SearchViewModelPaginationTest.kt
++++ b/app/src/test/java/com/nuvio/tv/ui/screens/search/SearchViewModelPaginationTest.kt
+@@ -219,6 +219,7 @@ class SearchViewModelPaginationTest {
+         every { watchedSeries.fullyWatchedSeriesIds } returns MutableStateFlow(emptySet())
+ 
+         return SearchViewModel(
++            modCollectionsDataStore = io.mockk.mockk(relaxed = true), // Nuvio Mod: the mod's extra dependency
+             addonRepository = SingleAddonRepository(addon),
+             catalogRepository = repository,
+             metaRepository = mockk(relaxed = true),
+diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/search/SearchViewModelSpeedTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/search/SearchViewModelSpeedTest.kt
+index fd923d0..040f4fc 100644
+--- a/app/src/test/java/com/nuvio/tv/ui/screens/search/SearchViewModelSpeedTest.kt
++++ b/app/src/test/java/com/nuvio/tv/ui/screens/search/SearchViewModelSpeedTest.kt
+@@ -548,6 +548,7 @@ class SearchViewModelSpeedTest {
+         every { watchedSeries.fullyWatchedSeriesIds } returns MutableStateFlow(emptySet())
+ 
+         return SearchViewModel(
++            modCollectionsDataStore = io.mockk.mockk(relaxed = true), // Nuvio Mod: the mod's extra dependency
+             addonRepository = FixedAddonRepository(addons),
+             catalogRepository = catalogRepository,
+             metaRepository = mockk(relaxed = true),
+diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/search/SearchViewModelSuggestionsTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/search/SearchViewModelSuggestionsTest.kt
+index 95ff9f6..6aa71a0 100644
+--- a/app/src/test/java/com/nuvio/tv/ui/screens/search/SearchViewModelSuggestionsTest.kt
++++ b/app/src/test/java/com/nuvio/tv/ui/screens/search/SearchViewModelSuggestionsTest.kt
+@@ -433,6 +433,7 @@ class SearchViewModelSuggestionsTest {
+         every { watchedSeries.fullyWatchedSeriesIds } returns MutableStateFlow(emptySet())
+ 
+         return SearchViewModel(
++            modCollectionsDataStore = io.mockk.mockk(relaxed = true), // Nuvio Mod: the mod's extra dependency
+             addonRepository = SingleAddonRepository(addon),
+             catalogRepository = when {
+                 catalogTitles != null -> OrderedCatalogRepository(addon, catalogTitles, slowCatalogs)

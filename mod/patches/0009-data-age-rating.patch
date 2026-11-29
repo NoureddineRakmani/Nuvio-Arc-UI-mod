@@ -74,6 +74,29 @@ index 0000000..42fcd6a
 +
 +/** Nuvio Mod: blur always on, no Maximum extras (Home trailer re-blur), no automatic level changes. */
 +internal fun DeviceUiPreferences.modFixed(): DeviceUiPreferences = copy(visualQualityMode = VisualQualityMode.ENHANCED)
+diff --git a/app/src/main/java/com/nuvio/tv/data/local/TmdbSettingsDataStore.kt b/app/src/main/java/com/nuvio/tv/data/local/TmdbSettingsDataStore.kt
+index 784c8f7..84020e6 100644
+--- a/app/src/main/java/com/nuvio/tv/data/local/TmdbSettingsDataStore.kt
++++ b/app/src/main/java/com/nuvio/tv/data/local/TmdbSettingsDataStore.kt
+@@ -63,11 +63,17 @@ class TmdbSettingsDataStore @Inject constructor(
+                 useEpisodes = prefs[useEpisodesKey] ?: true,
+                 useTrailers = prefs[useTrailersKey] ?: false,
+                 useMoreLikeThis = prefs[useMoreLikeThisKey] ?: true,
+-                useCollections = prefs[useCollectionsKey] ?: true
++                useCollections = prefs[useCollectionsKey] ?: true,
++                modSources = com.nuvio.tv.core.metadata.ModSourceSettings.Prefs.read(prefs) // Nuvio Mod
+             )
+         }
+     }.stateIn(scope, SharingStarted.Eagerly, TmdbSettings())
+ 
++    /** Nuvio Mod: Settings > TMDB > Sources. */
++    suspend fun updateModSources(change: (com.nuvio.tv.core.metadata.ModSourceSettings) -> com.nuvio.tv.core.metadata.ModSourceSettings) {
++        store().edit { com.nuvio.tv.core.metadata.ModSourceSettings.Prefs.write(it, change(com.nuvio.tv.core.metadata.ModSourceSettings.Prefs.read(it))) }
++    }
++
+     suspend fun setEnabled(enabled: Boolean) {
+         store().edit { it[enabledKey] = enabled }
+     }
 diff --git a/app/src/main/java/com/nuvio/tv/data/local/V2AppearancePreferenceStore.kt b/app/src/main/java/com/nuvio/tv/data/local/V2AppearancePreferenceStore.kt
 index c863064..faa3906 100644
 --- a/app/src/main/java/com/nuvio/tv/data/local/V2AppearancePreferenceStore.kt

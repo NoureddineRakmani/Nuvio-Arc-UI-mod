@@ -295,7 +295,7 @@ index 1c4be0f..e2c173e 100644
                  Box(Modifier.fillMaxWidth().height(cardMetrics.cardHeight).clip(shape).background(cardBgColor)) {
                      AsyncImage(thumbnailRequest, episode.title.localizeEpisodeTitle(context),
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt
-index 9f6ce5a..4c5bb16 100644
+index 9f6ce5a..707700e 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt
 @@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
@@ -311,7 +311,7 @@ index 9f6ce5a..4c5bb16 100644
      }
      var logoLoaded by remember(logoUrl) { mutableStateOf(false) }
 +    // Nuvio Mod: the logo's own shape (width / height), so its box has no empty band under it.
-+    var modLogoEmpty by remember(logoUrl) { mutableStateOf(com.nuvio.tv.ui.screens.home.ModHeroFlight.knownLogoEmptyBottom(logoUrl)) } // Nuvio Mod: logo's transparent bottom
++    var modLogoEmpty by remember(logoUrl) { mutableStateOf<Float?>(com.nuvio.tv.ui.screens.home.ModHeroFlight.knownLogoEmptyBottom(logoUrl)) } // Nuvio Mod: logo's transparent bottom
 +    androidx.compose.runtime.LaunchedEffect(logoUrl, logoLoaded) { // Nuvio Mod
 +        val url = logoUrl ?: return@LaunchedEffect
 +        val img = context.imageLoader.memoryCache?.get(MemoryCache.Key(titleLogoCacheKey(url)))?.image
@@ -362,7 +362,7 @@ index 9f6ce5a..4c5bb16 100644
                  Box(
 -                    modifier = Modifier.height(logoHeight).fillMaxWidth(logoMaxWidth)
 -                        .padding(bottom = logoBottomPadding),
-+                    modifier = with(com.nuvio.tv.ui.screens.home.ModHeroFlight) { Modifier.modLogoBox(modLogoAspect, logoHeight, logoMaxWidth, logoBottomPadding, modLogoEmpty)
++                    modifier = with(com.nuvio.tv.ui.screens.home.ModHeroFlight) { Modifier.modLogoBox(modLogoAspect, logoHeight, logoMaxWidth, logoBottomPadding, modLogoEmpty ?: com.nuvio.tv.ui.screens.home.ModHeroFlight.homeLogoEmptyFor(meta.id) ?: 0f)
 +                        .padding(bottom = logoBottomPadding).modFlightPageLogo() }, // Nuvio Mod: glides in from Home's logo; box fits the logo
                      contentAlignment = Alignment.CenterStart
                  ) {
@@ -395,7 +395,7 @@ index 9f6ce5a..4c5bb16 100644
 +                    val modPlayAlpha by androidx.compose.animation.core.animateFloatAsState(if (nextToWatch != null || !isPlayEnabled) 1f else 0f, androidx.compose.animation.core.tween(220), label = "modPlayLabel")
                      Row(
 -                        modifier = Modifier
-+                        modifier = with(com.nuvio.tv.ui.screens.home.ModHeroFlight) { Modifier.modFlightPageLate(0, fromAbove = true) } // Nuvio Mod: first in the block (her order), so first to come down in as the description lands
++                        modifier = with(com.nuvio.tv.ui.screens.home.ModHeroFlight) { Modifier.modFlightPageLate(0, fromAbove = true).modTraceHeight("play") } // Nuvio Mod: first in the block (her order), so first to come down in as the description lands
 +                            .graphicsLayer { alpha = modPlayAlpha }
                              .then(
                                  if (com.nuvio.tv.domain.model.ScoutFeature.available) {
@@ -442,7 +442,7 @@ index 9f6ce5a..4c5bb16 100644
                              )
                          }
  
-@@ -530,10 +561,24 @@ fun HeroContentSection(
+@@ -530,10 +561,25 @@ fun HeroContentSection(
                              }
                          }
                      }
@@ -451,7 +451,8 @@ index 9f6ce5a..4c5bb16 100644
 -
 -                    if (!creditLine.isNullOrBlank()) {
 +                    Spacer(modifier = Modifier.height(4.dp)) // Nuvio Mod: small gap under the buttons, then the genre line
-+                    Box(Modifier.graphicsLayer { alpha = com.nuvio.tv.ui.v2.components.ModLook.DETAIL_LINES }) {
++                    androidx.compose.runtime.LaunchedEffect(nextToWatch != null) { com.nuvio.tv.core.performance.DetailEntryTrace.mark("mod_play_label_${nextToWatch != null}") } // Nuvio Mod: trace only
++                    Box(Modifier.graphicsLayer { alpha = com.nuvio.tv.ui.v2.components.ModLook.DETAIL_LINES; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha /* Nuvio Mod: no layer cut to the line's frame: Home's date and genre glide in from outside it */ }.then(with(com.nuvio.tv.ui.screens.home.ModHeroFlight) { Modifier.modTraceHeight("line") })) {
 +                        MetaInfoRow(
 +                            meta = meta,
 +                            hideImdbRating = hideMetaInfoImdb,
@@ -471,7 +472,7 @@ index 9f6ce5a..4c5bb16 100644
                          Text(
                              text = creditLine,
                              style = MaterialTheme.typography.labelLarge.copy(
-@@ -551,48 +596,57 @@ fun HeroContentSection(
+@@ -551,48 +597,82 @@ fun HeroContentSection(
                      // null (indistinguishable from 'still loading'), so a reserved box would sit
                      // empty forever. Instead animate the row in when ratings actually arrive, so
                      // ratingless titles show nothing (no gap) and rated titles get a soft settle.
@@ -485,7 +486,7 @@ index 9f6ce5a..4c5bb16 100644
 -                    val sourceLineShown = sourceLineEnabled && sourceSignal != null
                      if (sourceLineEnabled) {
 -                        Column(modifier = Modifier.animateContentSize()) {
-+                        Column(modifier = (if (v2Hero) with(ModHeroReserve) { Modifier.modLateRowRoom("source", loading = sourceSignal == null, shown = sourceSignal != null) } else Modifier.animateContentSize()).then(with(com.nuvio.tv.ui.screens.home.ModHeroFlight) { Modifier.modFlightPageLate(2, fromAbove = true).modFlightPageWipe(2) })) { // Nuvio Mod: room kept while the source loads; comes down in as the description lands
++                        Column(modifier = (if (v2Hero) with(ModHeroReserve) { Modifier.modLateRowRoom("source", loading = sourceSignal == null, shown = sourceSignal != null) } else Modifier.animateContentSize()).then(with(com.nuvio.tv.ui.screens.home.ModHeroFlight) { Modifier.modFlightPageLate(2, fromAbove = true).modFlightPageWipe(2).modTraceHeight("source") })) { // Nuvio Mod: room kept while the source loads; comes down in as the description lands
                              if (sourceSignal != null) {
 -                                Box(modifier = Modifier.heightIn(min = 24.dp)) {
 +                                Box(modifier = Modifier.heightIn(min = com.nuvio.tv.ui.v2.components.ModLook.DETAIL_BADGE_HEIGHT)) { // Nuvio Mod: no extra room above the badges (Arc: 24 dp); badge colours come from her badge settings; the first badge's outline lines up with the genre line
@@ -503,9 +504,9 @@ index 9f6ce5a..4c5bb16 100644
                      }
  
 -                    meta.description?.let { description ->
-+                    // Nuvio Mod: until the final details are in, the text that glided in from Home (the addon's first
-+                    // version often words it differently, and the page then changed it twice in front of the viewer).
-+                    val modHeldDescription = if (!ModDetailsComplete.isComplete(meta.id)) com.nuvio.tv.ui.screens.home.ModHeroFlight.homeDescriptionFor(meta.id) else null
++                    // Nuvio Mod: opened from Home, the text that glided in from Home stays for the whole visit (the addon's
++                    // versions often word it differently, and the page then changed it in front of the viewer).
++                    val modHeldDescription = com.nuvio.tv.ui.screens.home.ModHeroFlight.homeDescriptionFor(meta.id)
 +                    (modHeldDescription ?: meta.description)?.let { description ->
 +                        // Nuvio Mod: line count from the setting (known at once), not from the late source line.
 +                        val modDescLines = if (sourceLineShown || (v2Hero && sourceLineEnabled)) 6 else 8
@@ -530,7 +531,7 @@ index 9f6ce5a..4c5bb16 100644
 +                            // its size is learned so the next glide knows where the title lands before the page opens.
 +                            modifier = with(com.nuvio.tv.ui.screens.home.ModHeroFlight) {
 +                                Modifier.modFlightPagePiece(com.nuvio.tv.ui.screens.home.ModHeroFlight.Piece.DESCRIPTION, contentInsetY = if (modDescCut) 8.dp else 0.dp)
-+                                    .modFlightDescBox(description, modDescLines, modDescCut)
++                                    .modFlightDescBox(description, modDescLines, modDescCut).modTraceHeight("desc")
 +                            }
 +                                // Nuvio Mod: as wide as its longest line (the frame room is kept when it isn't cut off).
 +                                .then(if (modShaped != null) Modifier.width(com.nuvio.tv.ui.screens.home.ModHeroFlight.pageDescBoxWidth(modShaped)) else Modifier.fillMaxWidth(0.6f))
@@ -545,16 +546,41 @@ index 9f6ce5a..4c5bb16 100644
 -                        showFullReleaseDate = showFullReleaseDate,
 -                        tmdbRating = tmdbRating
 -                    )
-+                    Column(modifier = if (v2Hero) with(ModHeroReserve) { Modifier.modLateRowRoom("ratings_under_desc", loading = mdbListRatings == null, shown = mdbListRatings?.isEmpty() == false) } else Modifier.animateContentSize()) { // Nuvio Mod: ratings at the bottom of the description block; room kept while they load
-+                        if (mdbListRatings?.isEmpty() == false) {
-+                            MDBListRatingsRow(ratings = mdbListRatings, order = mdbListRatingOrder, iconSize = 18.dp, modifier = with(com.nuvio.tv.ui.screens.home.ModHeroFlight) { Modifier.modFlightPagePiece(com.nuvio.tv.ui.screens.home.ModHeroFlight.Piece.RATINGS).modFlightPageReveal(com.nuvio.tv.ui.screens.home.ModHeroFlight.Piece.RATINGS, 3, duringGlide = true, ms = 380) }) // Nuvio Mod: Home's ratings glide here (under the description) and open out // Nuvio Mod: smaller (was 24)
++                    Column(modifier = if (v2Hero) with(ModHeroReserve) { Modifier.modLateRowRoom("ratings_under_desc", loading = mdbListRatings == null, shown = mdbListRatings?.isEmpty() == false || modRatingsBadge(meta) != null) }.then(with(com.nuvio.tv.ui.screens.home.ModHeroFlight) { Modifier.modTraceHeight("ratings") }) else Modifier.animateContentSize()) { // Nuvio Mod: ratings at the bottom of the description block; room kept while they load
++                        // Nuvio Mod: the age rating | status badge on the ratings' left, as on Home; both glide from Home's.
++                        val modBadge = modRatingsBadge(meta)
++                        val modBadgeFromHome = com.nuvio.tv.ui.screens.home.ModHeroFlight.homeBadgeFor(meta.id) != null
++                        var modLastBadge by remember { mutableStateOf(modBadge) }
++                        if (modBadge != null) modLastBadge = modBadge
++                        if (mdbListRatings?.isEmpty() == false || modBadge != null) Row(verticalAlignment = Alignment.CenterVertically) {
++                            // Nuvio Mod: Home's badge is there from the start; a late one (Home had none) opens out and the ratings slide right.
++                            androidx.compose.animation.AnimatedVisibility(visible = modBadge != null,
++                                enter = if (modBadgeFromHome) androidx.compose.animation.EnterTransition.None else androidx.compose.animation.expandHorizontally(tween(380), expandFrom = Alignment.Start) + fadeIn(tween(380)),
++                                exit = androidx.compose.animation.ExitTransition.None) {
++                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)) {
++                                    modLastBadge?.let { (age, status) ->
++                                        // Nuvio Mod: the "•" after the badge glides with it (it stood still while the badge moved).
++                                        Row(with(com.nuvio.tv.ui.screens.home.ModHeroFlight) { Modifier.modFlightPagePiece(com.nuvio.tv.ui.screens.home.ModHeroFlight.Piece.BADGE) },
++                                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)) {
++                                            if (age != null && status != null) com.nuvio.tv.ui.screens.home.HeroCombinedMetaBadge(leftText = age, rightText = status, textStyle = MaterialTheme.typography.labelMedium, contentColor = NuvioTheme.colors.TextPrimary)
++                                            else com.nuvio.tv.ui.screens.home.HeroMetaBadge(text = age ?: status.orEmpty(), textStyle = MaterialTheme.typography.labelMedium, contentColor = NuvioTheme.colors.TextPrimary)
++                                            if (mdbListRatings?.isEmpty() == false) MetaInfoDivider()
++                                        }
++                                    }
++                                    Spacer(Modifier.width(0.dp)) // the row's spacing after the dot
++                                }
++                            }
++                            if (mdbListRatings?.isEmpty() == false) {
++                                val modIcon = com.nuvio.tv.ui.screens.home.ModHeroFlight.ratingsIconSize(com.nuvio.tv.ui.screens.home.ModHeroFlight.RATINGS_HOME_ICON, com.nuvio.tv.ui.screens.home.ModHeroFlight.RATINGS_PAGE_ICON) // Nuvio Mod: Home's icon size at first, the page's on landing
++                                MDBListRatingsRow(ratings = mdbListRatings, order = mdbListRatingOrder, iconSize = modIcon ?: 18.dp, modifier = with(com.nuvio.tv.ui.screens.home.ModHeroFlight) { Modifier.modFlightPagePiece(com.nuvio.tv.ui.screens.home.ModHeroFlight.Piece.RATINGS).modRatingsKeepHeight(modIcon).modFlightPageReveal(com.nuvio.tv.ui.screens.home.ModHeroFlight.Piece.RATINGS, 3, duringGlide = true, ms = 380) }) // Nuvio Mod: Home's ratings glide here (under the description) and open out to the right; their landing spot is the steady outer box (inside, the icons re-centre as they shrink and the spot moved 1 px at a time) // Nuvio Mod: smaller (was 24)
++                            }
 +                        }
 +                    }
 +                }
                  }
              }
          }
-@@ -611,6 +665,8 @@ internal fun PlayButton(
+@@ -611,6 +691,8 @@ internal fun PlayButton(
      restoreFocusToken: Int = 0,
      onFocusRestored: () -> Unit = {}
  ) {
@@ -563,7 +589,7 @@ index 9f6ce5a..4c5bb16 100644
      val isV2 = com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null
      val v2Cinematic = com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current?.visualStyle ==
          com.nuvio.tv.domain.model.VisualStyle.CINEMATIC_GLASS
-@@ -635,7 +691,7 @@ internal fun PlayButton(
+@@ -635,7 +717,7 @@ internal fun PlayButton(
              }
          },
          modifier = modifier
@@ -572,7 +598,7 @@ index 9f6ce5a..4c5bb16 100644
              .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
              .onFocusChanged {
                  if (it.hasFocus) com.nuvio.tv.core.performance.DetailEntryTrace.mark("controls_focus", once = true)
-@@ -675,7 +731,7 @@ internal fun PlayButton(
+@@ -675,7 +757,7 @@ internal fun PlayButton(
                  }
                  false
              }
@@ -581,7 +607,7 @@ index 9f6ce5a..4c5bb16 100644
              .then(
                  if (text == null) {
                      Modifier.semantics { this.contentDescription = playFallbackLabel }
-@@ -687,7 +743,7 @@ internal fun PlayButton(
+@@ -687,7 +769,7 @@ internal fun PlayButton(
          colors = ButtonDefaults.colors(
              containerColor = if (isV2) Color.Transparent else NuvioTheme.colors.Secondary,
              focusedContainerColor = if (isV2) {
@@ -590,7 +616,7 @@ index 9f6ce5a..4c5bb16 100644
              } else {
                  NuvioTheme.colors.Secondary
              },
-@@ -695,15 +751,15 @@ internal fun PlayButton(
+@@ -695,15 +777,15 @@ internal fun PlayButton(
              focusedContentColor = if (isV2) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.OnSecondary
          ),
          shape = ButtonDefaults.shape(
@@ -609,7 +635,7 @@ index 9f6ce5a..4c5bb16 100644
      ) {
          Row(
              verticalAlignment = Alignment.CenterVertically,
-@@ -727,7 +783,7 @@ internal fun PlayButton(
+@@ -727,7 +809,7 @@ internal fun PlayButton(
              ) {
                  Text(
                      text = text ?: stringResource(R.string.player_pill_play),
@@ -618,7 +644,7 @@ index 9f6ce5a..4c5bb16 100644
                  )
              }
          }
-@@ -743,20 +799,24 @@ private fun ScoutRateButton(
+@@ -743,20 +825,24 @@ private fun ScoutRateButton(
      onClick: () -> Unit,
      onFocused: () -> Unit
  ) {
@@ -646,7 +672,7 @@ index 9f6ce5a..4c5bb16 100644
          }
          return
      }
-@@ -767,7 +827,7 @@ private fun ScoutRateButton(
+@@ -767,7 +853,7 @@ private fun ScoutRateButton(
              .size(NuvioTheme.spacing.xxxl)
              .nuvioControlSurface(CircleShape)
              .onFocusChanged { if (it.isFocused) onFocused() }
@@ -655,7 +681,7 @@ index 9f6ce5a..4c5bb16 100644
              .semantics { contentDescription = label },
          colors = IconButtonDefaults.colors(
              containerColor = if (rating != null) secondary else NuvioTheme.colors.BackgroundCard,
-@@ -776,7 +836,7 @@ private fun ScoutRateButton(
+@@ -776,7 +862,7 @@ private fun ScoutRateButton(
              focusedContentColor = NuvioTheme.colors.OnSecondary
          ),
          border = IconButtonDefaults.border(
@@ -664,7 +690,7 @@ index 9f6ce5a..4c5bb16 100644
          ),
          shape = IconButtonDefaults.shape(shape = CircleShape)
      ) {
-@@ -793,11 +853,14 @@ private fun ActionIconButtonPainter(
+@@ -793,11 +879,14 @@ private fun ActionIconButtonPainter(
      contentDescription: String,
      onClick: () -> Unit,
      onFocused: () -> Unit = {},
@@ -681,7 +707,7 @@ index 9f6ce5a..4c5bb16 100644
              Icon(painter, null, Modifier.size(17.dp))
          }
          return
-@@ -811,7 +874,7 @@ private fun ActionIconButtonPainter(
+@@ -811,7 +900,7 @@ private fun ActionIconButtonPainter(
              .onFocusChanged { state ->
                  if (state.isFocused) onFocused()
              }
@@ -690,7 +716,7 @@ index 9f6ce5a..4c5bb16 100644
          scale = if (isV2) IconButtonDefaults.scale(focusedScale = 1f) else IconButtonDefaults.scale(),
          colors = IconButtonDefaults.colors(
              containerColor = if (isV2) Color.Transparent else NuvioTheme.colors.BackgroundCard,
-@@ -854,11 +917,14 @@ private fun ActionIconButton(
+@@ -854,11 +943,14 @@ private fun ActionIconButton(
      selectedContentColor: Color = Color.Black,
      busy: Boolean = false,
      onFocused: () -> Unit = {},
@@ -707,7 +733,7 @@ index 9f6ce5a..4c5bb16 100644
              when {
                  busy -> LoadingIndicator(Modifier.size(17.dp), color = androidx.tv.material3.LocalContentColor.current)
                  icon != null -> Icon(icon, null, Modifier.size(17.dp))
-@@ -918,7 +984,7 @@ private fun ActionIconButton(
+@@ -918,7 +1010,7 @@ private fun ActionIconButton(
                  }
                  false
              }
@@ -716,7 +742,7 @@ index 9f6ce5a..4c5bb16 100644
              .semantics {
                  if (toggleable) {
                      role = Role.Checkbox
-@@ -1033,50 +1099,82 @@ private fun MetaInfoRow(
+@@ -1033,50 +1125,93 @@ private fun MetaInfoRow(
  
      Column(verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)) {
          // Primary row: Genres, Release, Ratings
@@ -747,24 +773,20 @@ index 9f6ce5a..4c5bb16 100644
 -                    MetaInfoDivider()
 +            // Nuvio Mod: Home's first genre and date glide here at Home's distance; the other genres open out between them.
 +            val modLate = with(com.nuvio.tv.ui.screens.home.ModHeroFlight) { Modifier.modFlightPageLate(1, fromAbove = true) } // Nuvio Mod: right after the buttons (top to bottom), comes down in
-+            // Nuvio Mod: until the final details are in, Home's date and duration (the addon's first ones can differ).
++            // Nuvio Mod: opened from Home, Home's date and duration stay (the page's final ones can differ or be missing:
++            // they used to replace Home's right after the glide and the genres slid left).
 +            val modFinal = ModDetailsComplete.isComplete(meta.id)
-+            val modRuntime = (if (!modFinal) com.nuvio.tv.ui.screens.home.ModHeroFlight.homeRuntimeFor(meta.id) else null) ?: runtimeText?.takeIf { it.isNotBlank() } // Nuvio Mod
++            val modFinalAlpha by androidx.compose.animation.core.animateFloatAsState(if (modFinal) 1f else 0f, androidx.compose.animation.core.tween(380), label = "modLineRatings") // Nuvio Mod: IMDb/TMDB fade in (they popped in)
++            // Nuvio Mod: opened from Home, exactly Home's line (a duration Home didn't show arrived late and pushed the genres).
++            val modFromHome = com.nuvio.tv.ui.screens.home.ModHeroFlight.openedFromHome(meta.id)
++            val modRuntime = if (modFromHome) com.nuvio.tv.ui.screens.home.ModHeroFlight.homeRuntimeFor(meta.id) else runtimeText?.takeIf { it.isNotBlank() } // Nuvio Mod
 +            // Nuvio Mod: Apple's order (date, duration, genres, then IMDb/TMDB); every "•" with the same space around it.
 +            val modAfterGenres = shouldShowImdbRating || shouldShowTmdbRating
-+            // Nuvio Mod: each "•" travels with the word on its left (it used to drop in late, after the words).
-+            ((if (!modFinal) com.nuvio.tv.ui.screens.home.ModHeroFlight.homeDateFor(meta.id) else null) ?: yearText)?.let { year ->
-+                Row(
-+                    modifier = with(com.nuvio.tv.ui.screens.home.ModHeroFlight) { Modifier.modFlightPagePiece(com.nuvio.tv.ui.screens.home.ModHeroFlight.Piece.DATE) },
-+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-+                    verticalAlignment = Alignment.CenterVertically
-+                ) {
-+                    Text(
-+                        text = year,
-+                        style = com.nuvio.tv.ui.v2.components.ModLook.readable(MaterialTheme.typography.labelLarge),
-+                        color = NuvioTheme.extendedColors.textSecondary
-+                    )
-+                    if (modRuntime != null || meta.genres.isNotEmpty() || modAfterGenres) MetaInfoDivider()
++            run { // Nuvio Mod: trace only — Home's held line pieces against the page's own (no text logged)
++                val hd = com.nuvio.tv.ui.screens.home.ModHeroFlight.homeDateFor(meta.id); val hr = com.nuvio.tv.ui.screens.home.ModHeroFlight.homeRuntimeFor(meta.id); val hg = com.nuvio.tv.ui.screens.home.ModHeroFlight.homeGenresFor(meta.id)
++                val mg = meta.genres.take(MAX_VISIBLE_HERO_GENRES).map { localizedGenreLabel(context, it) }
++                androidx.compose.runtime.LaunchedEffect(modFinal, hd == yearText, hr == runtimeText, hg == mg, mg.size, modAfterGenres) {
++                    com.nuvio.tv.core.performance.DetailEntryTrace.mark("mod_line_final_${modFinal}_date_home_${hd != null}_page_${yearText != null}_same_${hd == yearText}_rt_home_${hr != null}_page_${!runtimeText.isNullOrBlank()}_same_${hr == runtimeText}_genres_home_${hg?.size}_page_${mg.size}_same_${hg == mg}_after_$modAfterGenres")
                  }
              }
 -
@@ -776,6 +798,21 @@ index 9f6ce5a..4c5bb16 100644
 -                )
 -                if (shouldShowImdbRating || shouldShowTmdbRating) {
 -                    MetaInfoDivider()
++            // Nuvio Mod: each "•" travels with the word on its left (it used to drop in late, after the words).
++            (if (modFromHome) com.nuvio.tv.ui.screens.home.ModHeroFlight.homeDateFor(meta.id) else yearText)?.let { year ->
++                Row(
++                    modifier = with(com.nuvio.tv.ui.screens.home.ModHeroFlight) { Modifier.modFlightPagePiece(com.nuvio.tv.ui.screens.home.ModHeroFlight.Piece.DATE) },
++                    horizontalArrangement = Arrangement.spacedBy(6.dp),
++                    verticalAlignment = Alignment.CenterVertically
++                ) {
++                    Text(
++                        text = year,
++                        style = com.nuvio.tv.ui.v2.components.ModLook.readable(MaterialTheme.typography.labelLarge),
++                        color = NuvioTheme.extendedColors.textSecondary
++                    )
++                    if (modRuntime != null || meta.genres.isNotEmpty() || modAfterGenres) MetaInfoDivider()
++                }
++            }
 +            modRuntime?.let { runtime ->
 +                Row(
 +                    modifier = with(com.nuvio.tv.ui.screens.home.ModHeroFlight) { Modifier.modFlightPagePiece(com.nuvio.tv.ui.screens.home.ModHeroFlight.Piece.RUNTIME) }, // Nuvio Mod: arrives from Home's duration, like the date
@@ -784,11 +821,11 @@ index 9f6ce5a..4c5bb16 100644
 +                ) {
 +                    Text(text = runtime, style = com.nuvio.tv.ui.v2.components.ModLook.readable(MaterialTheme.typography.labelLarge), color = NuvioTheme.extendedColors.textSecondary)
 +                    if (meta.genres.isNotEmpty() || modAfterGenres) MetaInfoDivider()
-                 }
-             }
++                }
++            }
 +            val modMetaGenres = remember(meta.genres) { meta.genres.take(MAX_VISIBLE_HERO_GENRES).map { localizedGenreLabel(context, it) } }
-+            // Nuvio Mod: Home's genres until the final details are in (same reason as the description).
-+            val modGenres = (if (!ModDetailsComplete.isComplete(meta.id)) com.nuvio.tv.ui.screens.home.ModHeroFlight.homeGenresFor(meta.id)?.take(MAX_VISIBLE_HERO_GENRES) else null) ?: modMetaGenres
++            // Nuvio Mod: opened from Home, Home's genres for the whole visit (same reason as the description).
++            val modGenres = com.nuvio.tv.ui.screens.home.ModHeroFlight.homeGenresFor(meta.id)?.take(MAX_VISIBLE_HERO_GENRES) ?: modMetaGenres
 +            if (modGenres.isNotEmpty()) Row(
 +                modifier = Modifier.weight(1f, fill = false).then(with(com.nuvio.tv.ui.screens.home.ModHeroFlight) {
 +                    Modifier.modFlightPagePiece(com.nuvio.tv.ui.screens.home.ModHeroFlight.Piece.GENRE).modFlightPageReveal(com.nuvio.tv.ui.screens.home.ModHeroFlight.Piece.GENRE, 3, duringGlide = true) /* Nuvio Mod: opens left to right (the date is no longer a door on its right) */
@@ -799,13 +836,13 @@ index 9f6ce5a..4c5bb16 100644
 +                modGenres.forEachIndexed { i, genre ->
 +                    if (i > 0) MetaInfoDivider()
 +                    Text(text = genre, style = com.nuvio.tv.ui.v2.components.ModLook.readable(MaterialTheme.typography.labelLarge), color = NuvioTheme.extendedColors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-+                }
-+                if (modAfterGenres) MetaInfoDivider()
-+            }
+                 }
++                if (modAfterGenres) Box(Modifier.graphicsLayer { alpha = modFinalAlpha }) { MetaInfoDivider() } // Nuvio Mod: with the IMDb/TMDB after it (it showed alone before them)
+             }
  
              imdbRating?.let { rating ->
                  Row(
-+                    modifier = modLate.graphicsLayer { alpha = if (modFinal) 1f else 0f }, // Nuvio Mod: shown with the final details
++                    modifier = modLate.graphicsLayer { alpha = modFinalAlpha }, // Nuvio Mod: shown with the final details
                      verticalAlignment = Alignment.CenterVertically,
                      horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)
                  ) {
@@ -823,15 +860,15 @@ index 9f6ce5a..4c5bb16 100644
                          color = NuvioTheme.extendedColors.textSecondary
                      )
                  }
-@@ -1084,6 +1182,7 @@ private fun MetaInfoRow(
+@@ -1084,6 +1219,7 @@ private fun MetaInfoRow(
  
              tmdbRating?.let { rating ->
                  Row(
-+                    modifier = modLate.graphicsLayer { alpha = if (modFinal) 1f else 0f }, // Nuvio Mod: shown with the final details
++                    modifier = modLate.graphicsLayer { alpha = modFinalAlpha }, // Nuvio Mod: shown with the final details
                      verticalAlignment = Alignment.CenterVertically,
                      horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)
                  ) {
-@@ -1096,7 +1195,7 @@ private fun MetaInfoRow(
+@@ -1096,7 +1232,7 @@ private fun MetaInfoRow(
                      val ratingText = remember(rating) { (rating * 10).toInt().toString() }
                      Text(
                          text = ratingText,
@@ -840,7 +877,7 @@ index 9f6ce5a..4c5bb16 100644
                          color = NuvioTheme.extendedColors.textSecondary
                      )
                  }
-@@ -1104,8 +1203,13 @@ private fun MetaInfoRow(
+@@ -1104,8 +1240,13 @@ private fun MetaInfoRow(
          }
  
          // Secondary row: Runtime, Age Rating, Status, Country, Language
@@ -855,7 +892,7 @@ index 9f6ce5a..4c5bb16 100644
                  horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
                  verticalAlignment = Alignment.CenterVertically
              ) {
-@@ -1284,7 +1388,7 @@ private fun formatRuntime(runtime: String): String? {
+@@ -1284,7 +1425,7 @@ private fun formatRuntime(runtime: String): String? {
  private fun MetaInfoDivider() {
      Text(
          text = "•",
@@ -864,7 +901,7 @@ index 9f6ce5a..4c5bb16 100644
          color = NuvioTheme.extendedColors.textTertiary
      )
  }
-@@ -1293,12 +1397,14 @@ private fun MetaInfoDivider() {
+@@ -1293,12 +1434,14 @@ private fun MetaInfoDivider() {
  @OptIn(ExperimentalTvMaterial3Api::class)
  @Composable
  private fun V2DetailGlassAction(label: String, onClick: () -> Unit, onFocused: () -> Unit,
@@ -880,7 +917,7 @@ index 9f6ce5a..4c5bb16 100644
          .onPreviewKeyEvent { event ->
              val native = event.nativeKeyEvent
              if (onLongPress != null && native.keyCode == AndroidKeyEvent.KEYCODE_MENU) {
-@@ -1308,8 +1414,12 @@ private fun V2DetailGlassAction(label: String, onClick: () -> Unit, onFocused: (
+@@ -1308,8 +1451,12 @@ private fun V2DetailGlassAction(label: String, onClick: () -> Unit, onFocused: (
                  if (native.action == AndroidKeyEvent.ACTION_UP) consumed = false
                  true
              } else false
@@ -1044,7 +1081,7 @@ index c824702..509add8 100644
      }
  }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
-index edd2c02..f24ae13 100644
+index edd2c02..264fbef 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
 @@ -233,9 +233,9 @@ class MetaDetailsViewModel @Inject constructor(
@@ -1059,7 +1096,7 @@ index edd2c02..f24ae13 100644
  
      /**
       * Kick the stream prefetch as early as the play target is knowable -
-@@ -1140,6 +1140,9 @@ class MetaDetailsViewModel @Inject constructor(
+@@ -1140,12 +1140,26 @@ class MetaDetailsViewModel @Inject constructor(
                  )
              }
  
@@ -1069,7 +1106,32 @@ index edd2c02..f24ae13 100644
              val metaLookupId = resolveMetaLookupId(itemId = itemId, itemType = itemType)
              // Update effective content ID as early as possible so watch-progress
              // observers use the canonical (usually IMDB) ID, not the navigation ID.
-@@ -1331,6 +1334,7 @@ class MetaDetailsViewModel @Inject constructor(
+             if (metaLookupId != itemId) {
+                 _effectiveContentId.value = metaLookupId
+             }
++            // Nuvio Mod: a title whose original language has its own addon (PG Dex FR for French titles) takes its
++            // information from it first, the same answer Home asked for (shared cache); its words are kept on the box.
++            val modRouted = com.nuvio.tv.core.metadata.ModMetaRouting.addonFor(tmdbSettingsDataStore.settings.value, itemId, metaLookupId)
++            val modRoutedMeta = modRouted?.let { url ->
++                (metaRepository.getMeta(addonBaseUrl = url, type = itemType, id = metaLookupId).first { it !is NetworkResult.Loading } as? NetworkResult.Success)?.data
++            }
++            if (modRouted != null && modRoutedMeta != null) {
++                com.nuvio.tv.core.metadata.ModMetaTextStore.put(modRouted, itemType, itemId, modRoutedMeta)
++                applyMetaWithEnrichment(modRoutedMeta)
++                return@launch
++            }
+             val preferExternal = layoutPreferenceDataStore.preferExternalMetaAddonDetail.first()
+ 
+             if (preferExternal) {
+@@ -1193,6 +1207,7 @@ class MetaDetailsViewModel @Inject constructor(
+                 }
+ 
+                 if (preferredMeta != null) {
++                    com.nuvio.tv.core.metadata.ModMetaTextStore.put(preferred, itemType, itemId, preferredMeta) // Nuvio Mod: its words kept on the box
+                     applyMetaWithEnrichment(preferredMeta)
+                 } else {
+                     metaRepository.getMetaFromAllAddons(type = itemType, id = metaLookupId).flowOn(MetaCaller(TITLE_PAGE_META_CALLER)).collect { result ->
+@@ -1331,6 +1346,7 @@ class MetaDetailsViewModel @Inject constructor(
      private fun publishMetaToUi(addonMeta: Meta) {
          com.nuvio.tv.core.performance.DetailEntryTrace.mark("metadata_publish")
          val meta = calendarComingUp.withEarlierReleases(addonMeta)
@@ -1077,15 +1139,16 @@ index edd2c02..f24ae13 100644
          // Update the effective content ID so watch-progress observers pick up
          // the canonical ID (e.g. IMDB "tt0396375") instead of the navigation ID
          // (which may be "tmdb:13836").  Don't downgrade from an IMDB ID to a
-@@ -1397,6 +1401,7 @@ class MetaDetailsViewModel @Inject constructor(
+@@ -1397,6 +1413,8 @@ class MetaDetailsViewModel @Inject constructor(
  
      private fun applyMeta(meta: Meta) {
          publishMetaToUi(meta)
 +        ModDetailsComplete.done(itemId, meta.id, _uiState.value.meta?.id) // Nuvio Mod: final details are on screen
++        com.nuvio.tv.core.performance.DetailEntryTrace.mark("mod_details_complete") // Nuvio Mod: trace only
          // Calculate next to watch after meta is loaded
          reevaluateSeriesWatchedBadge()
          calculateNextToWatch()
-@@ -1845,6 +1850,15 @@ class MetaDetailsViewModel @Inject constructor(
+@@ -1845,6 +1863,15 @@ class MetaDetailsViewModel @Inject constructor(
          }
      }
  
@@ -1101,7 +1164,7 @@ index edd2c02..f24ae13 100644
      private suspend fun loadMDBListRatings(meta: Meta) {
          val settings = mdbListSettingsDataStore.settings.first()
          val isMdbListActive = mdbListRepository.isAvailable(settings)
-@@ -1858,7 +1872,8 @@ class MetaDetailsViewModel @Inject constructor(
+@@ -1858,7 +1885,8 @@ class MetaDetailsViewModel @Inject constructor(
  
          _uiState.update { state ->
              state.copy(
@@ -1111,6 +1174,52 @@ index edd2c02..f24ae13 100644
                  mdbListRatingOrder = settings.enabledRatingOrder(),
                  isMdbListRatingsActive = isMdbListActive
              )
+@@ -2017,7 +2045,7 @@ class MetaDetailsViewModel @Inject constructor(
+                         _uiState.update { state ->
+                             val current = state.meta ?: meta
+                             state.copy(
+-                                meta = current.copy(
++                                meta = if (true) with(com.nuvio.tv.core.metadata.ModMetaMerge) { current.withTmdbHero(hero, settings) } else current.copy( // Nuvio Mod: the shared merge (core/metadata); Arc's is off
+                                     background = if (settings.useArtwork) hero.backdrop ?: current.background else current.background,
+                                     logo = if (settings.useArtwork) hero.logo ?: current.logo else current.logo,
+                                     description = if (settings.useBasicInfo) hero.description ?: current.description else current.description,
+@@ -2051,14 +2079,16 @@ class MetaDetailsViewModel @Inject constructor(
+ 
+         var updated = meta
+ 
+-        if (enrichment != null && settings.useArtwork) {
++        if (enrichment != null) com.nuvio.tv.core.metadata.ModMetaRouting.remember(enrichment.language, itemId, meta.id, meta.imdbId) // Nuvio Mod: routes this title from now on
++        if (enrichment != null) updated = with(com.nuvio.tv.core.metadata.ModMetaMerge) { updated.withTmdb(enrichment, settings) } // Nuvio Mod: the shared merge (core/metadata); Arc's below is off
++        if (enrichment != null && false && settings.useArtwork) {
+             updated = updated.copy(
+                 background = enrichment.backdrop ?: updated.background,
+                 logo = enrichment.logo ?: updated.logo
+             )
+         }
+ 
+-        if (enrichment != null && settings.useBasicInfo) {
++        if (enrichment != null && false && settings.useBasicInfo) {
+             updated = updated.copy(
+                 name = enrichment.localizedTitle ?: updated.name,
+                 description = enrichment.description ?: updated.description
+@@ -2073,7 +2103,7 @@ class MetaDetailsViewModel @Inject constructor(
+             _uiState.update { it.copy(tmdbRating = enrichment.rating.toFloat()) }
+         }
+ 
+-        if (enrichment != null && settings.useDetails) {
++        if (enrichment != null && false && settings.useDetails) {
+             updated = updated.copy(
+                 runtime = enrichment.runtimeMinutes?.toString() ?: updated.runtime,
+                 status = enrichment.status ?: updated.status,
+@@ -2187,6 +2217,8 @@ class MetaDetailsViewModel @Inject constructor(
+     ): List<Video> = videos.map { video ->
+         val key = if (video.season != null && video.episode != null) video.season to video.episode else null
+         val ep = key?.let { episodeMap[it] }
++        // Nuvio Mod: the shared merge (core/metadata; release dates as Arc's below); Arc's own is off.
++        if (true) with(com.nuvio.tv.core.metadata.ModMetaMerge) { video.withTmdb(ep, settings, com.nuvio.tv.core.metadata.ModMetaRouting.addonFor(settings, itemId) != null) }.copy(released = selectEpisodeReleaseValue(addonReleased = video.released, tmdbAirDate = ep?.airDate, useTmdbReleaseDates = false)) else
+         video.copy(
+             title = if (settings.useEpisodes) ep?.title ?: video.title else video.title,
+             overview = if (settings.useEpisodes) ep?.overview ?: video.overview else video.overview,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModDetailsComplete.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModDetailsComplete.kt
 new file mode 100644
 index 0000000..599cf80
@@ -1280,5 +1389,36 @@ index 0000000..ecd553e
 +    fun saveNumber(context: Context, name: String, value: Float) {
 +        val p = prefs(context)
 +        if (p.getFloat("n_$name", Float.NaN) != value) p.edit().putFloat("n_$name", value).apply()
++    }
++}
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModRatingsBadge.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModRatingsBadge.kt
+new file mode 100644
+index 0000000..b0f20a9
+--- /dev/null
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModRatingsBadge.kt
+@@ -0,0 +1,25 @@
++package com.nuvio.tv.ui.screens.detail
++
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.remember
++import androidx.compose.ui.platform.LocalContext
++import com.nuvio.tv.domain.model.ContentType
++import com.nuvio.tv.domain.model.Meta
++
++/**
++ * Nuvio Mod: the title page's age rating | status badge (left of the ratings, as on Home).
++ * Opened from Home, Home's badge stays for the whole visit (it glided in; the page's own can differ or come late);
++ * otherwise the page's, in Home's words. Shown once the final details are in, so it doesn't change in front of the viewer.
++ */
++@Composable
++internal fun modRatingsBadge(meta: Meta): Pair<String?, String?>? {
++    com.nuvio.tv.ui.screens.home.ModHeroFlight.homeBadgeFor(meta.id)?.let { return it }
++    if (!ModDetailsComplete.isComplete(meta.id)) return null
++    val context = LocalContext.current
++    val isSeries = meta.type == ContentType.SERIES || meta.type == ContentType.TV
++    return remember(meta.ageRating, meta.status, isSeries) {
++        val age = meta.ageRating?.trim()?.takeIf { it.isNotBlank() }
++        val status = com.nuvio.tv.ui.screens.home.heroStatusLabel(meta.status, isSeries) { context.getString(it) }
++        if (age == null && status == null) null else age to status
 +    }
 +}
