@@ -27,7 +27,7 @@ All commands work in the normal terminal (fish is fine).
 |---|---|
 | `bash ~/nuvio-try edit` | Fresh copy of Arc + all changes in `~/nuvio-mod-dev/arc`, no build. |
 | *(edit any file under `~/nuvio-mod-dev/arc/app/src`)* | Code is in `app/src/main/java/com/nuvio/tv/`, texts and images in `app/src/main/res/`. |
-| `bash ~/nuvio-try keep` | Build and install the folder **as it is now**, with your edits (`keep smooth`, `keep fast` also work). |
+| `bash ~/nuvio-try keep` | Build and install the folder **as it is now**, with your edits (`keep smooth`, `keep fast` also work). `keep quick` (~2 min, 20-30 s of PC build after a small edit): like `fast` without R8 and without pre-compiling on the box, to check looks and behaviour — not to judge speed. |
 | `bash ~/nuvio-try save "what I changed"` | Turns your edits into the patch files, checks they rebuild your folder exactly, sends them to GitHub (`dev`). |
 | `bash ~/nuvio-try discard` | Throws your unsaved edits away and gives a fresh copy. |
 | `bash ~/nuvio-try update` | Arc released a new version: moves my changes onto it. It says whether everything fits; then `keep fast` to try and `save` to keep. If it lists files "by hand", tell Claude. |

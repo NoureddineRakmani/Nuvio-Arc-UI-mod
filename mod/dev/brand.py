@@ -141,6 +141,18 @@ def main():
               'listOf("fullDebug", "fullRelease").forEach {\n'
               '    android.sourceSets.maybeCreate(it).res.srcDir(rootProject.file("mod-brand/res"))\n'
               "}\n")
+    # Test-build switches, used only by mod/dev/try.sh (CI never sets these properties, so they change nothing there).
+    dev_marker = "// Nuvio Mod: test builds from mod/dev/try.sh only"
+    if dev_marker not in g:
+        g = g.rstrip("\n") + "\n\n" + dev_marker + """ (CI never sets these). modDevBuild: no lint scan (it never
+// changes the app). modAbi: only the TV box's ABI. modQuick: no R8 (same looks and behaviour, a bit slower:
+// never for speed measurements).
+if (providers.gradleProperty("modDevBuild").orNull == "true") android.lint.checkReleaseBuilds = false
+providers.gradleProperty("modAbi").orNull?.let { abi -> android.splits.abi { reset(); include(abi) } }
+if (providers.gradleProperty("modQuick").orNull == "true") {
+    android.buildTypes.getByName("release") { isMinifyEnabled = false; isShrinkResources = false }
+}
+"""
     if a.no_updates:
         g, n = re.subn(r'buildConfigField\("boolean", "UPDATE_CHECK_ENABLED", "true"\)',
                        'buildConfigField("boolean", "UPDATE_CHECK_ENABLED", "false")', g)
