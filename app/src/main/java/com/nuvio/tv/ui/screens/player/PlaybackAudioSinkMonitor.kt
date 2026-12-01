@@ -9,6 +9,7 @@ import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import com.nuvio.tv.core.report.PlaybackRecorder
 import com.nuvio.tv.ui.screens.player.iec.IecPassthroughAudioSink
 import java.lang.reflect.Field
 import kotlin.math.abs
@@ -18,6 +19,32 @@ private const val JITTER_MAX_WINDOW_MS = 250L
 private const val JITTER_MAX_PLAUSIBLE_MS = 500L
 private const val JITTER_EVENT_MS = 20L
 private const val JITTER_MIN_SAMPLES = 25
+private const val GAP_EVENT_EVERY_MS = 2_000L
+private const val GAP_SEEK_MS = 30_000L
+
+/**
+ * A reading the jitter figures leave out as implausible: the clock strayed more than half a second from the wall
+ * clock, or the position was not read for more than a quarter second while playing. A jump of many seconds is a seek.
+ */
+internal fun isAudioClockGap(playing: Boolean, wallDeltaMs: Long, offMs: Long): Boolean =
+    playing && wallDeltaMs >= JITTER_MIN_INTERVAL_MS && abs(offMs) < GAP_SEEK_MS &&
+        (wallDeltaMs > JITTER_MAX_WINDOW_MS || abs(offMs) > JITTER_MAX_PLAUSIBLE_MS)
+
+/** At most one line every [everyMs]; the gaps in between are counted on the next line. */
+internal class GapLimiter(private val everyMs: Long = GAP_EVENT_EVERY_MS) {
+    private var lastAtMs = Long.MIN_VALUE
+    private var held = 0
+
+    /** The number of gaps held back since the last line, or -1 when this one is held back too. */
+    fun take(nowMs: Long): Int {
+        if (lastAtMs != Long.MIN_VALUE && nowMs - lastAtMs < everyMs) {
+            held += 1
+            return -1
+        }
+        lastAtMs = nowMs
+        return held.also { held = 0 }
+    }
+}
 
 /** How far the reported audio position strays from wall clock over one playback. */
 internal data class AudioClockJitter(
@@ -54,6 +81,9 @@ internal class PlaybackAudioSinkMonitor(
 
     @Volatile
     private var jitterLastWallMs: Long = 0L
+
+    @Volatile
+    private var lastPositionUs: Long = C.TIME_UNSET
 
     @Volatile
     private var jitterSamples: Int = 0
@@ -94,6 +124,8 @@ internal class PlaybackAudioSinkMonitor(
     private var cachedAudioTrackField: Field? = null
 
     private var startThresholdAppliedThisTrack: Boolean = false
+
+    private val gapLimiter = GapLimiter()
 
     // A new track re-baselines without counting: only a device change on the same
     // track is a route change.
@@ -136,6 +168,7 @@ internal class PlaybackAudioSinkMonitor(
     /** Called with the sink position the renderer has just read, on the playback thread. */
     fun onPositionRead(positionUs: Long, playbackSpeed: Float) {
         if (positionUs == AudioSink.CURRENT_POSITION_NOT_SET) return
+        lastPositionUs = positionUs
         val nowMs = SystemClock.elapsedRealtime()
         val lastWall = jitterLastWallMs
         if (lastWall != 0L && nowMs - lastWall < JITTER_MIN_INTERVAL_MS) return
@@ -146,6 +179,16 @@ internal class PlaybackAudioSinkMonitor(
             val posDeltaMs = (positionUs - lastPos) / 1_000L
             val expectedMs = (wallDeltaMs * playbackSpeed).toLong()
             val absMs = abs(posDeltaMs - expectedMs)
+            if (isAudioClockGap(playbackActive, wallDeltaMs, posDeltaMs - expectedMs)) {
+                val held = gapLimiter.take(nowMs)
+                if (held >= 0) {
+                    PlaybackRecorder.event(
+                        com.nuvio.tv.core.report.RecorderEvent.AUDIO_CLOCK_GAP,
+                        "wallMs=$wallDeltaMs audioMs=$posDeltaMs offMs=${posDeltaMs - expectedMs} atAudioMs=${positionUs / 1_000L}" +
+                            if (held > 0) " heldBack=$held" else ""
+                    )
+                }
+            }
             val counted = playbackActive &&
                 wallDeltaMs in JITTER_MIN_INTERVAL_MS..JITTER_MAX_WINDOW_MS &&
                 absMs <= JITTER_MAX_PLAUSIBLE_MS
@@ -153,7 +196,10 @@ internal class PlaybackAudioSinkMonitor(
                 jitterSamples += 1
                 jitterSumAbsMs += absMs
                 if (absMs > jitterMaxAbsMs) jitterMaxAbsMs = absMs
-                if (absMs >= JITTER_EVENT_MS) jitterEvents += 1
+                if (absMs >= JITTER_EVENT_MS) {
+                    jitterEvents += 1
+                    PlaybackRecorder.noteClockJump(posDeltaMs - expectedMs)
+                }
                 driftWallAccumMs += wallDeltaMs
                 driftPosAccumMs += posDeltaMs
                 driftExpectedAccumMs += expectedMs
@@ -173,6 +219,9 @@ internal class PlaybackAudioSinkMonitor(
         jitterLastPosUs = positionUs
         jitterLastWallMs = nowMs
     }
+
+    /** The sink position the renderer read last, in milliseconds, or null before the first read. */
+    fun lastAudioPositionMs(): Long? = lastPositionUs.takeIf { it != C.TIME_UNSET }?.div(1_000L)
 
     fun audioClockJitter(): AudioClockJitter? {
         val n = jitterSamples
@@ -216,6 +265,17 @@ internal class PlaybackAudioSinkMonitor(
             startThresholdAppliedThisTrack = true
         }
     }
+
+    /** TrueHD keep-alive filler written mid-content while playing, or null when the keep-alive is not running. */
+    fun iecFillerWhilePlaying(): Long? = iecSink?.iecFillerWhilePlaying()
+
+    fun iecActive(): Boolean = iecSink?.isIecActive == true
+
+    fun takeIecQueueLowMs(): Int? = iecSink?.takeIf { it.isIecActive }?.takeIecQueueLowMs()
+
+    fun iecClockSteadied(): Boolean = iecSink?.iecClockSteadied() == true
+
+    fun iecClockReading(): com.nuvio.tv.ui.screens.player.iec.IecClockReading? = iecSink?.iecClockReading()
 
     /** The output track's own underrun count, or null when no track can be read. */
     fun nativeAudioTrackUnderrunCount(): Int? {

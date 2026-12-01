@@ -9,6 +9,14 @@ internal data class IecAudioTimestampSample(
     val nanoTime: Long
 )
 
+/** What the output said at the last position read; [source] is one of the SOURCE_ values of the clock. */
+internal class IecClockReading(
+    val headMs: Int,
+    val latencyMs: Int,
+    val source: Int,
+    val writeStalls: Int
+)
+
 internal class IecAudioTimestampClock(
     private val nowNanos: () -> Long = System::nanoTime
 ) {
@@ -25,6 +33,15 @@ internal class IecAudioTimestampClock(
     private var hasAcceptedTimestamp = false
     private var lastSystemTimeUs = C.TIME_UNSET
     private var lastPositionUs = C.TIME_UNSET
+    private val steadyClock = IecSteadyHeadClock()
+
+    /** True once this box's position has proved too jumpy to follow; lasts for the track, seeks included. */
+    val isSteadied: Boolean get() = steadyClock.engaged
+
+    /** Where the last position came from, or [SOURCE_NONE] before the first one. */
+    @Volatile
+    var lastSource: Int = SOURCE_NONE
+        private set
 
     init {
         reset()
@@ -36,6 +53,14 @@ internal class IecAudioTimestampClock(
         timestampWraps = 0L
         lastSystemTimeUs = C.TIME_UNSET
         lastPositionUs = C.TIME_UNSET
+        lastSource = SOURCE_NONE
+        steadyClock.reset()
+    }
+
+    /** A new track starts on the normal clock again. */
+    fun release() {
+        reset()
+        steadyClock.release()
     }
 
     fun positionUs(
@@ -47,7 +72,8 @@ internal class IecAudioTimestampClock(
         playHeld: Boolean,
         timestamp: IecAudioTimestampSample?,
         playbackSpeed: Float = 1f,
-        playing: Boolean = true
+        playing: Boolean = true,
+        guardJumps: Boolean = false
     ): Long {
         if (playHeld || writtenFrames <= 0L || startPtsUs == C.TIME_UNSET) {
             return AudioSink.CURRENT_POSITION_NOT_SET
@@ -60,6 +86,13 @@ internal class IecAudioTimestampClock(
         val safeHead = headFrames.coerceAtLeast(0L)
         val safeWritten = writtenFrames.coerceAtLeast(0L)
         val headUs = framesToUs(safeHead, sampleRate)
+        if (guardJumps && steadyClock.engaged) {
+            val rawSteadyUs = steadyClock.positionUs(systemTimeUs, headUs, playing)
+            val steadyWrittenUs = framesToUs(safeWritten, sampleRate)
+            val steadyUs = rawSteadyUs.coerceAtMost(steadyWrittenUs)
+            lastSource = if (rawSteadyUs >= steadyWrittenUs) SOURCE_AT_WRITTEN else SOURCE_STEADIED
+            return startPtsUs + (steadyUs - latencyUs.coerceAtLeast(0L)).coerceAtLeast(0L)
+        }
         poll(systemTimeUs, timestamp, headUs, sampleRate, speed)
         val fromTimestamp = state == State.TIMESTAMP_ADVANCING && hasAcceptedTimestamp
         var positionUs = if (fromTimestamp) {
@@ -74,8 +107,10 @@ internal class IecAudioTimestampClock(
             resetPoller()
             lastSystemTimeUs = C.TIME_UNSET
             lastPositionUs = C.TIME_UNSET
+            lastSource = SOURCE_AT_WRITTEN
         } else {
             positionUs = smooth(systemTimeUs, positionUs, speed, playing)
+            lastSource = if (fromTimestamp) SOURCE_TIMESTAMP else SOURCE_HEAD
         }
         val presentedUs = if (fromTimestamp) {
             positionUs.coerceAtLeast(0L)
@@ -84,7 +119,9 @@ internal class IecAudioTimestampClock(
         } else {
             (positionUs - latencyUs.coerceAtLeast(0L)).coerceAtLeast(0L)
         }
-        return startPtsUs + presentedUs
+        val resultUs = startPtsUs + presentedUs
+        if (guardJumps) steadyClock.observe(systemTimeUs, resultUs, playing)
+        return resultUs
     }
 
     private fun resetPoller() {
@@ -110,7 +147,8 @@ internal class IecAudioTimestampClock(
             return
         }
         lastTimestampSampleTimeUs = systemTimeUs
-        val stamp = sample
+        // As Kodi: a timestamp more than 2 s old says nothing about now.
+        val stamp = sample?.takeIf { systemTimeUs - it.nanoTime / 1000L <= MAX_TIMESTAMP_AGE_US }
         val updated = stamp != null
         var wrappedFrames = 0L
         if (stamp != null) {
@@ -279,11 +317,18 @@ internal class IecAudioTimestampClock(
         const val INITIALIZING_DURATION_US = 500_000L
         const val WAIT_FOR_ADVANCE_DURATION_US = 2_000_000L
         const val MAX_AUDIO_TIMESTAMP_OFFSET_US = 5L * C.MICROS_PER_SECOND
+        const val MAX_TIMESTAMP_AGE_US = 2L * C.MICROS_PER_SECOND
         const val MAX_POSITION_DRIFT_ADVANCING_TIMESTAMP_US = 1_000L
         const val MAX_POSITION_DRIFT_FOR_SMOOTHING_US = C.MICROS_PER_SECOND
         const val MAX_POSITION_SMOOTHING_SPEED_CHANGE_PERCENT = 10
         const val WRAP_FROM = 0xC0000000L
         const val WRAP_TO = 0x40000000L
+
+        const val SOURCE_NONE = -1
+        const val SOURCE_HEAD = 0
+        const val SOURCE_TIMESTAMP = 1
+        const val SOURCE_STEADIED = 2
+        const val SOURCE_AT_WRITTEN = 3
 
         fun framesToUs(frames: Long, sampleRate: Int): Long {
             if (sampleRate <= 0 || frames <= 0L) return 0L

@@ -12,9 +12,16 @@ import java.io.File
 internal enum class DecodeTier(val rssMb: Int, val addressSpaceMb: Int) {
     SW_UP_TO_1080P(rssMb = 35, addressSpaceMb = 45),
     SW_4K(rssMb = 80, addressSpaceMb = 85),
+    /** Two strip decoders of about 10 MB each (StripDecode). */
+    SW_4K_STRIPS(rssMb = 25, addressSpaceMb = 30),
+    /** A hardware decoder: its pictures sit in the video memory pool, the app keeps a small GPU target and one bitmap. */
+    HW(rssMb = 8, addressSpaceMb = 16),
 }
 
-internal data class GovernorVerdict(val allowed: Boolean, val reason: String)
+/** [swapFreeMb] >= 0 when the refusal was for swap. */
+internal data class GovernorVerdict(val allowed: Boolean, val reason: String, val swapFreeMb: Long = -1L) {
+    val swapLow: Boolean get() = !allowed && swapFreeMb >= 0
+}
 
 /**
  * Whether a session's coverage pass stops for memory: at once after an OutOfMemoryError, or once the box has stayed
@@ -73,6 +80,21 @@ internal object MemoryGovernor {
      */
     private const val FUNDED_FLOOR_LOW_RAM_MB = 100L
     private const val FUNDED_FLOOR_DEFAULT_MB = 150L
+    /** Funded decodes still stop just above lmkd's swap-low line (about 40 MB on the Fire TV Stick). */
+    private const val FUNDED_SWAP_FLOOR_MB = 48L
+    /**
+     * On a 3 GB or bigger box the swap floors only count once MemAvailable is within this much of the decode floor: a
+     * Shield with full swap still had 583-794 MB available, and lmkd does not kill on swap alone while that much is free.
+     */
+    private const val STRONG_SWAP_ROOM_MB = 200L
+
+    /**
+     * The same for smaller boxes, with a wider margin: Google TV keeps a 2 GB Xiaomi's swap nearly full (62 MB free) while
+     * 658 MB is still available, and swap alone then stopped every thumbnail.
+     */
+    private const val SMALL_SWAP_ROOM_MB = 300L
+    /** Below this a small box never decodes, whatever is available: lmkd's swap-low line is about 40 MB on a Fire TV Stick. */
+    private const val SMALL_SWAP_ROOM_MIN_SWAP_MB = 48L
     /** 2.5 GiB: boxes sold as 3 GB report about 2.7-2.9 GB, 2 GB boxes stay below. */
     private const val STRONG_BOX_TOTAL_BYTES = 2_560L * 1024 * 1024
     /** The smallest Java heap limit (dalvik.vm.heapsize) the strong 4K path has run on. */
@@ -88,8 +110,6 @@ internal object MemoryGovernor {
      */
     private const val STRONG_MIN_AVAIL_MB = 600L
     private const val STRONG_MIN_SWAP_FREE_MB = 2 * SWAP_FLOOR_MB
-    /** 32-bit only: ceiling for VmSize plus the decode's cost, keeps about 700 MB of the 4 GB address space spare. */
-    private const val VA_CEILING_32BIT_MB = 3_300L
 
     @Volatile private var lowRam = true
     @Volatile private var is64Bit = false
@@ -103,13 +123,25 @@ internal object MemoryGovernor {
      */
     val isStrongBox: Boolean get() = strongBox
 
+    /** Under 2.3 GB, or Android's own low-RAM flag. */
+    val isLowRam: Boolean get() = lowRam
+
     /**
      * The box class alone (64-bit, RAM, Java heap limit), without the memory free at the moment: for media-server
      * thumbnails, the disk budget and the settings figure, which have no session of their own to decide in.
      */
     val isStrongHardware: Boolean get() = strongHardware
+
+    /** Total RAM in MB, 0 when not known. */
+    val totalMemMb: Long get() = totalMemBytes / MB
     @Volatile private var strongHardware = false
     @Volatile private var registered = false
+
+    /** A 2 GB class box (or a 32-bit app or a small Java heap): 4K films load after the generating screen. */
+    fun isSmallHardware(context: Context): Boolean {
+        init(context)
+        return !strongHardware
+    }
 
     /** Listeners told to drop decoder contexts / caches (the active session registers itself). */
     private val trimListeners = java.util.concurrent.CopyOnWriteArraySet<(Int) -> Unit>()
@@ -211,18 +243,25 @@ internal object MemoryGovernor {
         am?.getMemoryInfo(info)
         val mem = readMeminfo()
         return pressureReason(am != null && info.lowMemory, mem?.availableMb ?: -1L, mem?.swapTotalMb ?: 0L,
-            mem?.swapFreeMb ?: 0L, if (lowRam) FLOOR_LOW_RAM_MB else FLOOR_DEFAULT_MB)
+            mem?.swapFreeMb ?: 0L, if (lowRam) FLOOR_LOW_RAM_MB else FLOOR_DEFAULT_MB, strongHardware)
     }
 
     internal fun pressureReason(
         lowMemory: Boolean, availMb: Long, swapTotalMb: Long, swapFreeMb: Long, floorMb: Long,
+        strongHardware: Boolean = false,
     ): String? =
         when {
             lowMemory -> "system low on memory"
             availMb in 0 until floorMb -> "MemAvailable $availMb MB < $floorMb"
-            swapTotalMb > 0 && swapFreeMb < SWAP_FLOOR_MB -> "SwapFree $swapFreeMb MB < $SWAP_FLOOR_MB"
+            swapTotalMb > 0 && swapFreeMb < SWAP_FLOOR_MB && !roomBesideSwap(availMb, floorMb, strongHardware, swapFreeMb) ->
+                "SwapFree $swapFreeMb MB < $SWAP_FLOOR_MB"
             else -> null
         }
+
+    /** A box with MemAvailable well above [floorMb] (after the decode's charge) is not held back by swap. */
+    internal fun roomBesideSwap(availAfterMb: Long, floorMb: Long, strongHardware: Boolean, swapFreeMb: Long = Long.MAX_VALUE): Boolean =
+        if (strongHardware) availAfterMb >= floorMb + STRONG_SWAP_ROOM_MB
+        else swapFreeMb >= SMALL_SWAP_ROOM_MIN_SWAP_MB && availAfterMb >= floorMb + SMALL_SWAP_ROOM_MB
 
     private const val PRELOAD_STRONG_BYTES = 32L * 1024 * 1024
     private const val PRELOAD_SMALL_BYTES = 6L * 1024 * 1024
@@ -260,32 +299,132 @@ internal object MemoryGovernor {
 
     /**
      * [decoderWarm]: the working set is already inside MemAvailable, so only a cold decoder is charged the tier's RSS.
-     * [funded]: playback's read-ahead is held back for this decode, so the funded floor applies and the swap floor
-     * does not (SwapFree sits at 0-141 MB during 4K remux playback on the Fire TV Stick). [addressSpace]: a second
-     * decoder next to the session's also checks the 32-bit address space.
+     * [funded]: playback's read-ahead is held back for this decode, so the lower funded floors apply. [addressSpace]: a
+     * second decoder next to the session's also checks the 32-bit address space.
      */
     fun allow(
-        tier: DecodeTier, decoderWarm: Boolean = false, funded: Boolean = false, addressSpace: Boolean = tier == DecodeTier.SW_4K,
+        tier: DecodeTier, decoderWarm: Boolean = false, funded: Boolean = false,
+        addressSpace: Boolean = tier != DecodeTier.SW_UP_TO_1080P && tier != DecodeTier.HW,
     ): GovernorVerdict {
         // When 4K may decode is the scheduler's rule, this only checks that it is affordable.
         if (addressSpace && !is64Bit && !decoderWarm) {
             val vm = readVmSizeMb()
-            if (vm != null && vm + tier.addressSpaceMb > VA_CEILING_32BIT_MB) {
-                return GovernorVerdict(false, "32-bit address space ${vm} MB + ${tier.addressSpaceMb} > $VA_CEILING_32BIT_MB")
+            val ceiling = com.nuvio.tv.core.player.BufferSizing.addressSpaceCeiling32BitMb
+            if (vm != null && vm + tier.addressSpaceMb > ceiling) {
+                return GovernorVerdict(false, "32-bit address space ${vm} MB + ${tier.addressSpaceMb} > $ceiling")
             }
         }
         val mem = readMeminfo() ?: return GovernorVerdict(true, "meminfo unavailable")
-        val floor = when {
-            funded -> if (lowRam) FUNDED_FLOOR_LOW_RAM_MB else FUNDED_FLOOR_DEFAULT_MB
-            else -> if (lowRam) FLOOR_LOW_RAM_MB else FLOOR_DEFAULT_MB
-        }
-        val charge = if (decoderWarm) 0 else tier.rssMb
-        val availAfter = mem.availableMb - charge
-        if (availAfter < floor) return GovernorVerdict(false, "MemAvailable ${mem.availableMb} MB - $charge < floor $floor")
-        if (!funded && mem.swapTotalMb > 0 && mem.swapFreeMb < SWAP_FLOOR_MB) {
-            return GovernorVerdict(false, "SwapFree ${mem.swapFreeMb} MB < $SWAP_FLOOR_MB")
-        }
+        return decodeVerdict(mem, if (decoderWarm) 0L else tier.rssMb.toLong(), funded, lowRam, strongHardware)
+    }
+
+    /**
+     * Whether a decode counts as funded: only the first lane, and only while playback's read-ahead is held back for it
+     * (a 4K reserve or natural funding) or, outside low-RAM boxes, an HD decode while the generating screen holds
+     * playback paused and its loading stopped.
+     */
+    fun funded(
+        busy: Int, tier: DecodeTier, reserveFunded: Boolean, naturalFunded: Boolean, screenHolds: Boolean,
+    ): Boolean = fundedDecode(busy, tier, reserveFunded, naturalFunded, screenHolds, lowRam)
+
+    internal fun fundedDecode(
+        busy: Int, tier: DecodeTier, reserveFunded: Boolean, naturalFunded: Boolean, screenHolds: Boolean, lowRam: Boolean,
+    ): Boolean = busy == 0 &&
+        (reserveFunded || naturalFunded ||
+            (screenHolds && (tier == DecodeTier.SW_UP_TO_1080P || tier == DecodeTier.HW) && !lowRam))
+
+    /** Swap is only checked where the box has some. */
+    internal fun decodeVerdict(
+        mem: Meminfo, chargeMb: Long, funded: Boolean, lowRam: Boolean, strongHardware: Boolean = false,
+    ): GovernorVerdict {
+        val floor = decodeFloorMb(funded, lowRam)
+        val availAfter = mem.availableMb - chargeMb
+        if (availAfter < floor) return GovernorVerdict(false, "MemAvailable ${mem.availableMb} MB - $chargeMb < floor $floor")
+        swapVerdict(mem, funded, lowRam, strongHardware, chargeMb)?.let { return it }
         return GovernorVerdict(true, "ok avail=${mem.availableMb} swapFree=${mem.swapFreeMb}${if (funded) " funded" else ""}")
+    }
+
+    /**
+     * MemAvailable a coverage pass needs for its next decode: the floor it is held to plus a cold decoder's charge.
+     * A small box decodes 4K only against a playback reserve, so the funded floor applies there.
+     */
+    fun coverageFloorBytes(fourK: Boolean): Long = coverageFloorMb(fourK, lowRam, isStrongBox) * MB
+
+    internal fun coverageFloorMb(fourK: Boolean, lowRam: Boolean, strongBox: Boolean): Long {
+        val tier = if (fourK) DecodeTier.SW_4K else DecodeTier.SW_UP_TO_1080P
+        return decodeFloorMb(funded = fourK && !strongBox, lowRam = lowRam) + tier.rssMb
+    }
+
+    private fun decodeFloorMb(funded: Boolean, lowRam: Boolean): Long = when {
+        funded -> if (lowRam) FUNDED_FLOOR_LOW_RAM_MB else FUNDED_FLOOR_DEFAULT_MB
+        else -> if (lowRam) FLOOR_LOW_RAM_MB else FLOOR_DEFAULT_MB
+    }
+
+    /** The swap part of [decodeVerdict] alone: a refusal, or null. */
+    internal fun swapVerdict(
+        mem: Meminfo, funded: Boolean, lowRam: Boolean = true, strongHardware: Boolean = false, chargeMb: Long = 0L,
+    ): GovernorVerdict? {
+        val swapFloor = if (funded) FUNDED_SWAP_FLOOR_MB else SWAP_FLOOR_MB
+        if (mem.swapTotalMb > 0 && mem.swapFreeMb < swapFloor &&
+            !roomBesideSwap(mem.availableMb - chargeMb, decodeFloorMb(funded, lowRam), strongHardware, mem.swapFreeMb)
+        ) {
+            return GovernorVerdict(false, "SwapFree ${mem.swapFreeMb} MB < $swapFloor", mem.swapFreeMb)
+        }
+        return null
+    }
+
+    /** SwapFree read again just before a decode starts, after its keyframe was fetched. */
+    fun swapAllows(funded: Boolean): GovernorVerdict {
+        val mem = readMeminfo() ?: return GovernorVerdict(true, "meminfo unavailable")
+        return swapVerdict(mem, funded, lowRam, strongHardware) ?: GovernorVerdict(true, "ok swapFree=${mem.swapFreeMb}")
+    }
+
+    /** Below this SwapFree a smaller box closes its decoders rather than trimming them. */
+    private const val CLOSE_DECODERS_SWAP_MB = FUNDED_SWAP_FLOOR_MB - 16
+
+    /**
+     * MemAvailable above the decode floor (after the decode's own size) that lets software carry on under the swap
+     * floor once the 4K hardware decoder has closed: its 200 MB come back at once, the swap it pushed out comes back
+     * over tens of seconds, and a hold for that swap cost a Fire TV Stick 20 to 50 s per set.
+     */
+    private const val AFTER_HARDWARE_CLOSE_ROOM_MB = 100L
+
+    /** A swap refusal after the 4K hardware decoder closed is lifted while the box has [AFTER_HARDWARE_CLOSE_ROOM_MB] of room. */
+    fun afterHardwareClose(verdict: GovernorVerdict, tier: DecodeTier): GovernorVerdict {
+        if (!verdict.swapLow) return verdict
+        val mem = readMeminfo() ?: return verdict
+        return afterHardwareClose(verdict, mem, tier, lowRam)
+    }
+
+    internal fun afterHardwareClose(verdict: GovernorVerdict, mem: Meminfo, tier: DecodeTier, lowRam: Boolean): GovernorVerdict {
+        if (!verdict.swapLow) return verdict
+        if (mem.swapTotalMb > 0 && mem.swapFreeMb < CLOSE_DECODERS_SWAP_MB) return verdict
+        val room = decodeFloorMb(funded = false, lowRam = lowRam) + AFTER_HARDWARE_CLOSE_ROOM_MB
+        val after = mem.availableMb - tier.rssMb
+        if (mem.availableMb < 0 || after < room) return verdict
+        return GovernorVerdict(true, "${verdict.reason}, carrying on with $after MB free after the 4K hardware decoder closed")
+    }
+
+    /**
+     * A swap refusal well under the floor on a smaller box closes the decoders, so their working set goes back until
+     * swap recovers. Just under the floor they are trimmed, so a SwapFree hovering there does not reopen them each time.
+     */
+    fun closesDecodersFor(verdict: GovernorVerdict): Boolean = closesDecodersFor(verdict, strongHardware)
+
+    internal fun closesDecodersFor(verdict: GovernorVerdict, strongHardware: Boolean): Boolean =
+        verdict.swapLow && !strongHardware && verdict.swapFreeMb < CLOSE_DECODERS_SWAP_MB
+
+    /** For the log: MemAvailable and SwapFree against the decode floors. */
+    fun memoryNote(): String {
+        val mem = readMeminfo()
+        return memoryNote(mem?.availableMb ?: -1L, mem?.swapTotalMb ?: 0L, mem?.swapFreeMb ?: 0L, lowRam)
+    }
+
+    internal fun memoryNote(availMb: Long, swapTotalMb: Long, swapFreeMb: Long, lowRam: Boolean): String {
+        val floor = if (lowRam) FLOOR_LOW_RAM_MB else FLOOR_DEFAULT_MB
+        val funded = if (lowRam) FUNDED_FLOOR_LOW_RAM_MB else FUNDED_FLOOR_DEFAULT_MB
+        return "MemAvailable ${if (availMb >= 0) "$availMb MB" else "unknown"} (floor $floor, funded $funded), " +
+            "SwapFree ${if (swapTotalMb > 0) "$swapFreeMb MB" else "no swap"}${if (lowRam) ", low-RAM box" else ""}"
     }
 
     /** MB of MemAvailable a [tier] decode lacks to clear the floor plus [marginMb], or null without /proc/meminfo. */
@@ -313,7 +452,7 @@ internal object MemoryGovernor {
         return if (avail >= 0) Meminfo(avail, swapTotal, swapFree) else null
     }
 
-    private fun readMeminfo(): Meminfo? = runCatching { parseMeminfo(File("/proc/meminfo").readText()) }.getOrNull()
+    internal fun readMeminfo(): Meminfo? = runCatching { parseMeminfo(File("/proc/meminfo").readText()) }.getOrNull()
 
     internal fun parseVmSizeMb(status: String): Long? =
         status.lineSequence().firstOrNull { it.startsWith("VmSize:") }

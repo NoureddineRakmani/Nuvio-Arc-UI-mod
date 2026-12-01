@@ -6,6 +6,14 @@
     <string name="calendar_title">カレンダー</string>
     <string name="calendar_view_list">リスト</string>
     <string name="calendar_view_month">月</string>
+    <string name="calendar_view_week">週</string>
+    <string name="calendar_filter_all">すべて</string>
+    <string name="calendar_filter_shows">番組</string>
+    <string name="calendar_filter_films">映画</string>
+    <string name="calendar_week_empty">今週は予定なし</string>
+    <string name="calendar_cd_week_previous">前の週</string>
+    <string name="calendar_cd_week_next">次の週</string>
+    <string name="calendar_next_from">%1$sの次回</string>
     <string name="calendar_times_in">%1$s の時刻で表示</string>
     <string name="calendar_zone_with_city">%1$s (%2$s)</string>
     <string name="calendar_credit">放送時刻はTVmazeより</string>
@@ -18,6 +26,7 @@
     <string name="calendar_section_no_date">日付未定</string>
     <string name="calendar_section_no_date_hint">継続予定または製作中</string>
     <string name="calendar_episode_code">S%1$d E%2$d</string>
+    <string name="calendar_episode_range">S%1$d E%2$d–E%3$d</string>
     <string name="calendar_line_join">%1$s · %2$s</string>
     <string name="calendar_film_cinema">劇場公開</string>
     <string name="calendar_film_digital">配信・デジタル公開</string>
@@ -25,6 +34,8 @@
     <string name="calendar_show_in_production">製作中</string>
     <string name="calendar_show_next_unknown">次のエピソードは日付未定</string>
     <string name="calendar_time_not_announced">時刻未発表</string>
+    <string name="calendar_streaming">配信</string>
+    <string name="calendar_time_about">%1$s頃</string>
     <string name="calendar_unknown_title">無題</string>
     <string name="calendar_label_new_show">新番組</string>
     <string name="calendar_label_season_premiere">シーズン初回</string>
@@ -85,6 +96,9 @@
     <string name="calendar_setting_corner_sub">ベルをオンにした番組に新しいエピソードが出ると、画面の隅に短いメッセージを表示</string>
     <string name="calendar_setting_lists">自分のリストを含める</string>
     <string name="calendar_setting_lists_sub">自分のTraktとMDBListのリストにあるタイトルもフォローします。長いリストだとカレンダーが混み合います。</string>
+    <string name="calendar_setting_other_services">他のサービスもフォローする</string>
+    <string name="calendar_setting_other_services_from">ライブラリは%1$sとNuvioのライブラリから取得しています。オンにするとTrakt、Simkl、MDBListもフォローします。</string>
+    <string name="calendar_setting_other_services_nuvio">ライブラリはNuvioのライブラリから取得しています。オンにするとTrakt、Simkl、MDBListもフォローします。</string>
     <string name="calendar_setting_hidden">非表示の番組</string>
     <string name="calendar_setting_hidden_sub">カレンダーから非表示にしたタイトル。選択すると再表示します。</string>
     <plurals name="calendar_setting_hidden_value">
@@ -97,9 +111,15 @@
     <string name="calendar_setting_coming_up">「今後の予定」の行</string>
     <string name="calendar_setting_coming_up_sub">視聴を続けるの後に、カレンダーの新着や近日公開のエピソードと映画を表示する行</string>
     <string name="calendar_coming_up_title">今後の予定</string>
+    <string name="calendar_coming_up_takes_upcoming">カレンダーの「今後の予定」の行がオンの間は、これらのエピソードは代わりに「今後の予定」に表示されます。</string>
     <string name="calendar_coming_up_new">新着</string>
     <string name="calendar_coming_up_today_at">今日 %1$s</string>
     <string name="calendar_coming_up_tonight_at">今夜 %1$s</string>
+    <string name="calendar_coming_up_hide">「今後の予定」から非表示</string>
+    <string name="calendar_coming_up_hidden">「今後の予定」で非表示</string>
+    <string name="calendar_coming_up_hidden_sub">「今後の予定」の行から非表示にした番組。カレンダーとライブラリには残ります。</string>
+    <string name="calendar_coming_up_hidden_dialog_subtitle">番組を選択すると「今後の予定」に再表示します</string>
+    <string name="calendar_coming_up_unhide_all">すべて再表示</string>
     <string name="calendar_reminder_title_one">新着エピソード</string>
     <string name="calendar_reminder_title_one_film">新着映画</string>
     <string name="calendar_reminder_title_one_release">新着作品</string>

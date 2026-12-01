@@ -68,6 +68,11 @@ class CalendarComingUpCardTest {
         assertTrue(calendarComingUpCard(item(CalendarComingUpWhen.NEW), text, formats)!!.info.hasAired)
     }
 
+    @Test fun onlyACardForAShowOnlyUpcomingKnowsCanBeRemoved() {
+        assertFalse(calendarComingUpCard(item(CalendarComingUpWhen.TONIGHT), text, formats)!!.info.upcomingOnly)
+        assertTrue(calendarComingUpCard(item(CalendarComingUpWhen.TONIGHT), text, formats, upcomingOnly = true)!!.info.upcomingOnly)
+    }
+
     @Test fun aFilmCardOpensTheFilm() {
         val film = CalendarTitleRecord(key = "movie:tmdb:9", type = CalendarTitleType.MOVIE, ids = CalendarIds(tmdb = 9), name = "Kestrel")
         val entry = CalendarEntry(kind = CalendarEntryKind.MOVIE_DIGITAL, airDate = "2026-11-05")
@@ -80,6 +85,21 @@ class CalendarComingUpCardTest {
         assertEquals(0, card.info.season)
         assertEquals("Streaming and digital release", card.info.episodeTitle)
         assertEquals("art-movie-tmdb:9", card.info.backdrop)
+    }
+
+    @Test fun theCardUsesTheSavedBackdropWhenNothingIsInMemory() {
+        val saved = harbour.copy(backdrop = "saved.jpg", logo = "saved.png")
+        val item = CalendarComingUpItem(saved, CalendarEntry(season = 2, episode = 6), CalendarComingUpWhen.WEEKDAY, thursday, null)
+        val fromSaved = calendarComingUpCard(item, text, formats)!!.info
+        assertEquals("saved.jpg", fromSaved.backdrop)
+        assertEquals("saved.png", fromSaved.logo)
+        assertEquals("poster.jpg", fromSaved.poster)
+        val fromMemory = calendarComingUpCard(item, text, formats, art = { _, _ -> "memory.jpg" to null })!!.info
+        assertEquals("memory.jpg", fromMemory.backdrop)
+        assertEquals("saved.png", fromMemory.logo)
+        val none = calendarComingUpCard(item.copy(title = harbour), text, formats)!!.info
+        assertNull(none.backdrop)
+        assertEquals("poster.jpg", none.poster)
     }
 
     @Test fun aTitleWithoutIdsHasNoCard() {

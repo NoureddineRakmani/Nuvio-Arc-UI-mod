@@ -1,6 +1,7 @@
 package com.nuvio.tv.data.trailer
 
 import android.util.Log
+import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.core.tmdb.TmdbService
 import com.nuvio.tv.data.local.TmdbSettingsDataStore
 import com.nuvio.tv.data.remote.api.TmdbApi
@@ -16,15 +17,20 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 private const val TAG = "TrailerService"
 private const val TMDB_TRAILER_FALLBACK_LANGUAGE = "en-US"
 private const val TMDB_TRAILER_MAX_CANDIDATES = 3
+private const val YOUTUBE_REFUSAL_REST_MS = 10 * 60_000L
+private const val LOW_RESOLUTION_TTL_MS = 5 * 60_000L
 
 @Singleton
 class TrailerService(
@@ -36,7 +42,8 @@ class TrailerService(
     private val imdbTrailerResolver: ImdbTrailerResolver,
     private val trailerSettingsDataStore: TrailerSettingsDataStore,
     private val clock: Clock,
-    private val mediaCache: TrailerMediaCache? = null
+    private val mediaCache: TrailerMediaCache? = null,
+    private val backendConfigured: Boolean = BuildConfig.TRAILER_API_URL.isNotBlank()
 ) {
     @Inject
     constructor(
@@ -61,9 +68,21 @@ class TrailerService(
     )
 
     private val cache = TrailerSourceCache(clock)
+    @Volatile private var youTubeRefusedUntilMs = 0L
     private val lookupLocks = Array(32) { Mutex() }
     // youtubeVideoId -> resolved playback source (success-only)
     private val youtubeSourceCache = ConcurrentHashMap<String, CachedTrailerPlaybackSource>()
+    // Extractions running right now, by the same key as youtubeSourceCache
+    private val inFlightYoutubeSources = ConcurrentHashMap<String, CompletableDeferred<TrailerPlaybackSource?>>()
+
+    /**
+     * True while YouTube is refusing requests. A missing trailer then says nothing about the
+     * title, so callers should not remember it as "no trailer".
+     */
+    fun isRateLimited(): Boolean = inAppYouTubeExtractor.isRateLimited()
+
+    /** True for ten minutes after YouTube asked this device to sign in; it is not asked meanwhile. */
+    fun isYouTubeResting(): Boolean = clock.millis() < youTubeRefusedUntilMs
 
     /**
      * Search for a trailer by title, year, tmdbId, and type.
@@ -115,10 +134,20 @@ class TrailerService(
             }
             try {
                 var imdbFailed = false
+                var imdbId: String? = null
+                // No HD trailer anywhere: IMDb's SD one beats an empty trailer slot.
+                suspend fun lowResolution(): TrailerLookupResult? {
+                    val sd = imdbId?.let(imdbTrailerResolver::lowResolutionFallback) ?: return null
+                    mediaCache?.initialize()
+                    val fresh = sd.copy(validUntilMs = minOf(clock.millis() + LOW_RESOLUTION_TTL_MS, TrailerSourceExpiry.expiresAtMs(sd)))
+                    cache.put(key, fresh, LOW_RESOLUTION_TTL_MS)
+                    return TrailerLookupResult(fresh)
+                }
                 if (provider == TrailerSource.IMDB) {
                     val imdb = suppliedImdb ?: numericId?.toInt()?.let {
                         tmdbService.tmdbToImdb(it, mediaType ?: "movie")
                     }
+                    imdbId = imdb
                     if (imdb != null) {
                         val source = imdbTrailerResolver.resolve(imdb, type)
                         if (source != null && TrailerSourceExpiry.isUsable(source, clock.millis())) {
@@ -130,18 +159,49 @@ class TrailerService(
                         imdbFailed = true
                     }
                 }
-                if (!useYouTube) return@withLock TrailerLookupResult(null, definiteMiss = !imdbFailed)
+                if (!useYouTube) return@withLock lowResolution() ?: TrailerLookupResult(null, definiteMiss = !imdbFailed)
                 val resolvedTmdb = numericId ?: suppliedImdb?.let { tmdbService.ensureTmdbId(it, type ?: "movie") }
-                val lookup = lookupTmdbTrailer(resolvedTmdb, type, title, year, language)
+                // While YouTube turns this device away, IMDb stands in and YouTube is left alone.
+                val youTubeFirst = provider != TrailerSource.IMDB
+                val youTubeResting = youTubeFirst && clock.millis() < youTubeRefusedUntilMs
+                val lookup = if (youTubeResting) TrailerLookupResult(null, youTubeBlocked = true)
+                else lookupTmdbTrailer(resolvedTmdb, type, title, year, language)
+                if (youTubeFirst && !youTubeResting) {
+                    if (lookup.signInDemanded) youTubeRefusedUntilMs = clock.millis() + YOUTUBE_REFUSAL_REST_MS
+                    else if (lookup.source != null) youTubeRefusedUntilMs = 0L
+                }
+                if (youTubeFirst && lookup.source == null && lookup.youTubeBlocked) {
+                    val standIn = try {
+                        val imdb = suppliedImdb ?: numericId?.toInt()?.let {
+                            tmdbService.tmdbToImdb(it, mediaType ?: "movie")
+                        }
+                        imdbId = imdb
+                        imdb?.let { imdbTrailerResolver.resolveFromDataService(it) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (standIn != null && TrailerSourceExpiry.isUsable(standIn, clock.millis())) {
+                        mediaCache?.initialize()
+                        val fresh = standIn.copy(
+                            validUntilMs = minOf(clock.millis() + YOUTUBE_REFUSAL_REST_MS, TrailerSourceExpiry.expiresAtMs(standIn))
+                        )
+                        cache.put(key, fresh, YOUTUBE_REFUSAL_REST_MS)
+                        return@withLock TrailerLookupResult(fresh)
+                    }
+                }
+                if (lookup.source == null) lowResolution()?.let { return@withLock it }
                 val ttl = if (provider == TrailerSource.IMDB) 30_000L else 30 * 60_000L
                 val source = lookup.source?.let {
                     it.copy(validUntilMs = minOf(clock.millis() + ttl, TrailerSourceExpiry.expiresAtMs(it)))
                 }
                 val definiteMiss = lookup.definiteMiss && !imdbFailed
+                val refused = lookup.refused && !imdbFailed
                 // Retry the preferred provider soon after a YouTube fallback.
                 if (source != null) cache.put(key, source, ttl)
                 else if (resolvedTmdb != null && definiteMiss) cache.put(key, null, 30_000L)
-                TrailerLookupResult(source, definiteMiss)
+                TrailerLookupResult(source, definiteMiss, refused)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -227,7 +287,16 @@ class TrailerService(
         val candidates = rankTmdbVideoCandidates(tmdbResults, preferredLanguageCode = tmdbLanguage)
         Log.d(TAG, "TMDB candidate count: ${candidates.size}")
 
+        var tried = 0
+        var refused = 0
+        var blocked = false
+        var signIn = false
         for (candidate in candidates.take(TMDB_TRAILER_MAX_CANDIDATES)) {
+            if (inAppYouTubeExtractor.isRateLimited()) {
+                Log.w(TAG, "YouTube is rate limiting, not trying the remaining TMDB candidates")
+                blocked = true
+                break
+            }
             val key = candidate.key?.trim().orEmpty()
             if (key.isBlank()) continue
             Log.d(
@@ -245,15 +314,28 @@ class TrailerService(
             if (source != null) {
                 return@withContext TrailerLookupResult(source)
             }
+            tried++
+            val reason = inAppYouTubeExtractor.unplayableReason(youtubeUrl)
+            if (reason != null) refused++
 
             Log.d(
                 TAG,
                 "TMDB candidate extraction failed, trying next: key=${obfuscateYoutubeKey(key)}"
             )
-            if (inAppYouTubeExtractor.unplayableReason(youtubeUrl) == YouTubeUnplayableReason.SIGN_IN_REQUIRED) break
+            if (reason == YouTubeUnplayableReason.SIGN_IN_REQUIRED || inAppYouTubeExtractor.isRateLimited()) {
+                blocked = true
+                signIn = reason == YouTubeUnplayableReason.SIGN_IN_REQUIRED
+                break
+            }
         }
 
-        TrailerLookupResult(null, definiteMiss = candidates.isEmpty())
+        TrailerLookupResult(
+            null,
+            definiteMiss = candidates.isEmpty(),
+            refused = tried > 0 && refused == tried && !inAppYouTubeExtractor.isRateLimited(),
+            youTubeBlocked = blocked,
+            signInDemanded = signIn
+        )
     }
 
     /**
@@ -265,50 +347,96 @@ class TrailerService(
         year: String? = null
     ): TrailerPlaybackSource? = withContext(Dispatchers.IO) {
         try {
-            val youtubeKey = youTubeVideoIdOf(youtubeUrl)
-            if (!youtubeKey.isNullOrBlank()) {
-                freshEntry(youtubeSourceCache, youtubeKey)?.let { cached ->
-                    Log.d(TAG, "YouTube cache hit for key=${obfuscateYoutubeKey(youtubeKey)}")
-                    return@withContext cached
-                }
+            val youtubeKey = youTubeVideoIdOf(youtubeUrl)?.takeIf { it.isNotBlank() }
+                ?: return@withContext resolveYouTubeSource(youtubeUrl, null, title, year)
+            freshEntry(youtubeSourceCache, youtubeKey)?.let { cached ->
+                Log.d(TAG, "YouTube cache hit for key=${obfuscateYoutubeKey(youtubeKey)}")
+                return@withContext cached
             }
-
-            Log.d(TAG, "Attempting in-app YouTube extraction for ${summarizeUrl(youtubeUrl)}")
-            val localSource = inAppYouTubeExtractor.extractPlaybackSource(youtubeUrl)
-            if (localSource != null) {
-                if (!youtubeKey.isNullOrBlank()) {
-                    youtubeSourceCache[youtubeKey] = cachedEntry(localSource)
-                }
-                Log.d(
-                    TAG,
-                    "Using in-app YouTube source for ${summarizeUrl(youtubeUrl)} " +
-                        "(audioPresent=${!localSource.audioUrl.isNullOrBlank()})"
-                )
-                return@withContext localSource
+            resolveYouTubeSourceOnce(youtubeKey) {
+                // Re-check: another caller may have just finished this video.
+                freshEntry(youtubeSourceCache, youtubeKey)
+                    ?: resolveYouTubeSource(youtubeUrl, youtubeKey, title, year)
             }
-
-            // Fallback to remote trailer resolver if in-app extraction fails.
-            Log.w(TAG, "In-app extraction failed, falling back to backend resolver for ${summarizeUrl(youtubeUrl)}")
-            val response = trailerApi.getTrailer(youtubeUrl = youtubeUrl, title = title, year = year)
-            if (!response.isSuccessful) {
-                Log.w(TAG, "Backend trailer fallback failed (${response.code()}) for ${summarizeUrl(youtubeUrl)}")
-                return@withContext null
-            }
-
-            val fallbackUrl = response.body()?.url ?: return@withContext null
-            if (!isValidUrl(fallbackUrl)) return@withContext null
-
-            if (!youtubeKey.isNullOrBlank()) {
-                youtubeSourceCache[youtubeKey] = cachedEntry(TrailerPlaybackSource(videoUrl = fallbackUrl))
-            }
-            Log.d(TAG, "Using backend fallback source for ${summarizeUrl(youtubeUrl)}")
-            TrailerPlaybackSource(videoUrl = fallbackUrl)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error getting trailer from YouTube: ${e.message}", e)
             null
         }
+    }
+
+    /**
+     * The home hero, the focused card and the detail screen can all ask for the same video at
+     * once. Only one of them runs [resolve]; the others wait for its result. The work stays in
+     * the first caller's coroutine, so cancelling it still stops the requests; a waiting caller
+     * then takes the work over.
+     */
+    private suspend fun resolveYouTubeSourceOnce(
+        youtubeKey: String,
+        resolve: suspend () -> TrailerPlaybackSource?
+    ): TrailerPlaybackSource? {
+        while (true) {
+            val pending = CompletableDeferred<TrailerPlaybackSource?>()
+            val inFlight = inFlightYoutubeSources.putIfAbsent(youtubeKey, pending)
+            if (inFlight == null) {
+                try {
+                    return resolve().also { pending.complete(it) }
+                } catch (e: Throwable) {
+                    pending.completeExceptionally(e)
+                    throw e
+                } finally {
+                    inFlightYoutubeSources.remove(youtubeKey, pending)
+                }
+            }
+            try {
+                return inFlight.await()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // Rethrows if this caller was cancelled; otherwise the one doing the work was.
+                currentCoroutineContext().ensureActive()
+            }
+        }
+    }
+
+    private suspend fun resolveYouTubeSource(
+        youtubeUrl: String,
+        youtubeKey: String?,
+        title: String?,
+        year: String?
+    ): TrailerPlaybackSource? {
+        Log.d(TAG, "Attempting in-app YouTube extraction for ${summarizeUrl(youtubeUrl)}")
+        val localSource = inAppYouTubeExtractor.extractPlaybackSource(youtubeUrl)
+        if (localSource != null) {
+            if (youtubeKey != null) {
+                youtubeSourceCache[youtubeKey] = cachedEntry(localSource)
+            }
+            Log.d(
+                TAG,
+                "Using in-app YouTube source for ${summarizeUrl(youtubeUrl)} " +
+                    "(audioPresent=${!localSource.audioUrl.isNullOrBlank()})"
+            )
+            return localSource
+        }
+
+        if (!backendConfigured) return null
+
+        // Fallback to remote trailer resolver if in-app extraction fails.
+        Log.w(TAG, "In-app extraction failed, falling back to backend resolver for ${summarizeUrl(youtubeUrl)}")
+        val response = trailerApi.getTrailer(youtubeUrl = youtubeUrl, title = title, year = year)
+        if (!response.isSuccessful) {
+            Log.w(TAG, "Backend trailer fallback failed (${response.code()}) for ${summarizeUrl(youtubeUrl)}")
+            return null
+        }
+
+        val fallbackUrl = response.body()?.url ?: return null
+        if (!isValidUrl(fallbackUrl)) return null
+
+        val fallbackSource = TrailerPlaybackSource(videoUrl = fallbackUrl)
+        if (youtubeKey != null) {
+            youtubeSourceCache[youtubeKey] = cachedEntry(fallbackSource)
+        }
+        Log.d(TAG, "Using backend fallback source for ${summarizeUrl(youtubeUrl)}")
+        return fallbackSource
     }
 
     /** Same as [getTrailerPlaybackSourceFromYouTubeUrl], and on a miss says why when YouTube refused the video. */
@@ -481,7 +609,12 @@ class TrailerService(
 
 data class TrailerLookupResult(
     val source: TrailerPlaybackSource?,
-    val definiteMiss: Boolean = false
+    val definiteMiss: Boolean = false,
+    /** YouTube itself turned down every video that was tried (sign-in, age limit, removed). */
+    val refused: Boolean = false,
+    /** YouTube asked this device to sign in or is rate limiting it: nothing about the title itself. */
+    val youTubeBlocked: Boolean = false,
+    val signInDemanded: Boolean = false
 ) {
     companion object {
         val DEFINITE_MISS = TrailerLookupResult(null, definiteMiss = true)

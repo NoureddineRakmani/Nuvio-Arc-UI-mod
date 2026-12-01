@@ -7,9 +7,13 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.HttpUtil
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import java.io.InterruptedIOException
+import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Request
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedDeque
@@ -21,6 +25,7 @@ import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 import com.nuvio.tv.core.player.thumbnail.ConnectionLedger
+import com.nuvio.tv.core.player.thumbnail.LedgerKey
 import com.nuvio.tv.data.local.PlayerSettings
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -62,7 +67,25 @@ internal class ParallelRangeDataSource(
     // make repeat visits free.
     private val allowContinuationReopen: Boolean = true,
     private val defaultRequestHeaders: Map<String, String> = emptyMap(),
-    private val isolateSession: Boolean = false
+    private val isolateSession: Boolean = false,
+    // Live limit on downloads at once (Automatic speed-up); null keeps the configured depth.
+    private val depthLimit: (() -> Int)? = null,
+    // Counts bytes as they arrive from the network, before the reader gets to them.
+    private val receivedBytes: java.util.concurrent.atomic.AtomicLong? = null,
+    // Each finished piece request: its wait for the first byte and how fast the rest came.
+    private val onPiece: ((PieceTiming) -> Unit)? = null,
+    // Counts the piece requests really running.
+    private val requestMeter: RequestMeter? = null,
+    // Closes idle pooled connections the server may have dropped during a long pause.
+    private val dropStaleConnections: (() -> Unit)? = null,
+    // A piece request answered "too many requests": the server, the requests running there with it, the HTTP code.
+    private val onRateLimited: ((Uri?, Int, Int) -> Unit)? = null,
+    // A server refused an extra download while another kept delivering: the server and the requests running there.
+    private val onExtraRefused: ((Uri?, Int) -> Unit)? = null,
+    // A download failed while no other to the server delivered: the server and what ran there.
+    private val onAllFailed: ((Uri?, AllDownloadsFailed) -> Unit)? = null,
+    // Set: piece memory is taken in parts as bytes arrive, and what the pieces hold together stays under this.
+    private val heldLimit: (() -> Long)? = null
 ) : DataSource, androidx.media3.common.ByteBufferDataReader {
 
     companion object {
@@ -115,12 +138,17 @@ internal class ParallelRangeDataSource(
         // Never evict a chunk touched in the last 2 s: an overlapping old
         // instance may still be reading it and would have to fetch it again.
         private const val EVICTION_TOUCH_GUARD_MS = 2_000L
+        private const val TOUCH_RESOLUTION_MS = 100L
+        private const val DELIVERED_NOTE_INTERVAL_MS = 100L
         // A conforming DataSource blocks
         // rather than returning 0 for a positive-length read; tolerate a few
         // zero-progress reads, then fail the chunk instead of spinning forever.
         private const val MAX_CONSECUTIVE_ZERO_READS = 3
         /** readOnce: the chunk was freed before it could be copied, read again. */
         private const val LEASE_LOST = Int.MIN_VALUE
+        private const val MAX_MISSING_PIECE_RETRIES = 3
+
+        internal fun reportsEndOfInput(bytesRemaining: Long): Boolean = bytesRemaining <= 0L
         // Reader-blocked chunk escalation. Fire once the
         // reader has waited this long on a chunk whose in-flight watermark has
         // not moved (a hung request, invisible to the body-rate watchdog);
@@ -129,26 +157,12 @@ internal class ParallelRangeDataSource(
         private const val ESCALATE_AFTER_MS = 2_000L
         private const val ESCALATE_POLL_EXTENSION_MS = 3_000L
 
-        // HTTP 429/503 is server-side rate-limiting, not a stalled
-        // socket. Back off before retrying (immediate retry just re-hits the
-        // limit). The response is shaped like congestion
-        // control: waits honour a server-stated Retry-After and escalate
-        // across episodes, and prefetch depth adapts multiplicatively down /
-        // additively up (AIMD) so a session converges just under the
-        // provider's actual request budget. Reachable from any chunk-session
-        // path (parallel-on and MP4 session mode).
-        private const val RATE_LIMIT_MAX_BACKOFF_RETRIES = 3
-        private const val RATE_LIMIT_BACKOFF_BASE_MS = 500L
-        // Cap for GUESSED waits in a first episode. Deliberately short:
-        // playback is real-time, so long speculative sleeps on a download
-        // thread trade a maybe-429 for a certain stall.
-        private const val RATE_LIMIT_BACKOFF_CYCLE_CAP_MS = 3_000L
-        // Absolute ceiling for any single wait, including a server-stated
-        // Retry-After: a broken or hostile header must never camp a
-        // real-time pipeline.
-        private const val RATE_LIMIT_WAIT_HARD_CAP_MS = 15_000L
-        private const val RATE_LIMIT_BACKOFF_JITTER_MS = 250L
+        // HTTP 429/503 is server-side rate-limiting, not a stalled socket. The
+        // session's rate gate holds every piece while the server refuses, and the
+        // prefetch depth adapts multiplicatively down / additively up (AIMD).
         private const val RATE_LIMIT_SLEEP_SLICE_MS = 100L
+        /** TorBox refuses past a number running at once and takes the next request once one ends: try again soon. */
+        internal const val TORBOX_REFUSAL_RETRY_MS = 500L
 
         // Additive-recovery probe cadence: +1 depth per quiet
         // interval; the interval doubles on every re-trip during the climb
@@ -157,6 +171,13 @@ internal class ParallelRangeDataSource(
         private const val RATE_LIMIT_DEPTH_STEP_BASE_MS = 10_000L
         private const val RATE_LIMIT_DEPTH_STEP_MAX_MS = 60_000L
         private const val RATE_LIMIT_ESCALATION_MAX = 5
+
+        internal const val SEGMENT_BYTES = 1024 * 1024
+        private const val SEGMENT_POOL_MIN = 8
+        /** A waiting piece looks again after this long even when nothing told it the share changed. */
+        @VisibleForTesting
+        internal var heldWaitMs = 100L
+        private val EMPTY_BUFFER: ByteBuffer = ByteBuffer.allocate(0)
 
 
         private val playbackResources = Resources()
@@ -185,8 +206,173 @@ internal class ParallelRangeDataSource(
             get() = playbackResources.hudHedgeExhausted
             set(value) { playbackResources.hudHedgeExhausted = value }
         fun hudClampCooldownRemainingMs(nowUptimeMs: Long): Long = playbackResources.hudClampCooldownRemainingMs(nowUptimeMs)
+        /** A new playback: an earlier title's rate-limit clamp no longer applies, whatever source this one uses. */
+        fun resetRateLimitMirrors() = playbackResources.resetClampMirrors()
         internal fun releaseRetainedSession() = playbackResources.releaseRetainedSession()
+        /** Frees the retained session when no playback instance still reads from it. */
+        internal fun releaseRetainedSessionIfIdle() = playbackResources.releaseRetainedSessionIfIdle()
+        /** [releaseRetainedSession] for the main thread: the sessions are out of reach at once, a worker closes them. */
+        internal fun handOffRetainedSession() = playbackResources.handOffRetainedSession()
+        /** [releaseRetainedSessionIfIdle] for the main thread. */
+        internal fun handOffRetainedSessionIfIdle() = playbackResources.handOffRetainedSessionIfIdle()
+        /** Drops retained pieces outside reader..reader+[keepAhead] and the idle buffers behind them. */
+        internal fun trimRetainedSession(keepAhead: Int) = playbackResources.trimRetainedSession(keepAhead)
         internal fun drainIdleBuffers(chunkSize: Long) = playbackResources.drainIdleBuffers(chunkSize)
+        /** A piece size no session uses any more: its idle buffers are freed now and late ones are never pooled. */
+        internal fun retireChunkSize(chunkSize: Long) = playbackResources.retireChunkSize(chunkSize)
+        /** A pre-started session for another link (the next episode) is waiting; a new live session would drop it. */
+        internal fun otherPendingSession(uri: Uri): Boolean = playbackResources.otherPendingSession(uri)
+        /** Drops a pre-started session for [uri] that is no longer wanted; one for another link stays. */
+        internal fun dropPendingSession(uri: Uri) = playbackResources.dropPendingSession(uri)
+        /** For the memory snapshot, read without locks: bytes the playback pieces hold (about), their count, idle pooled bytes. */
+        internal fun heldForReport(): LongArray = playbackResources.heldForReport()
+
+        private const val WORKER_STACK_BYTES = 512L * 1024
+
+        /** Playback download threads: room for the most downloads a stream may run (16) on a 32-bit process. */
+        internal fun playbackWorkerCount(is64Bit: Boolean): Int = if (is64Bit) 24 else 16
+
+        /** Idle threads wait out the gaps between buffer top-ups, so playback reuses them instead of starting new ones. */
+        internal fun playbackWorkerKeepAliveSeconds(is64Bit: Boolean): Long = if (is64Bit) 180L else 90L
+
+        /** Downloads at once, the reader's piece included, while Android says memory is critical. */
+        internal const val CRITICAL_MEMORY_DEPTH = 2
+
+        @Volatile private var memoryCritical = false
+
+        internal val memoryCapped: Boolean get() = memoryCritical
+
+        /**
+         * Memory critical: playback runs at most [CRITICAL_MEMORY_DEPTH] downloads, and the pieces past the reader's
+         * next one are dropped with the idle buffers. False lifts the limit.
+         */
+        internal fun onMemoryCritical(critical: Boolean) {
+            if (critical == memoryCritical) return
+            memoryCritical = critical
+            if (!critical) {
+                Log.i(TAG, "MEMORY: critical pressure over, downloads back to their usual number")
+                return
+            }
+            val dropped = playbackResources.trimForPressure(keepAhead = CRITICAL_MEMORY_DEPTH - 1)
+            Log.w(TAG, "MEMORY: critical pressure, downloads limited to $CRITICAL_MEMORY_DEPTH, dropped $dropped pieces")
+        }
+
+        /** Boxes under 1.5 GB: the playback buffer's size, which the pieces may not hold more than. Null: no cap. */
+        @Volatile internal var pieceCapBytes: (() -> Long)? = null
+
+        /**
+         * Downloads at once so that they and the piece kept behind the reader fit in [capBytes], never fewer than
+         * memory critical allows. No cap while the buffer's size is not known.
+         */
+        internal fun pieceCapDepth(capBytes: Long, chunkBytes: Long): Int {
+            if (capBytes <= 0L || chunkBytes <= 0L) return Int.MAX_VALUE
+            return (capBytes / chunkBytes - 1).coerceIn(CRITICAL_MEMORY_DEPTH.toLong(), Int.MAX_VALUE.toLong()).toInt()
+        }
+
+        /** A paused film on a small box with little room: the pieces past the reader's next one and the idle buffers go. */
+        internal fun freePausedPieces() {
+            val dropped = playbackResources.trimForPressure(keepAhead = CRITICAL_MEMORY_DEPTH - 1)
+            Log.i(TAG, "MEMORY: paused with little room, dropped $dropped pieces")
+        }
+
+        /** A strong memory warning on a small box: the pieces past the reader's next one and the idle buffers go. */
+        internal fun freePiecesPastNext() {
+            val dropped = playbackResources.trimPastNext()
+            Log.i(TAG, "MEMORY: strong warning, dropped $dropped pieces past the next one")
+        }
+
+        /**
+         * Whether piece [index] goes on a strong warning: it lies outside the piece being read and the next, and
+         * outside the last open's position and the next, which is where a seek not read from yet will read.
+         */
+        internal fun pastNext(index: Long, reader: Long, opened: Long): Boolean =
+            index !in reader..reader + 1 && (opened < 0L || index !in opened..opened + 1)
+
+        /** A memory warning: the pieces already read and the idle buffers go. */
+        internal fun freeIdlePieces() {
+            val dropped = playbackResources.trimForPressure(keepAhead = Int.MAX_VALUE)
+            Log.i(TAG, "MEMORY: warning, dropped $dropped pieces already read and the idle buffers")
+        }
+
+        /** While it answers true, a freed piece buffer goes back to the box instead of waiting for the next piece. */
+        @Volatile internal var keepNoIdleBuffers: (() -> Boolean)? = null
+
+        /** Frees a retained session nothing has read for [RETAINED_SESSION_TTL_MS]: no later open takes it over. */
+        internal fun releaseStaleRetainedSession(): Boolean = playbackResources.releaseStaleSession()
+
+        /** The same age at which an open no longer takes a retained session over, and only with no reader left. */
+        internal fun staleSession(nowMs: Long, lastUsedAtMs: Long, openReaders: Int): Boolean =
+            openReaders <= 0 && nowMs - lastUsedAtMs > RETAINED_SESSION_TTL_MS
+
+        // Most downloads an isolated test session runs at once.
+        internal const val MAX_DIAGNOSTIC_DOWNLOADS = 32
+
+        /** Idle this long, a CDN has likely closed the pooled connections (keep-alive is often 60 to 75 s). */
+        internal const val STALE_IDLE_MS = 60_000L
+
+        @Volatile private var userSeekAtMs = 0L
+        private const val USER_SEEK_OPEN_MS = 3_000L
+
+        /** The player seeks on the user's word: the next open far from the reader drops the pieces left behind. */
+        internal fun noteUserSeek() {
+            userSeekAtMs = SystemClock.uptimeMillis()
+        }
+
+        private fun takeUserSeek(): Boolean {
+            val at = userSeekAtMs
+            if (at == 0L || SystemClock.uptimeMillis() - at > USER_SEEK_OPEN_MS) return false
+            userSeekAtMs = 0L
+            resumeStartAtMs = 0L
+            return true
+        }
+
+        @Volatile private var resumeStartAtMs = 0L
+        private const val RESUME_START_OPEN_MS = 30_000L
+
+        /** A player starts: at a resume point the read-ahead begun at the file's start is not needed once it jumps there. */
+        internal fun noteResumeStart(resuming: Boolean) {
+            resumeStartAtMs = if (resuming) SystemClock.uptimeMillis() else 0L
+        }
+
+        private fun resumeStartArmed(): Boolean {
+            val at = resumeStartAtMs
+            if (at == 0L) return false
+            if (SystemClock.uptimeMillis() - at > RESUME_START_OPEN_MS) {
+                resumeStartAtMs = 0L
+                return false
+            }
+            return true
+        }
+
+        /**
+         * The pieces of [held] read ahead from the file's start (0..[window]) once a resuming player opens [target]
+         * in the body of the file; null while it still reads the start, the index at the end, or the length is unknown.
+         */
+        internal fun leftByResumeStart(held: Collection<Long>, target: Long, window: Int, totalChunks: Long): List<Long>? {
+            if (totalChunks <= 0L || target <= window + 1L || target >= totalChunks - window - 1L) return null
+            return held.filter { it <= window }
+        }
+
+        /**
+         * New pieces a speed-up session may start beside the requests already [running], wherever they are: pieces
+         * that left the window or belong to another reader of the same file still hold a connection.
+         */
+        internal fun speedupRoom(depth: Int, running: Int): Int = depth - running.coerceAtLeast(0)
+
+        /**
+         * The pieces of [held] a long seek leaves behind: all outside [target]..[target]+[window] when the seek lands
+         * outside the reader's own window ([reader]-1..[reader]+[window]+1); null for a short seek or no reader yet.
+         */
+        internal fun leftBySeek(held: Collection<Long>, reader: Long, target: Long, window: Int): List<Long>? {
+            if (reader < 0L || target in (reader - 1)..(reader + window + 1)) return null
+            return held.filter { it < target || it > target + window }
+        }
+
+        /** Chunks in flight ahead of the reader, never below connections+1 (what it takes to saturate the connections). */
+        internal fun prefetchDepth(prefetchDepthChunks: Int, parallelConnections: Int): Int =
+            prefetchDepthChunks.coerceAtLeast(parallelConnections + 1)
+
+        private val heapChunkLogged = java.util.concurrent.atomic.AtomicBoolean(false)
 
         @VisibleForTesting
         internal var allocateChunk: (Int) -> Allocation? = { DefaultAllocatorNative.createAllocation(it) }
@@ -214,16 +400,20 @@ internal class ParallelRangeDataSource(
             override fun initialValue(): ByteArray = ByteArray(READ_BUFFER_SIZE)
         }
 
-        // A single, shared, lazy cached thread pool with bounded max threads to prevent OOM/pthread_create failure
+        // Below its core size a pool starts a new thread for every task, idle ones or not, so the core is kept to the
+        // most downloads Arc runs at once plus a little room for clean-up work.
         val executorDelegate = lazy {
             val threadFactory = ThreadFactory { runnable ->
-                Thread(runnable, if (isolated) "parallel-test-worker" else "parallel-ds-worker").apply {
+                Thread(null, runnable, if (isolated) "parallel-test-worker" else "parallel-ds-worker", WORKER_STACK_BYTES).apply {
                     priority = Thread.NORM_PRIORITY
                     isDaemon = true
                 }
             }
+            val is64Bit = android.os.Process.is64Bit()
+            val playbackWorkers = playbackWorkerCount(is64Bit)
             ThreadPoolExecutor(
-                if (isolated) workerCount else 32, if (isolated) workerCount else 64, 60L, TimeUnit.SECONDS,
+                if (isolated) workerCount else playbackWorkers, if (isolated) workerCount else playbackWorkers,
+                if (isolated) 60L else playbackWorkerKeepAliveSeconds(is64Bit), TimeUnit.SECONDS,
                 java.util.concurrent.LinkedBlockingQueue<Runnable>(if (isolated) 64 else Int.MAX_VALUE),
                 threadFactory,
                 if (isolated) ThreadPoolExecutor.AbortPolicy() else ThreadPoolExecutor.DiscardPolicy()
@@ -234,6 +424,40 @@ internal class ParallelRangeDataSource(
 
         val activeInstances = java.util.concurrent.atomic.AtomicInteger(0)
         val globalBufferPool = ConcurrentHashMap<Long, ConcurrentLinkedDeque<PooledBuffer>>()
+        val retiredChunkSizes: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+
+        fun heldForReport(): LongArray {
+            var bytes = 0L
+            var pieces = 0L
+            for (session in listOfNotNull(currentChunkSession, pendingChunkSession)) {
+                val count = session.futures.size.toLong()
+                val held = session.heldBytes.get()
+                pieces += count
+                bytes += if (held > 0L) held else count * session.chunkSize
+            }
+            var idle = 0L
+            for ((size, pool) in globalBufferPool) idle += size * pool.size
+            return longArrayOf(bytes, pieces, idle)
+        }
+
+        fun retireChunkSize(chunkSize: Long) {
+            retiredChunkSizes.add(chunkSize)
+            drainIdleBuffers(chunkSize)
+        }
+
+        fun otherPendingSession(uri: Uri): Boolean = synchronized(sessionLock) {
+            val pending = pendingChunkSession
+            pending != null && !pending.abandoned.get() && pending.requestUri != uri
+        }
+
+        fun dropPendingSession(uri: Uri) {
+            synchronized(sessionLock) {
+                val pending = pendingChunkSession ?: return
+                if (pending.requestUri != uri) return
+                teardownSessionLocked(pending, poolCap = 0)
+                pendingChunkSession = null
+            }
+        }
 
         fun freeDirectBuffer(buffer: ByteBuffer) {
             if (!buffer.isDirect) return
@@ -280,6 +504,15 @@ internal class ParallelRangeDataSource(
         // Logs the watchdog settings once per process, even when nothing stalls.
         val obsAnnounced = AtomicBoolean(false)
 
+        fun resetClampMirrors() {
+            hudClampLatched = false
+            hudClampTrips = 0
+            hudClampLastHitAtMs = 0L
+            hudDepthCap = 0
+            hudDepthConfigured = 0
+            hudNextStepAtMs = 0L
+        }
+
         /** Time until the next +1 depth step; 0 when not capped. HUD read only. */
         fun hudClampCooldownRemainingMs(nowUptimeMs: Long): Long {
             if (!hudClampLatched) return 0L
@@ -301,6 +534,14 @@ internal class ParallelRangeDataSource(
         ) {
             @Volatile var resolvedUri: Uri? = null
             @Volatile var totalLength: Long = -1L
+
+            /** When each piece last received bytes, for telling a refused extra download from an outage. */
+            val deliveredAtMs = ConcurrentHashMap<Long, Long>()
+
+            fun noteDelivered(chunkIndex: Long, nowMs: Long) {
+                deliveredAtMs[chunkIndex] = nowMs
+                if (deliveredAtMs.size > 64) deliveredAtMs.entries.removeIf { nowMs - it.value > 10_000L }
+            }
 
             fun requestTarget(): Uri = resolvedUri ?: requestUri
 
@@ -355,6 +596,7 @@ internal class ParallelRangeDataSource(
             val futures = ConcurrentHashMap<Long, CompletableFuture<DownloadedChunk>>()
             val lastTouch = ConcurrentHashMap<Long, Long>()
             val abandoned = AtomicBoolean(false)
+            val steadySlow = SteadySlowSource()
             // Chunks already escalated by the reader-blocked path (once per chunk).
             val escalatedChunks: MutableSet<Long> = ConcurrentHashMap.newKeySet()
             // AIMD rate-limit state. rateLimitDepthCap is the
@@ -374,17 +616,45 @@ internal class ParallelRangeDataSource(
             @Volatile var lastDepthStepAtMs: Long = 0L
             @Volatile var depthStepIntervalMs: Long = RATE_LIMIT_DEPTH_STEP_BASE_MS
             val rateLimitEscalation = AtomicInteger(0)
-            val activeSources: MutableSet<DataSource> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+            val rateGate = ParallelRangeRateGate({ SystemClock.uptimeMillis() })
+            // Requests of the downloads running now. A request belongs to the worker reading it; any other thread
+            // may only cancel it, never close its source.
+            val activeCalls: MutableSet<Call> = ConcurrentHashMap.newKeySet()
+
+            fun adoptCall(call: Call) {
+                activeCalls.add(call)
+                if (abandoned.get()) call.cancel()
+            }
             // Progressive reads: live views of downloads in
             // flight, keyed like futures. Entries are owned by the
             // download attempt that registered them (two-arg remove).
             val inFlight = ConcurrentHashMap<Long, InFlightChunk>()
+            // Piece memory taken in parts ([SegmentedBuffer]) that this session's pieces hold now.
+            val heldBytes = java.util.concurrent.atomic.AtomicLong(0L)
             @Volatile var lastUsedAtMs: Long = SystemClock.uptimeMillis()
+
+            @Volatile private var touchedChunk = -1L
+            @Volatile private var touchedAtMs = 0L
 
             fun touch(chunkIndex: Long) {
                 val now = SystemClock.uptimeMillis()
-                lastTouch[chunkIndex] = now
                 lastUsedAtMs = now
+                // Reads of one piece follow each other closely; the eviction guards work in seconds.
+                val sinceMs = now - touchedAtMs
+                if (chunkIndex == touchedChunk && sinceMs >= 0L && sinceMs < TOUCH_RESOLUTION_MS) return
+                lastTouch[chunkIndex] = now
+                touchedChunk = chunkIndex
+                touchedAtMs = now
+            }
+
+            fun forgetTouch(chunkIndex: Long) {
+                lastTouch.remove(chunkIndex)
+                if (touchedChunk == chunkIndex) touchedChunk = -1L
+            }
+
+            fun forgetTouches() {
+                lastTouch.clear()
+                touchedChunk = -1L
             }
 
             // Chunk index most recently SERVED to a reader. Creation-time
@@ -395,10 +665,25 @@ internal class ParallelRangeDataSource(
             // cursor restores it immediately after; the 2 s touch guard covers
             // that window.
             @Volatile var lastReadChunkIndex: Long = -1L
+            /** The piece the last open of the main reader starts at. */
+            @Volatile var openedChunkIndex: Long = -1L
 
             fun noteRead(chunkIndex: Long) {
                 touch(chunkIndex)
-                lastReadChunkIndex = chunkIndex
+                if (lastReadChunkIndex != chunkIndex) {
+                    lastReadChunkIndex = chunkIndex
+                    signalHeld()
+                }
+            }
+
+            // Pieces waiting for room in [heldBytes] sleep on [heldChanged] until parts are given back, the reader
+            // moves to another piece or the session ends.
+            val heldLock = java.util.concurrent.locks.ReentrantLock()
+            val heldChanged: java.util.concurrent.locks.Condition = heldLock.newCondition()
+
+            fun signalHeld() {
+                heldLock.lock()
+                try { heldChanged.signalAll() } finally { heldLock.unlock() }
             }
 
             /** Stamp an observed 429/503 so quiet time restarts. */
@@ -460,7 +745,7 @@ internal class ParallelRangeDataSource(
              */
             fun currentAllowedDepth(configuredDepth: Int): Int {
                 val cap = rateLimitDepthCap.get()
-                if (cap >= configuredDepth) return configuredDepth
+                if (cap == Int.MAX_VALUE) return configuredDepth
                 val now = SystemClock.uptimeMillis()
                 if (now - lastRateLimitAtMs >= depthStepIntervalMs &&
                     now - lastDepthStepAtMs >= depthStepIntervalMs) {
@@ -502,7 +787,11 @@ internal class ParallelRangeDataSource(
         }
 
         @Synchronized private fun recycleBuffer(buffer: PooledBuffer, chunkSz: Long, poolCap: Int) {
-            if (poolCap > 0 && !released) {
+            if (buffer is SegmentedBuffer) {
+                buffer.freeSegments()
+                return
+            }
+            if (poolCap > 0 && !released && chunkSz !in retiredChunkSizes && keepsIdleBuffers()) {
                 val pool = globalBufferPool.computeIfAbsent(chunkSz) { ConcurrentLinkedDeque() }
                 if (pool.size < poolCap) {
                     pool.offerLast(buffer)
@@ -513,7 +802,9 @@ internal class ParallelRangeDataSource(
         }
 
         private fun freeBuffer(buffer: PooledBuffer) {
-            if (buffer.allocation != null) {
+            if (buffer is SegmentedBuffer) {
+                buffer.freeSegments()
+            } else if (buffer.allocation != null) {
                 freeChunk(buffer.allocation)
             } else if (buffer.byteBuffer.isDirect) {
                 freeDirectBuffer(buffer.byteBuffer)
@@ -532,7 +823,7 @@ internal class ParallelRangeDataSource(
             poolCap: Int
         ) {
             val future = session.futures.remove(chunkIndex) ?: return
-            session.lastTouch.remove(chunkIndex)
+            session.forgetTouch(chunkIndex)
             if (!future.cancel(true) && future.isDone && !future.isCancelled) {
                 try {
                     releaseSessionBuffer(future.get().buffer, session.chunkSize, poolCap)
@@ -543,16 +834,16 @@ internal class ParallelRangeDataSource(
 
         fun teardownSessionLocked(session: ChunkSession, poolCap: Int) {
             session.abandoned.set(true)
-            session.activeSources.forEach { ds ->
-                try { ds.close() } catch (_: Exception) {}
+            session.signalHeld()
+            session.activeCalls.forEach { call ->
+                try { call.cancel() } catch (_: Exception) {}
             }
-            session.activeSources.clear()
             val indices = session.futures.keys.toList()
             for (index in indices) {
                 evictFuture(session, index, poolCap)
             }
             session.futures.clear()
-            session.lastTouch.clear()
+            session.forgetTouches()
             session.inFlight.clear()
         }
 
@@ -570,6 +861,7 @@ internal class ParallelRangeDataSource(
         ): ChunkSession {
             synchronized(sessionLock) {
                 check(!released) { "Diagnostic session is closed" }
+                retiredChunkSizes.remove(chunkSz)
                 val existing = currentChunkSession
                 if (existing != null) {
                     val fresh = SystemClock.uptimeMillis() - existing.lastUsedAtMs <= RETAINED_SESSION_TTL_MS
@@ -639,12 +931,7 @@ internal class ParallelRangeDataSource(
                     teardownSessionLocked(pending, poolCap)
                 }
                 // Fresh session, fresh clamp state for the HUD.
-                hudClampLatched = false
-                hudClampTrips = 0
-                hudClampLastHitAtMs = 0L
-                hudDepthCap = 0
-                hudDepthConfigured = 0
-                hudNextStepAtMs = 0L
+                resetClampMirrors()
                 hudHedgeRestarts = 0
                 hudHedgeExhausted = false
                 val created = ChunkSession(requestUri, requestHeaders, chunkSz, chunkCap, prefetchWindow)
@@ -658,6 +945,101 @@ internal class ParallelRangeDataSource(
          * chunk buffers and downloads never outlive the player. Buffers are
          * freed directly (poolCap = 0), playback is over.
          */
+        /** Like [releaseRetainedSession] for the live session only; a pre-started one stays. */
+        internal fun releaseRetainedSessionIfIdle() {
+            synchronized(sessionLock) {
+                if (activeInstances.get() > 0) return
+                currentChunkSession?.let { teardownSessionLocked(it, poolCap = 0) }
+                currentChunkSession = null
+            }
+            clearGlobalPool()
+        }
+
+        internal fun trimRetainedSession(keepAhead: Int) {
+            val chunkSz = synchronized(sessionLock) {
+                val session = currentChunkSession ?: return
+                val reader = session.lastReadChunkIndex
+                if (reader < 0L) return
+                synchronized(session) {
+                    session.futures.keys.filter { it < reader || it > reader + keepAhead }
+                        .forEach { evictFuture(session, it, poolCap = 0) }
+                }
+                session.chunkSize
+            }
+            drainIdleBuffers(chunkSz)
+        }
+
+        /**
+         * Drops the live session's pieces outside reader..reader+[keepAhead], keeping any piece read in the last
+         * [EVICTION_TOUCH_GUARD_MS], and frees every idle buffer. Returns the number of pieces dropped.
+         */
+        internal fun trimForPressure(keepAhead: Int): Int {
+            val dropped = synchronized(sessionLock) {
+                val session = currentChunkSession ?: return@synchronized 0
+                val reader = session.lastReadChunkIndex
+                if (reader < 0L) return@synchronized 0
+                val now = SystemClock.uptimeMillis()
+                synchronized(session) {
+                    val victims = session.futures.keys.filter {
+                        (it < reader || it > reader + keepAhead) &&
+                            !(it < reader && now - (session.lastTouch[it] ?: 0L) < EVICTION_TOUCH_GUARD_MS)
+                    }
+                    victims.forEach { evictFuture(session, it, poolCap = 0) }
+                    victims.size
+                }
+            }
+            clearGlobalPool()
+            return dropped
+        }
+
+        /**
+         * Drops the live session's finished pieces for which [pastNext] holds, keeping any piece read in the last
+         * [EVICTION_TOUCH_GUARD_MS], and frees every idle buffer. Downloads still running stay, so nothing is asked
+         * for twice. Returns the number of pieces dropped.
+         */
+        internal fun trimPastNext(): Int {
+            val dropped = synchronized(sessionLock) {
+                val session = currentChunkSession ?: return@synchronized 0
+                val reader = session.lastReadChunkIndex
+                if (reader < 0L) return@synchronized 0
+                val opened = session.openedChunkIndex
+                val now = SystemClock.uptimeMillis()
+                synchronized(session) {
+                    val victims = session.futures.entries.filter { (index, future) ->
+                        future.isDone && pastNext(index, reader, opened) &&
+                            !(index < reader && now - (session.lastTouch[index] ?: 0L) < EVICTION_TOUCH_GUARD_MS)
+                    }.map { it.key }
+                    victims.forEach { evictFuture(session, it, poolCap = 0) }
+                    victims.size
+                }
+            }
+            clearGlobalPool()
+            return dropped
+        }
+
+        private fun keepsIdleBuffers(): Boolean = isolated || keepNoIdleBuffers?.invoke() != true
+
+        internal fun releaseStaleSession(): Boolean {
+            val now = SystemClock.uptimeMillis()
+            val freed = synchronized(sessionLock) {
+                val readers = activeInstances.get()
+                var any = false
+                currentChunkSession?.takeIf { staleSession(now, it.lastUsedAtMs, readers) }?.let {
+                    teardownSessionLocked(it, poolCap = 0)
+                    currentChunkSession = null
+                    any = true
+                }
+                pendingChunkSession?.takeIf { staleSession(now, it.lastUsedAtMs, readers) }?.let {
+                    teardownSessionLocked(it, poolCap = 0)
+                    pendingChunkSession = null
+                    any = true
+                }
+                any
+            }
+            if (freed) clearGlobalPool()
+            return freed
+        }
+
         internal fun releaseRetainedSession() {
             synchronized(sessionLock) {
                 currentChunkSession?.let { teardownSessionLocked(it, poolCap = 0) }
@@ -667,6 +1049,42 @@ internal class ParallelRangeDataSource(
                 pendingChunkSession = null
             }
             clearGlobalPool()
+        }
+
+        internal fun handOffRetainedSessionIfIdle() {
+            closeOnWorker(synchronized(sessionLock) {
+                if (activeInstances.get() > 0) return
+                listOfNotNull(currentChunkSession).also { currentChunkSession = null }
+            })
+        }
+
+        internal fun handOffRetainedSession() {
+            closeOnWorker(synchronized(sessionLock) {
+                listOfNotNull(currentChunkSession, pendingChunkSession).also {
+                    currentChunkSession = null
+                    pendingChunkSession = null
+                }
+            })
+        }
+
+        // Freeing the pieces and cancelling their requests stays off the main thread.
+        private fun closeOnWorker(sessions: List<ChunkSession>) {
+            if (sessions.isEmpty()) {
+                clearGlobalPool()
+                return
+            }
+            sessions.forEach {
+                it.abandoned.set(true)
+                it.signalHeld()
+            }
+            sharedExecutor.execute {
+                try {
+                    sessions.forEach { teardownSessionLocked(it, poolCap = 0) }
+                    clearGlobalPool()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Retained session release failed: ${e.message}")
+                }
+            }
         }
 
         /**
@@ -684,6 +1102,7 @@ internal class ParallelRangeDataSource(
         ): ChunkSession? {
             synchronized(sessionLock) {
                 check(!released) { "Diagnostic session is closed" }
+                retiredChunkSizes.remove(chunkSz)
                 val live = currentChunkSession
                 if (live != null && !live.abandoned.get() && live.requestUri == requestUri &&
                     live.chunkSize == chunkSz && live.requestHeaders == requestHeaders
@@ -714,10 +1133,28 @@ internal class ParallelRangeDataSource(
          * owned by their session's futures and are torn down by the session.
          */
         internal fun drainIdleBuffers(chunkSize: Long) {
-            val pool = globalBufferPool[chunkSize] ?: return
-            while (true) {
-                freeBuffer(pool.pollLast() ?: break)
+            for (size in listOf(chunkSize, SEGMENT_BYTES.toLong())) {
+                val pool = globalBufferPool[size] ?: continue
+                while (true) {
+                    freeBuffer(pool.pollLast() ?: break)
+                }
             }
+        }
+
+        fun takeSegment(): PooledBuffer {
+            globalBufferPool[SEGMENT_BYTES.toLong()]?.pollLast()?.let { idle ->
+                idle.byteBuffer.clear()
+                return PooledBuffer(idle.allocation, idle.byteBuffer)
+            }
+            val allocation = allocateChunk(SEGMENT_BYTES)
+            val allocBuffer = allocation?.buffer
+            return if (allocation != null && allocBuffer != null) PooledBuffer(allocation, allocBuffer)
+            else PooledBuffer(null, ByteBuffer.allocate(SEGMENT_BYTES))
+        }
+
+        @Synchronized fun giveSegment(segment: PooledBuffer, cap: Int) {
+            val pool = globalBufferPool.computeIfAbsent(SEGMENT_BYTES.toLong()) { ConcurrentLinkedDeque() }
+            if (!released && pool.size < cap && keepsIdleBuffers()) pool.offerLast(segment) else freeBuffer(segment)
         }
 
         /**
@@ -725,17 +1162,17 @@ internal class ParallelRangeDataSource(
          * evicts [protectIndex] (the chunk being read) or anything touched in
          * the last EVICTION_TOUCH_GUARD_MS.
          */
-        fun enforceSessionCap(session: ChunkSession, protectIndex: Long, poolCap: Int) {
-            if (session.futures.size <= session.chunkCap) return
+        fun enforceSessionCap(session: ChunkSession, protectIndex: Long, poolCap: Int, cap: Int = session.chunkCap) {
+            if (session.futures.size <= cap) return
             synchronized(session) {
-                while (session.futures.size > session.chunkCap) {
+                while (session.futures.size > cap) {
                     val now = SystemClock.uptimeMillis()
                     // The 2 s touch guard makes the cap soft: when every
                     // candidate is recently touched the loop bails and an active
                     // file holds ~cap+2-3 chunks (~50% overshoot on low-RAM
                     // tiers). Beyond cap+2 the ceiling is hard: evict the
                     // oldest-touched candidate regardless of the guard.
-                    val hardOver = session.futures.size > session.chunkCap + 2
+                    val hardOver = session.futures.size > cap + 2
                     // Position-aware victim selection. Touch-LRU alone would
                     // systematically evict PREFETCHED chunks: ahead-of-reader
                     // entries are touched only at creation, so once the reader
@@ -783,7 +1220,12 @@ internal class ParallelRangeDataSource(
     
     }
 
-    private val resources = if (isolateSession) Resources(true, parallelConnections.coerceIn(1, 16)) else playbackResources
+    private val resources = if (isolateSession) {
+        Resources(true, prefetchDepth(prefetchDepthChunks, parallelConnections)
+            .coerceIn(1, minOf(MAX_DIAGNOSTIC_DOWNLOADS, playbackWorkerCount(android.os.Process.is64Bit()))))
+    } else {
+        playbackResources
+    }
 
     internal val diagnosticClampTrips: Int get() { check(isolateSession); return resources.hudClampTrips }
     internal val diagnosticWorkersStopped: Boolean get() {
@@ -797,7 +1239,7 @@ internal class ParallelRangeDataSource(
     }
 
     /** Chunk memory; readers lease it per copy and it is recycled once, after release and the last lease. */
-    private class PooledBuffer(
+    private open class PooledBuffer(
         val allocation: Allocation?,
         val byteBuffer: ByteBuffer
     ) {
@@ -822,17 +1264,115 @@ internal class ParallelRangeDataSource(
             if (refs.decrementAndGet() == 0) recycle(this)
         }
 
-        inline fun <T> leased(block: (ByteBuffer) -> T): T? {
+        inline fun <T> leased(block: (PooledBuffer) -> T): T? {
             if (!lease()) return null
             try {
-                return block(byteBuffer)
+                return block(this)
             } finally {
                 endLease()
             }
         }
+
+        // A reader takes the spare view for the length of one copy; a second reader at the same time makes its own.
+        private val spareView = java.util.concurrent.atomic.AtomicReference<ByteBuffer?>(null)
+
+        private inline fun <T> readView(block: (ByteBuffer) -> T): T {
+            val view = spareView.getAndSet(null) ?: byteBuffer.duplicate()
+            try {
+                view.limit(view.capacity())
+                return block(view)
+            } finally {
+                spareView.set(view)
+            }
+        }
+
+        open fun copyOut(offset: Int, dst: ByteArray, dstOffset: Int, length: Int) {
+            readView { view ->
+                view.position(offset)
+                view.get(dst, dstOffset, length)
+            }
+        }
+
+        open fun copyOut(offset: Int, dst: ByteBuffer, length: Int) {
+            readView { view ->
+                view.position(offset)
+                view.limit(offset + length)
+                dst.put(view)
+            }
+        }
     }
 
-    private class DownloadedChunk(val buffer: PooledBuffer, val size: Int)
+    /** Piece memory taken in [SEGMENT_BYTES] parts as its bytes arrive; [held] counts what the session's pieces hold. */
+    private class SegmentedBuffer(
+        val capacityBytes: Int,
+        private val take: () -> PooledBuffer,
+        private val give: (PooledBuffer) -> Unit,
+        private val held: java.util.concurrent.atomic.AtomicLong,
+        private val onFreed: () -> Unit = {}
+    ) : PooledBuffer(null, EMPTY_BUFFER) {
+        private val segments = java.util.concurrent.atomic.AtomicReferenceArray<PooledBuffer?>(
+            ((capacityBytes + SEGMENT_BYTES - 1) / SEGMENT_BYTES).coerceAtLeast(1)
+        )
+
+        fun hasSegment(offset: Int): Boolean = segments.get(offset / SEGMENT_BYTES) != null
+
+        /** Writer only: the part holding [offset], taken now when missing, positioned at [offset]. */
+        fun writeView(offset: Int): ByteBuffer {
+            val index = offset / SEGMENT_BYTES
+            val segment = segments.get(index) ?: take().also {
+                held.addAndGet(it.byteBuffer.capacity().toLong())
+                segments.set(index, it)
+            }
+            return segment.byteBuffer.also { it.position(offset - index * SEGMENT_BYTES) }
+        }
+
+        override fun copyOut(offset: Int, dst: ByteArray, dstOffset: Int, length: Int) {
+            var at = offset
+            var to = dstOffset
+            var left = length
+            while (left > 0) {
+                val inPart = at % SEGMENT_BYTES
+                val n = minOf(left, SEGMENT_BYTES - inPart)
+                segments.get(at / SEGMENT_BYTES)!!.copyOut(inPart, dst, to, n)
+                at += n
+                to += n
+                left -= n
+            }
+        }
+
+        override fun copyOut(offset: Int, dst: ByteBuffer, length: Int) {
+            var at = offset
+            var left = length
+            while (left > 0) {
+                val inPart = at % SEGMENT_BYTES
+                val n = minOf(left, SEGMENT_BYTES - inPart)
+                segments.get(at / SEGMENT_BYTES)!!.copyOut(inPart, dst, n)
+                at += n
+                left -= n
+            }
+        }
+
+        fun freeSegments() {
+            var freed = false
+            for (i in 0 until segments.length()) {
+                val segment = segments.getAndSet(i, null) ?: continue
+                held.addAndGet(-segment.byteBuffer.capacity().toLong())
+                give(segment)
+                freed = true
+            }
+            if (freed) onFreed()
+        }
+    }
+
+    private class DownloadedChunk(
+        val buffer: PooledBuffer,
+        val size: Int,
+        val firstByteAtMs: Long = -1L,
+        val firstReadBytes: Int = 0,
+        val doneAtMs: Long = -1L,
+        // Waited while the pieces held their share: its timing says nothing about the server.
+        val paused: Boolean = false
+    )
 
     private class LookUpTurn(val result: CompletableFuture<Uri>, val asks: Boolean)
 
@@ -871,14 +1411,17 @@ internal class ParallelRangeDataSource(
     private var bytesRemaining: Long = C.LENGTH_UNSET.toLong()
     private val closed = AtomicBoolean(false)
 
-    // The in-flight window, never below connections+1 (what it takes to
-    // saturate the connections). All three caps
-    // below derive from this single value so they cannot drift out of step.
-    private val effectivePrefetchDepth: Int =
-        prefetchDepthChunks.coerceAtLeast(parallelConnections + 1)
+    // The in-flight window. All three caps below derive from this single
+    // value so they cannot drift out of step.
+    private val effectivePrefetchDepth: Int = prefetchDepth(prefetchDepthChunks, parallelConnections)
 
     // Buffer pool limit. Idle-buffer recycling headroom above the in-flight window.
     private val maxPoolSize = effectivePrefetchDepth + 2
+
+    // Parts are kept for reuse up to what the pool keeps of whole pieces, so memory is not taken and given back
+    // 1 MB at a time while a film plays.
+    private val segmentPoolCap: Int =
+        (maxPoolSize.toLong() * chunkSize / SEGMENT_BYTES).toInt().coerceAtLeast(SEGMENT_POOL_MIN)
 
     // Current chunk being served to ExoPlayer
     private var currentChunk: DownloadedChunk? = null
@@ -906,6 +1449,7 @@ internal class ParallelRangeDataSource(
     // demonstrated sequential consumption, so side-cursor opens (tiny reads,
     // then reopen) never trigger the connections+1 chunk prefetch fan-out.
     private var bytesServedThisOpen: Long = 0L
+    private var missingPieceRetries = 0
     private var inFlightServeLogged: Boolean = false
     // Memory-tiered chunk cap: low-RAM devices keep a ceiling of
     // connections + 2; high-RAM gets two extra chunks of LRU headroom.
@@ -996,6 +1540,11 @@ internal class ParallelRangeDataSource(
         // session teardown on TTL.
         val attachedSession = resources.obtainSession(dataSpec.uri, dataSpec.httpRequestHeaders, chunkSize, sessionChunkCap, maxPoolSize, effectivePrefetchDepth)
         session = attachedSession
+        if (!isolateSession) {
+            attachedSession.openedChunkIndex = dataSpec.position / chunkSize
+            if (takeUserSeek()) dropLeftBySeek(attachedSession, dataSpec.position / chunkSize)
+            else if (resumeStartArmed()) dropLeftByResumeStart(attachedSession, dataSpec.position / chunkSize)
+        }
         val warmLength = attachedSession.totalLength
         if (warmLength > 0L && dataSpec.position in 0 until warmLength) {
             resolvedUri = attachedSession.requestTarget()
@@ -1307,9 +1856,13 @@ internal class ParallelRangeDataSource(
 
         // Load the chunk for the current position
         if (currentChunkIndex != chunkIndex || currentChunk == null) {
-            val activeSession = session ?: return C.RESULT_END_OF_INPUT
+            val activeSession = session ?: return endedEarly("no session")
             ensureChunkScheduled(chunkIndex)
-            val future = activeSession.futures[chunkIndex] ?: return C.RESULT_END_OF_INPUT
+            // Speed-up downloads start with the piece they follow, not when it completes: a reader waiting on
+            // that piece would otherwise only ever have one download running.
+            if (depthLimit != null) scheduleChunks()
+            val future = activeSession.futures[chunkIndex] ?: return missingPiece(chunkIndex)
+            missingPieceRetries = 0
             activeSession.noteRead(chunkIndex)
             // Progressive reads: blocking on chunk 0's LAST byte would hold
             // read() back while the bytes it needs have long been on the
@@ -1326,8 +1879,7 @@ internal class ParallelRangeDataSource(
                 // landed. The count and highest pos logged before
                 // first_frame_rendered show whether this gates the first frame.
                 // preDone separates a real stall from an already-complete chunk.
-                // site= distinguishes the two read() overloads; ExoPlayer's
-                // progressive path uses the ByteArray one.
+                // site= distinguishes the two read() overloads.
                 val blockT0 = SystemClock.elapsedRealtime()
                 val preDone = future.isDone
                 currentChunk = future.get(60, TimeUnit.SECONDS)
@@ -1337,7 +1889,7 @@ internal class ParallelRangeDataSource(
                         "waitMs=${SystemClock.elapsedRealtime() - blockT0} preDone=$preDone"
                 )
             } catch (e: Exception) {
-                if (closed.get()) return C.RESULT_END_OF_INPUT
+                if (closed.get()) return endedEarly("closed")
                 // A failed download is not retryable by waiting: drop
                 // the future so the next attempt schedules a fresh one.
                 // Cancel before dropping: an orphaned in-flight
@@ -1346,7 +1898,7 @@ internal class ParallelRangeDataSource(
                 // remove so a future already evicted/replaced by another
                 // thread is never double-released (evictFuture's pattern).
                 if (activeSession.futures.remove(chunkIndex, future)) {
-                    activeSession.lastTouch.remove(chunkIndex)
+                    activeSession.forgetTouch(chunkIndex)
                     if (!future.cancel(true) && future.isDone && !future.isCancelled) {
                         try {
                             resources.releaseSessionBuffer(future.get().buffer, activeSession.chunkSize, maxPoolSize)
@@ -1365,15 +1917,16 @@ internal class ParallelRangeDataSource(
             scheduleChunks()
         }
 
-        val chunk = currentChunk ?: return C.RESULT_END_OF_INPUT
+        val chunk = currentChunk ?: return endedEarly("no piece")
         val available = chunk.size - currentChunkReadOffset
         if (available <= 0) {
-            // Current chunk exhausted, move to next
-            if (chunk === bootstrapChunk) {
+            val wasBootstrap = chunk === bootstrapChunk
+            if (wasBootstrap) {
                 bootstrapChunk = null
                 bootstrapStartPosition = C.TIME_UNSET
             }
             currentChunk = null
+            if (!wasBootstrap && position / chunkSize == currentChunkIndex) return endedEarly("piece ran out")
             return read(buffer, offset, length)
         }
 
@@ -1381,11 +1934,7 @@ internal class ParallelRangeDataSource(
         // Session chunks are shared across instances:
         // mutating the shared buffer's position races concurrent readers of
         // the same chunk. Read through a duplicate, as the ByteBuffer path does.
-        val copied = chunk.buffer.leased { bytes ->
-            val readBuf = bytes.duplicate()
-            readBuf.position(currentChunkReadOffset)
-            readBuf.get(buffer, offset, readSize)
-        }
+        val copied = chunk.buffer.leased { it.copyOut(currentChunkReadOffset, buffer, offset, readSize) }
         if (copied == null) {
             // Evicted since it was taken: fetch it again through the session.
             currentChunk = null
@@ -1484,7 +2033,7 @@ internal class ParallelRangeDataSource(
             Log.i(TAG, "RS_ESCALATE skip chunk=$chunkIndex reason=done")
             return
         }
-        if (resources.hudClampLatched) {
+        if (resources.hudClampLatched || activeSession.rateGate.blocking) {
             Log.i(TAG, "RS_ESCALATE skip chunk=$chunkIndex reason=clamp")
             return
         }
@@ -1545,6 +2094,8 @@ internal class ParallelRangeDataSource(
         // Reader-blocked escalation state for this wait.
         var escalatedThisWait = false
         var baselineWatermark = Int.MIN_VALUE
+        var lastWatermark = Int.MIN_VALUE
+        var watermarkMovedAt = waitT0
         while (true) {
             // Completion is the caller's business: its future.get() is then
             // instant, and a FAILED download completes here too, so its
@@ -1558,11 +2109,7 @@ internal class ParallelRangeDataSource(
                 if (available > 0) {
                     val toCopy = minOf(maxLength, available)
                     val buf = inFlight.buffer ?: return 0
-                    buf.leased { bytes ->
-                        val view = bytes.duplicate()
-                        view.position(offsetInChunk)
-                        view.get(target, targetOffset, toCopy)
-                    } ?: return 0
+                    buf.leased { it.copyOut(offsetInChunk, target, targetOffset, toCopy) } ?: return 0
                     val waitedMs = SystemClock.elapsedRealtime() - waitT0
                     if (!inFlightServeLogged) {
                         inFlightServeLogged = true
@@ -1582,6 +2129,10 @@ internal class ParallelRangeDataSource(
             // Progressing-but-slow chunks (watermark moving) belong to the
             // body-stall watchdog and are never escalated here.
             val wmNow = inFlight?.watermark ?: -1
+            if (wmNow != lastWatermark) {
+                lastWatermark = wmNow
+                watermarkMovedAt = SystemClock.elapsedRealtime()
+            }
             // The reader may arrive before the body registers its watermark.
             // Adopt its first zero baseline so a stationary registered body
             // still gets the existing hedge; positive progress stays with the watchdog.
@@ -1599,7 +2150,9 @@ internal class ParallelRangeDataSource(
                 )
                 escalatedThisWait = true
             }
-            if (SystemClock.elapsedRealtime() - waitT0 >=
+            val slowButArriving = activeSession.steadySlow.known &&
+                SystemClock.elapsedRealtime() - watermarkMovedAt < SteadySlowSource.QUIET_MS
+            if (!slowButArriving && SystemClock.elapsedRealtime() - waitT0 >=
                 IN_FLIGHT_WAIT_CAP_MS.toLong() +
                     (if (escalatedThisWait) ESCALATE_POLL_EXTENSION_MS else 0L)
             ) {
@@ -1634,30 +2187,100 @@ internal class ParallelRangeDataSource(
         // meaningful sequential run. Side cursors (a few bytes per open on
         // scatter-read files) fetch only the chunk they actually need, instead
         // of fanning out connections+1 chunks of dead prefetch per visit.
-        val earnedAhead = if (bytesServedThisOpen >= EARNED_PREFETCH_BYTES) effectivePrefetchDepth else 1
+        val earnedAhead =
+            if (depthLimit != null || bytesServedThisOpen >= EARNED_PREFETCH_BYTES) effectivePrefetchDepth else 1
         // AIMD: a rate-limited session halves its depth cap and
         // recovers +1 per quiet probe interval (Resources.ChunkSession.currentAllowedDepth),
         // so a provider that 429s converges just under its actual request
         // budget instead of latching to a single connection.
-        val maxAhead = session?.currentAllowedDepth(effectivePrefetchDepth)?.coerceAtMost(earnedAhead)
-            ?: earnedAhead
+        val maxAhead = (session?.currentAllowedDepth(minOf(effectivePrefetchDepth, speedupDepthLimit()))
+            ?.coerceAtMost(earnedAhead)
+            ?: earnedAhead).coerceAtMost(liveDepthLimit())
+
+        // A manual setting keeps its read-ahead, but servers with a known total (TorBox) never get more requests at
+        // once than it leaves, thumbnails' included. Automatic sizes its own requests against the same total and never
+        // runs more at once than its live depth, pieces outside this window included.
+        val activeSession = session
+        var room = if (depthLimit == null && activeSession != null) {
+            val running = activeSession.futures.values.count { !it.isDone }
+            ConnectionLedger.app.playbackRoom(activeSession.requestTarget().toString(), Int.MAX_VALUE, running) - running
+        } else if (activeSession != null) {
+            val waiting = activeSession.futures.values.count { !it.isDone }
+            speedupRoom(liveDepthLimit(), maxOf(requestMeter?.running() ?: 0, waiting))
+        } else Int.MAX_VALUE
 
         for (i in 0 until maxAhead) {
             val ci = currentChunkIdx + i
             if (totalFileLength != C.LENGTH_UNSET.toLong() && ci * chunkSize >= totalFileLength) break
+            val scheduled = activeSession?.futures?.containsKey(ci) == true
+            if (!scheduled && room <= 0) break
             ensureChunkScheduled(ci)
+            if (!scheduled) room--
+        }
+    }
+
+    /** A long seek: the old position's pieces stop downloading and give their memory back now. */
+    private fun dropLeftBySeek(activeSession: Resources.ChunkSession, target: Long) {
+        synchronized(activeSession) {
+            val victims = leftBySeek(activeSession.futures.keys.toList(), activeSession.lastReadChunkIndex, target,
+                activeSession.prefetchWindow) ?: return
+            if (victims.isEmpty()) return
+            val running = victims.count { activeSession.futures[it]?.isDone == false }
+            victims.forEach { resources.evictFuture(activeSession, it, maxPoolSize) }
+            Log.i(TAG, "SEEK: dropped ${victims.size} pieces left behind (running=$running) " +
+                "from=${activeSession.lastReadChunkIndex} to=$target")
+        }
+        resources.drainIdleBuffers(activeSession.chunkSize)
+    }
+
+    /** The jump to the resume point: the read-ahead from the file's start stops downloading and frees its connections. */
+    private fun dropLeftByResumeStart(activeSession: Resources.ChunkSession, target: Long) {
+        val length = activeSession.totalLength
+        if (length <= 0L) return
+        val totalChunks = (length + activeSession.chunkSize - 1) / activeSession.chunkSize
+        synchronized(activeSession) {
+            val victims = leftByResumeStart(activeSession.futures.keys.toList(), target, activeSession.prefetchWindow,
+                totalChunks) ?: return
+            resumeStartAtMs = 0L
+            if (victims.isEmpty()) return
+            val running = victims.count { activeSession.futures[it]?.isDone == false }
+            victims.forEach { resources.evictFuture(activeSession, it, maxPoolSize) }
+            Log.i(TAG, "RESUME: dropped ${victims.size} start pieces (running=$running) to=$target")
+        }
+        resources.drainIdleBuffers(activeSession.chunkSize)
+    }
+
+    private fun speedupDepthLimit(): Int = depthLimit?.invoke()?.coerceAtLeast(1) ?: Int.MAX_VALUE
+
+    private fun liveDepthLimit(): Int {
+        val speedup = speedupDepthLimit()
+        if (isolateSession) return speedup
+        val capped = pieceCapBytes?.let { minOf(speedup, pieceCapDepth(it(), chunkSize)) } ?: speedup
+        return if (memoryCritical) minOf(capped, CRITICAL_MEMORY_DEPTH) else capped
+    }
+
+    private fun executeOrFail(future: CompletableFuture<DownloadedChunk>, task: () -> Unit) {
+        try {
+            resources.sharedExecutor.execute(task)
+        } catch (e: OutOfMemoryError) {
+            Log.w(TAG, "No thread for a piece download: ${e.message}")
+            future.completeExceptionally(IOException("No thread for the piece download", e))
+        } catch (e: java.util.concurrent.RejectedExecutionException) {
+            future.completeExceptionally(IOException("Piece download refused", e))
         }
     }
 
     private fun ensureChunkScheduled(chunkIndex: Long) {
         val activeSession = session ?: return
         // Make room under the memory-tiered cap before growing the map.
-        resources.enforceSessionCap(activeSession, protectIndex = chunkIndex, poolCap = maxPoolSize)
+        val live = liveDepthLimit()
+        val cap = if (live == Int.MAX_VALUE) activeSession.chunkCap else minOf(activeSession.chunkCap, live + 1)
+        resources.enforceSessionCap(activeSession, protectIndex = chunkIndex, poolCap = maxPoolSize, cap = cap)
         activeSession.futures.computeIfAbsent(chunkIndex) {
             val future = CompletableFuture<DownloadedChunk>()
             activeSession.touch(chunkIndex)
             Log.d(TAG, "Scheduling chunk $chunkIndex")
-            resources.sharedExecutor.execute {
+            executeOrFail(future) {
                 try {
                     if (!future.isCancelled && !activeSession.abandoned.get()) {
                         val result = downloadChunk(activeSession, chunkIndex, future)
@@ -1690,20 +2313,35 @@ internal class ParallelRangeDataSource(
     }
 
     private fun downloadChunk(activeSession: Resources.ChunkSession, chunkIndex: Long, future: CompletableFuture<*>): DownloadedChunk {
+        try {
+            return downloadChunkGated(activeSession, chunkIndex, future)
+        } finally {
+            activeSession.rateGate.finished(chunkIndex)
+        }
+    }
+
+    private fun downloadChunkGated(activeSession: Resources.ChunkSession, chunkIndex: Long, future: CompletableFuture<*>): DownloadedChunk {
         var lastException: Exception? = null
         for (attempt in 0..1) {
             // isDone => a racing completer (reader-blocked escalation) already
             // won; a retry here would fetch a full chunk only to lose the
             // ownership race and release it.
             if (future.isDone || activeSession.abandoned.get()) throw IOException("Cancelled")
+            if (!awaitRateGate(activeSession, chunkIndex, future, lastException)) throw IOException("Cancelled")
             val target = activeSession.requestTarget()
+            val startedAtMs = activeSession.rateGate.now()
+            val sentAtMs = SystemClock.elapsedRealtime()
+            val beside = requestMeter?.running() ?: 0
             try {
-                return downloadChunkOnce(activeSession, chunkIndex, future)
+                return downloadChunkOnce(activeSession, chunkIndex, future, startedAtMs = startedAtMs)
             } catch (e: Exception) {
                 // Downloads belong to the session, not the instance:
                 // future completion, cancellation or session teardown retires them.
                 if (activeSession.abandoned.get() || future.isDone) throw IOException("Session abandoned or cancelled")
                 lastException = e
+                if (e !is StalledChunkException && e.findRateLimitException() == null) {
+                    noteExtraRefused(activeSession, chunkIndex, e, sentAtMs, beside)
+                }
                 if (PlaybackNetworkFailure.isConnectFailure(e) && activeSession.requestTarget() == target) {
                     throw IOException("Failed to download chunk $chunkIndex: server unreachable", e)
                 }
@@ -1716,7 +2354,7 @@ internal class ParallelRangeDataSource(
                 }
                 val rlError = e.findRateLimitException()
                 if (rlError != null) {
-                    return downloadChunkWithRateLimitBackoff(activeSession, chunkIndex, future, rlError)
+                    return downloadChunkWithRateLimitBackoff(activeSession, chunkIndex, future, rlError, startedAtMs)
                 }
                 if (attempt == 0) {
                     if (e.isTransientInterruption()) {
@@ -1734,7 +2372,14 @@ internal class ParallelRangeDataSource(
         throw IOException("Failed to download chunk $chunkIndex after 2 attempts", lastException)
     }
 
-    private fun downloadChunkOnce(activeSession: Resources.ChunkSession, chunkIndex: Long, future: CompletableFuture<*>, allowStallRestart: Boolean = true): DownloadedChunk {
+    private fun downloadChunkOnce(
+        activeSession: Resources.ChunkSession,
+        chunkIndex: Long,
+        future: CompletableFuture<*>,
+        allowStallRestart: Boolean = true,
+        startedAtMs: Long = activeSession.rateGate.now(),
+        restartedAfterRateBps: Long = -1L
+    ): DownloadedChunk {
         val sessionLength = activeSession.totalLength
         val start = chunkIndex * chunkSize
         val end = if (sessionLength > 0L) {
@@ -1745,8 +2390,17 @@ internal class ParallelRangeDataSource(
 
         val ds = upstreamFactory.createDataSource()
         transferListeners.forEach { ds.addTransferListener(it) }
-        activeSession.activeSources.add(ds)
+        val calls = ArrayList<Call>(1)
         val slot = runCatching { ConnectionLedger.app.playback(activeSession.requestTarget().toString()) }.getOrNull()
+        if (dropStaleConnections != null && requestMeter?.takeStale(STALE_IDLE_MS) == true) {
+            runCatching { dropStaleConnections?.invoke() }
+            Log.i(TAG, "POOL: idle ${STALE_IDLE_MS / 1000} s or more, pooled connections dropped before the next piece")
+        }
+        requestMeter?.started()
+        PieceCallFactory.begin { call ->
+            calls.add(call)
+            activeSession.adoptCall(call)
+        }
         try {
             val uri = activeSession.requestTarget()
             val spec = DataSpec.Builder()
@@ -1757,23 +2411,53 @@ internal class ParallelRangeDataSource(
 
             if (future.isDone || activeSession.abandoned.get()) throw IOException("Cancelled")
             Log.d(TAG, "Starting chunk download: idx=$chunkIndex, range=$start-$end")
-            openTarget(activeSession, ds, spec, sessionLength) { future.isDone || activeSession.abandoned.get() }
+            val sent = openTarget(activeSession, ds, spec, sessionLength) { future.isDone || activeSession.abandoned.get() }
             slot?.moveTo(runCatching { ds.uri?.toString() }.getOrNull())
+            if (activeSession.rateGate.answered(startedAtMs)) {
+                Log.i(TAG, "RATE_GATE open chunk=$chunkIndex: the server answers again")
+            }
             // Short-chunk rejection: with a known session length the
             // requested range is exact, so a chunk that comes back short must
             // fail (and retry) rather than be cached as if complete.
             val expectedBytes = if (sessionLength > 0L) end - start else -1L
-            val chunk = readIntoChunk(activeSession, chunkIndex, ds, future, expectedBytes, allowStallRestart)
+            val chunk = readIntoChunk(
+                activeSession, chunkIndex, ds, future, expectedBytes, allowStallRestart, restartedAfterRateBps
+            )
             Log.d(TAG, "Successfully downloaded chunk $chunkIndex, size=${chunk.size} bytes")
+            reportPiece(sent, chunk, ds.uri)
             return chunk
         } catch (e: Exception) {
             slot?.failed(e)
             throw e
         } finally {
+            PieceCallFactory.end()
+            requestMeter?.ended()
             slot?.close()
-            activeSession.activeSources.remove(ds)
             try { ds.close() } catch (_: Exception) {}
+            calls.forEach { activeSession.activeCalls.remove(it) }
         }
+    }
+
+    private class Sent(val spec: DataSpec, val atMs: Long)
+
+    private fun reportPiece(sent: Sent, chunk: DownloadedChunk, served: Uri?) {
+        val report = onPiece ?: return
+        val spec = sent.spec
+        if (chunk.paused || chunk.firstByteAtMs < 0L || chunk.doneAtMs < chunk.firstByteAtMs) return
+        val reused = runCatching {
+            val url = spec.uri.toString().toHttpUrlOrNull()?.toString()
+            val range = HttpUtil.buildRangeRequestHeader(spec.position, spec.length)
+            if (url != null && range != null) PlaybackConnectionEvents.takePiece(url, range) else null
+        }.getOrNull()
+        val timing = PieceTiming(
+            atMs = chunk.doneAtMs,
+            ttfbMs = chunk.firstByteAtMs - sent.atMs,
+            transferMs = chunk.doneAtMs - chunk.firstByteAtMs,
+            bytes = (chunk.size - chunk.firstReadBytes).toLong(),
+            reused = reused,
+            redirected = served != null && served != spec.uri
+        )
+        runCatching { report(timing) }
     }
 
     /**
@@ -1787,7 +2471,7 @@ internal class ParallelRangeDataSource(
         requested: DataSpec,
         sessionLength: Long,
         cancelled: () -> Boolean
-    ) {
+    ): Sent {
         var spec = requested
         val turn = if (spec.uri == activeSession.requestUri) activeSession.lookUpTurn() else null
         if (turn != null && !turn.asks) {
@@ -1803,6 +2487,7 @@ internal class ParallelRangeDataSource(
         }
         val asking = turn?.takeIf { it.asks }?.result
         var failure: Throwable? = null
+        val sent = Sent(spec, SystemClock.elapsedRealtime())
         try {
             try {
                 ds.open(spec)
@@ -1816,15 +2501,16 @@ internal class ParallelRangeDataSource(
             }
             // Checked against the address this request used, not the session's current one: a
             // parallel download may adopt its own fresh answer while this one is still opening.
-            if (sessionLength <= 0L || spec.uri != activeSession.requestUri || spec.uri == activeSession.resolvedUri) return
+            if (sessionLength <= 0L || spec.uri != activeSession.requestUri || spec.uri == activeSession.resolvedUri) return sent
             val served = parseContentRangeTotal(ds.responseHeaders)
             if (served != C.LENGTH_UNSET.toLong() && served != sessionLength) {
                 throw IOException("Fresh link serves a different file ($served of $sessionLength bytes)")
             }
-            val fresh = ds.uri ?: return
+            val fresh = ds.uri ?: return sent
             if (activeSession.adoptResolvedUri(fresh) && fresh.host != activeSession.requestUri.host) {
                 Log.i(TAG, "LINK_LOOKUP adopt host=${fresh.host}")
             }
+            return sent
         } catch (e: Throwable) {
             failure = e
             throw e
@@ -1881,7 +2567,9 @@ internal class ParallelRangeDataSource(
             Log.w(TAG, "HEDGE_RESTART chunk=$chunkIndex attempt=${attempt + 1}/$HEDGE_MAX_RESTARTS " +
                 "prevRateBps=${lastStall.rateBps} atWatermark=${lastStall.watermark}")
             try {
-                return downloadChunkOnce(activeSession, chunkIndex, future)
+                return downloadChunkOnce(
+                    activeSession, chunkIndex, future, restartedAfterRateBps = lastStall.rateBps
+                )
             } catch (e: Exception) {
                 if (activeSession.abandoned.get() || future.isDone) throw IOException("Session abandoned or cancelled")
                 if (e !is StalledChunkException) throw e
@@ -1933,98 +2621,131 @@ internal class ParallelRangeDataSource(
     }
 
     /**
-     * Dedicated handling for a rate-limited chunk. One
-     * invocation = one congestion episode: one multiplicative depth decrease
-     * and one wait-escalation step, then up to RATE_LIMIT_MAX_BACKOFF_RETRIES
-     * properly-spaced retries. Bounded and cancellation-aware; when the
-     * budget is spent it throws and the normal failure handling /
-     * auto-recovery takes over.
+     * A refused or cut-off piece counts as an extra download refused only while another download to the server keeps
+     * delivering; with none delivering, every download failed together ([onAllFailed]).
+     */
+    private fun noteExtraRefused(
+        activeSession: Resources.ChunkSession,
+        chunkIndex: Long,
+        error: Exception,
+        sentAtMs: Long,
+        beside: Int
+    ) {
+        val running = requestMeter?.running() ?: return
+        val nowMs = SystemClock.elapsedRealtime()
+        if (!ExtraDownloadRefusal.othersDelivering(activeSession.deliveredAtMs, chunkIndex, nowMs)) {
+            val all = onAllFailed ?: return
+            val failed = AllDownloadsFailed(
+                running = running + 1,
+                served = ExtraDownloadRefusal.servedRecently(activeSession.deliveredAtMs, nowMs),
+                ageMs = (nowMs - sentAtMs).coerceAtLeast(0L),
+                beside = beside,
+                block = ExtraDownloadRefusal.isBlock(error)
+            )
+            Log.i(TAG, "ALL_FAILED chunk=$chunkIndex running=${failed.running} served=${failed.served} " +
+                "block=${failed.block}: ${error.javaClass.simpleName}")
+            runCatching { all(activeSession.requestTarget(), failed) }
+            return
+        }
+        val callback = onExtraRefused ?: return
+        if (running < 1 || !ExtraDownloadRefusal.isRefusal(error)) return
+        Log.i(TAG, "EXTRA_REFUSED chunk=$chunkIndex running=${running + 1}: ${error.javaClass.simpleName}")
+        runCatching { callback(activeSession.requestTarget(), running + 1) }
+    }
+
+    /** The refused request has ended already, so the requests running at the refusal are those left plus it. */
+    private fun noteRateLimited(activeSession: Resources.ChunkSession, code: Int) {
+        val callback = onRateLimited ?: return
+        val running = requestMeter?.running() ?: return
+        runCatching { callback(activeSession.requestTarget(), running + 1, code) }
+    }
+
+    /**
+     * A rate-limited piece waits for the session's [ParallelRangeRateGate] instead of retrying on its own: the
+     * pieces refused together count once, nothing is sent while the wait runs, then the piece nearest the player
+     * tries alone. The piece fails only after [ParallelRangeRateGate.GIVE_UP_MS] without any request answered.
      */
     private fun downloadChunkWithRateLimitBackoff(
         activeSession: Resources.ChunkSession,
         chunkIndex: Long,
         future: CompletableFuture<*>,
-        firstError: HttpDataSource.InvalidResponseCodeException
+        firstError: HttpDataSource.InvalidResponseCodeException,
+        firstStartedAtMs: Long
     ): DownloadedChunk {
+        val gate = activeSession.rateGate
         var rl: HttpDataSource.InvalidResponseCodeException = firstError
+        var startedAtMs = firstStartedAtMs
         var lastException: Exception = firstError
         if (future.isDone || activeSession.abandoned.get()) throw IOException("Chunk already retired")
-        val escalation = activeSession.beginRateLimitEpisode(effectivePrefetchDepth)
-        var attempt = 0
-        while (attempt < RATE_LIMIT_MAX_BACKOFF_RETRIES) {
-            val waitMs = rateLimitWaitMs(attempt, escalation, rl)
-            Log.w(TAG, "Chunk $chunkIndex rate-limited (HTTP ${rl.responseCode}); backing off ${waitMs}ms " +
-                "(attempt ${attempt + 1}/$RATE_LIMIT_MAX_BACKOFF_RETRIES, escalation $escalation)")
-            if (!sleepInterruptibly(waitMs, future, activeSession)) throw IOException("Cancelled during rate-limit backoff")
-            if (future.isDone || activeSession.abandoned.get()) throw IOException("Cancelled")
+        while (true) {
+            // TorBox sends no Retry-After and lets the next request in once one of ours ends, so no long wait or
+            // halved read-ahead there; the cap on its requests at once keeps a refusal rare.
+            val torbox = LedgerKey.of(activeSession.requestTarget().toString()) == LedgerKey.TORBOX
+            val retryAfter = retryAfterMs(rl) ?: TORBOX_REFUSAL_RETRY_MS.takeIf { torbox }
+            val refusal = gate.refused(chunkIndex, startedAtMs, retryAfter)
+            if (refusal > 0) {
+                noteRateLimited(activeSession, rl.responseCode)
+                // Only the burst that opened the spell says too many ran at once; a lone try refused later does not.
+                if (refusal == 1 && !torbox) activeSession.beginRateLimitEpisode(effectivePrefetchDepth)
+                else activeSession.noteRateLimitHit()
+                Log.w(TAG, "RATE_GATE closed chunk=$chunkIndex HTTP ${rl.responseCode} refusals=$refusal " +
+                    "waitMs=${gate.waitLeftMs()} waiting=${gate.waitingCount()} running=${requestMeter?.running() ?: -1}")
+            } else {
+                activeSession.noteRateLimitHit()
+            }
+            if (!awaitRateGate(activeSession, chunkIndex, future, lastException)) {
+                throw IOException("Cancelled during rate-limit backoff")
+            }
+            startedAtMs = gate.now()
             try {
-                return downloadChunkOnce(activeSession, chunkIndex, future)
+                return downloadChunkOnce(activeSession, chunkIndex, future, startedAtMs = startedAtMs)
             } catch (e: Exception) {
                 if (activeSession.abandoned.get() || future.isDone) throw IOException("Session abandoned or cancelled")
                 lastException = e
                 // A non-rate-limit error after a 429 is a different failure: surface it.
                 rl = e.findRateLimitException() ?: throw e
-                activeSession.noteRateLimitHit()
-                attempt++
             }
         }
-        throw IOException("Chunk $chunkIndex still rate-limited after $RATE_LIMIT_MAX_BACKOFF_RETRIES backoffs", lastException)
     }
 
     /**
-     * Wait before retrying a rate-limited chunk. A server-stated
-     * Retry-After (delta-seconds or HTTP-date, via ParallelRangeRetryAfter)
-     * is honoured up to a hard cap: the server knows its own limiter, but a
-     * broken or hostile header must never camp a real-time pipeline. With no
-     * usable header the wait is exponential per attempt from a base that
-     * escalates with repeated episodes, so a hard limiter produces
-     * progressively longer waits across cycles instead of the indefinite
-     * fixed-period retry a self-resetting ladder degenerates into. Jitter
-     * decorrelates concurrent retries. Capping a server-stated wait at a few
-     * seconds would cause an indefinite re-429 loop against strict CDNs.
+     * Waits until the session's rate gate lets piece [chunkIndex] send. False when the piece was retired meanwhile;
+     * throws once the server has refused everything for [ParallelRangeRateGate.GIVE_UP_MS].
      */
-    private fun rateLimitWaitMs(
-        attempt: Int,
-        escalation: Int,
-        rl: HttpDataSource.InvalidResponseCodeException
-    ): Long {
-        val jitter = (Math.random() * RATE_LIMIT_BACKOFF_JITTER_MS).toLong()
+    private fun awaitRateGate(
+        activeSession: Resources.ChunkSession,
+        chunkIndex: Long,
+        future: CompletableFuture<*>,
+        cause: Exception?
+    ): Boolean {
+        val gate = activeSession.rateGate
+        var started = false
+        try {
+            while (true) {
+                if (future.isDone || activeSession.abandoned.get()) return false
+                if (gate.tryStart(chunkIndex)) {
+                    started = true
+                    return true
+                }
+                if (gate.spellMs() >= ParallelRangeRateGate.GIVE_UP_MS) {
+                    throw IOException("Chunk $chunkIndex still rate-limited after ${gate.spellMs() / 1000} s", cause)
+                }
+                try {
+                    Thread.sleep(RATE_LIMIT_SLEEP_SLICE_MS)
+                } catch (_: InterruptedException) {
+                    return false
+                }
+            }
+        } finally {
+            if (!started) gate.leave(chunkIndex)
+        }
+    }
+
+    private fun retryAfterMs(rl: HttpDataSource.InvalidResponseCodeException): Long? {
         val header = rl.headerFields.entries
             .firstOrNull { it.key?.equals("Retry-After", ignoreCase = true) == true }
             ?.value?.firstOrNull()?.trim()
-        val headerMs = ParallelRangeRetryAfter.parseHeaderMs(header)
-        if (headerMs != null) {
-            return headerMs.coerceAtMost(RATE_LIMIT_WAIT_HARD_CAP_MS) + jitter
-        }
-        val cycleCapMs = (RATE_LIMIT_BACKOFF_CYCLE_CAP_MS shl escalation.coerceIn(0, RATE_LIMIT_ESCALATION_MAX))
-            .coerceAtMost(RATE_LIMIT_WAIT_HARD_CAP_MS)
-        val base = RATE_LIMIT_BACKOFF_BASE_MS shl (attempt + escalation).coerceIn(0, 6)
-        return base.coerceIn(RATE_LIMIT_BACKOFF_BASE_MS, cycleCapMs) + jitter
-    }
-
-    /**
-     * Sleep in short slices so a stop/seek aborts the backoff promptly.
-     * Watches future completion/cancellation and session teardown only, not the instance
-     * closed flag, to stay consistent with the session-owned download model.
-     * Returns false if the wait should abort.
-     */
-    private fun sleepInterruptibly(
-        totalMs: Long,
-        future: CompletableFuture<*>,
-        activeSession: Resources.ChunkSession
-    ): Boolean {
-        var slept = 0L
-        while (slept < totalMs) {
-            if (future.isDone || activeSession.abandoned.get()) return false
-            val slice = minOf(RATE_LIMIT_SLEEP_SLICE_MS, totalMs - slept)
-            try {
-                Thread.sleep(slice)
-            } catch (_: InterruptedException) {
-                return false
-            }
-            slept += slice
-        }
-        return !(future.isDone || activeSession.abandoned.get())
+        return ParallelRangeRetryAfter.parseHeaderMs(header)
     }
 
     /** Read from an already-opened DataSource into a pooled chunk buffer. */
@@ -2034,9 +2755,12 @@ internal class ParallelRangeDataSource(
         ds: DataSource,
         future: CompletableFuture<*>,
         expectedBytes: Long,
-        allowStallRestart: Boolean = true
+        allowStallRestart: Boolean = true,
+        restartedAfterRateBps: Long = -1L
     ): DownloadedChunk {
-        val buffer = acquireBuffer()
+        val buffer = acquireBuffer(activeSession)
+        val segmented = buffer as? SegmentedBuffer
+        var paused = false
         // Progressive reads: publish this attempt. Registered
         // AFTER acquireBuffer so an allocation OOM never leaves a
         // dangling entry; a retry attempt overwrites its predecessor.
@@ -2054,6 +2778,7 @@ internal class ParallelRangeDataSource(
         // In-loop body-stall watchdog state (per download attempt).
         val hedgeChunkT0 = SystemClock.elapsedRealtime()
         var hedgeLastCheckT0 = hedgeChunkT0
+        var deliveredNotedAtMs = -DELIVERED_NOTE_INTERVAL_MS
         var hedgeLastCheckBytes = 0
         // Source-aware: pick the stall profile once per attempt from the
         // resolved (post-redirect) URL. AIOStreams native Usenet resolves through
@@ -2063,6 +2788,8 @@ internal class ParallelRangeDataSource(
         val hedgeStallRateBps = if (hedgeIsUsenet) HEDGE_STALL_RATE_USENET else HEDGE_STALL_RATE_CDN
         val hedgeWindowsRequired = if (hedgeIsUsenet) HEDGE_WINDOWS_USENET else HEDGE_WINDOWS_CDN
         var hedgeConsecutiveStalled = 0
+        var firstByteAtMs = -1L
+        var firstReadBytes = 0
         try {
             val byteBufferReader = if (isEffectiveNative && ds is androidx.media3.common.ByteBufferDataReader && ds.supportsByteBufferRead()) {
                 ds
@@ -2077,17 +2804,25 @@ internal class ParallelRangeDataSource(
                 if (future.isCancelled) {
                     throw IOException("Chunk download cancelled")
                 }
-                val maxRead = minOf(buffer.byteBuffer.capacity() - totalRead, READ_BUFFER_SIZE)
+                var maxRead = minOf((segmented?.capacityBytes ?: buffer.byteBuffer.capacity()) - totalRead, READ_BUFFER_SIZE)
                 if (maxRead <= 0) break
+                if (segmented != null) {
+                    maxRead = minOf(maxRead, SEGMENT_BYTES - totalRead % SEGMENT_BYTES)
+                    if (!segmented.hasSegment(totalRead) && awaitHeldRoom(activeSession, chunkIndex, future)) {
+                        paused = true
+                        hedgeLastCheckT0 = SystemClock.elapsedRealtime()
+                        hedgeLastCheckBytes = totalRead
+                    }
+                }
 
                 val read = if (byteBufferReader != null) {
-                    buffer.byteBuffer.position(totalRead)
-                    byteBufferReader.read(buffer.byteBuffer, maxRead)
+                    val target = segmented?.writeView(totalRead) ?: buffer.byteBuffer.also { it.position(totalRead) }
+                    byteBufferReader.read(target, maxRead)
                 } else {
                     val r = ds.read(tempArray, 0, maxRead)
                     if (r != C.RESULT_END_OF_INPUT) {
-                        buffer.byteBuffer.position(totalRead)
-                        buffer.byteBuffer.put(tempArray, 0, r)
+                        val target = segmented?.writeView(totalRead) ?: buffer.byteBuffer.also { it.position(totalRead) }
+                        target.put(tempArray, 0, r)
                     }
                     r
                 }
@@ -2106,26 +2841,43 @@ internal class ParallelRangeDataSource(
                 } else {
                     consecutiveZeroReads = 0
                 }
+                if (firstByteAtMs < 0L && read > 0) {
+                    firstByteAtMs = SystemClock.elapsedRealtime()
+                    firstReadBytes = read
+                }
                 totalRead += read
+                receivedBytes?.addAndGet(read.toLong())
                 // Volatile store orders every buffer write above it.
                 inFlight.watermark = totalRead
                 // Rate-based body-stall sample, emitted every window
                 // whether or not it trips, so the decision is always
                 // visible. Only chunks taking longer than the window emit.
                 val hedgeNowMs = SystemClock.elapsedRealtime()
+                val sinceNotedMs = hedgeNowMs - deliveredNotedAtMs
+                if (sinceNotedMs < 0L || sinceNotedMs >= DELIVERED_NOTE_INTERVAL_MS) {
+                    activeSession.noteDelivered(chunkIndex, hedgeNowMs)
+                    deliveredNotedAtMs = hedgeNowMs
+                }
                 if (hedgeNowMs - hedgeChunkT0 >= HEDGE_MIN_OPEN_MS &&
                     hedgeNowMs - hedgeLastCheckT0 >= HEDGE_WINDOW_MS) {
                     val hedgeWindowMs = hedgeNowMs - hedgeLastCheckT0
                     val hedgeWindowBytes = totalRead - hedgeLastCheckBytes
                     val hedgeRateBps = if (hedgeWindowMs > 0L)
                         hedgeWindowBytes.toLong() * 1000L / hedgeWindowMs else Long.MAX_VALUE
-                    val hedgeStalled = hedgeRateBps < hedgeStallRateBps
+                    var hedgeStalled = hedgeRateBps < activeSession.steadySlow.stallRateBps(hedgeStallRateBps)
+                    if (hedgeStalled && restartedAfterRateBps >= 0L && !activeSession.steadySlow.known &&
+                        activeSession.steadySlow.noteAfterRestart(restartedAfterRateBps, hedgeRateBps)
+                    ) {
+                        hedgeStalled = false
+                        Log.w(TAG, "HEDGE_SLOW_SOURCE chunk=$chunkIndex rateBps=$hedgeRateBps " +
+                            "prevRateBps=$restartedAfterRateBps")
+                    }
                     if (hedgeStalled) hedgeConsecutiveStalled++ else hedgeConsecutiveStalled = 0
                     Log.w(TAG, "HEDGE_SAMPLE chunk=$chunkIndex watermark=$totalRead " +
                         "windowBytes=$hedgeWindowBytes windowMs=$hedgeWindowMs " +
                         "rateBps=$hedgeRateBps stalled=$hedgeStalled " +
                         "consec=$hedgeConsecutiveStalled/$hedgeWindowsRequired " +
-                        "usenet=$hedgeIsUsenet clamp=$resources.hudClampLatched " +
+                        "usenet=$hedgeIsUsenet clamp=${resources.hudClampLatched} " +
                         "restartable=$allowStallRestart")
                     if (hedgeConsecutiveStalled >= hedgeWindowsRequired &&
                         allowStallRestart && !resources.hudClampLatched) {
@@ -2156,8 +2908,39 @@ internal class ParallelRangeDataSource(
         // Success: the buffer graduates into the completed chunk; only
         // the in-flight view is retired (ownership-gated).
         activeSession.inFlight.remove(chunkIndex, inFlight)
-        buffer.byteBuffer.flip()
-        return DownloadedChunk(buffer, totalRead)
+        if (segmented == null) buffer.byteBuffer.flip()
+        return DownloadedChunk(buffer, totalRead, firstByteAtMs, firstReadBytes, SystemClock.elapsedRealtime(), paused)
+    }
+
+    /**
+     * Waits while the session's pieces hold their whole share ([heldLimit]), unless this is the piece being read or
+     * the session has no reader yet. True when it waited.
+     */
+    private fun awaitHeldRoom(activeSession: Resources.ChunkSession, chunkIndex: Long, future: CompletableFuture<*>): Boolean {
+        val limit = heldLimit ?: return false
+        var waited = false
+        while (true) {
+            if (future.isCancelled) throw IOException("Chunk download cancelled")
+            val limitBytes = limit()
+            activeSession.heldLock.lock()
+            val full = try {
+                val full = !activeSession.abandoned.get() &&
+                    activeSession.lastReadChunkIndex in 0 until chunkIndex &&
+                    activeSession.heldBytes.get() + SEGMENT_BYTES > limitBytes
+                if (full && waited) activeSession.heldChanged.await(heldWaitMs, TimeUnit.MILLISECONDS)
+                full
+            } catch (_: InterruptedException) {
+                throw InterruptedIOException("Interrupted while the pieces hold their share")
+            } finally {
+                activeSession.heldLock.unlock()
+            }
+            if (!full) return waited
+            if (!waited) {
+                waited = true
+                Log.d(TAG, "HELD: chunk $chunkIndex waits, pieces hold ${activeSession.heldBytes.get() / SEGMENT_BYTES} MB " +
+                    "of ${limitBytes / SEGMENT_BYTES} MB")
+            }
+        }
     }
 
     /** Read only a small startup window from an already-opened DataSource. */
@@ -2211,8 +2994,14 @@ internal class ParallelRangeDataSource(
     private val isEffectiveNative: Boolean
         get() = useNativeMemory || androidx.media3.common.NuvioEngineConfig.get().isNativeAllocationEnabled()
 
-    private fun acquireBuffer(): PooledBuffer {
+    private fun acquireBuffer(activeSession: Resources.ChunkSession): PooledBuffer {
         if (resources.released) throw IOException("Diagnostic session is closed")
+        if (heldLimit != null) {
+            return SegmentedBuffer(
+                chunkSize.toInt(), resources::takeSegment, { resources.giveSegment(it, segmentPoolCap) }, activeSession.heldBytes,
+                activeSession::signalHeld
+            )
+        }
         val pool = resources.globalBufferPool.computeIfAbsent(chunkSize) { ConcurrentLinkedDeque() }
         pool.pollLast()?.let { idle ->
             idle.byteBuffer.clear()
@@ -2225,6 +3014,9 @@ internal class ParallelRangeDataSource(
         return if (allocation != null && allocBuffer != null) {
             PooledBuffer(allocation, allocBuffer)
         } else {
+            if (heapChunkLogged.compareAndSet(false, true)) {
+                Log.w(TAG, "chunk buffers on the Java heap: native allocation failed (${chunkSize / 1024 / 1024} MB chunks)")
+            }
             PooledBuffer(null, ByteBuffer.allocate(chunkSize.toInt()))
         }
     }
@@ -2237,6 +3029,18 @@ internal class ParallelRangeDataSource(
         // A download that outlived its session (new stream or playback ended) frees its chunk instead of pooling it.
         val poolCap = if (owner?.abandoned?.get() == true) 0 else maxPoolSize
         resources.releaseSessionBuffer(buffer, chunkSize, poolCap)
+    }
+
+    // An early end of input on a file of known length would be stored by the disk cache as the file's length.
+    private fun endedEarly(reason: String): Int {
+        if (reportsEndOfInput(bytesRemaining)) return C.RESULT_END_OF_INPUT
+        throw IOException("Range source ended early at $position of $totalFileLength ($reason)")
+    }
+
+    private fun missingPiece(chunkIndex: Long): Int {
+        if (++missingPieceRetries <= MAX_MISSING_PIECE_RETRIES) return LEASE_LOST
+        missingPieceRetries = 0
+        return endedEarly("piece $chunkIndex not scheduled")
     }
 
     /**
@@ -2366,9 +3170,13 @@ internal class ParallelRangeDataSource(
         }
 
         if (currentChunkIndex != chunkIndex || currentChunk == null) {
-            val activeSession = session ?: return C.RESULT_END_OF_INPUT
+            val activeSession = session ?: return endedEarly("no session")
             ensureChunkScheduled(chunkIndex)
-            val future = activeSession.futures[chunkIndex] ?: return C.RESULT_END_OF_INPUT
+            // Speed-up downloads start with the piece they follow, not when it completes: a reader waiting on
+            // that piece would otherwise only ever have one download running.
+            if (depthLimit != null) scheduleChunks()
+            val future = activeSession.futures[chunkIndex] ?: return missingPiece(chunkIndex)
+            missingPieceRetries = 0
             activeSession.noteRead(chunkIndex)
             try {
                 // RS_CHUNK_WAIT: read() blocks on the WHOLE chunk future, so
@@ -2376,8 +3184,7 @@ internal class ParallelRangeDataSource(
                 // landed. The count and highest pos logged before
                 // first_frame_rendered show whether this gates the first frame.
                 // preDone separates a real stall from an already-complete chunk.
-                // site= distinguishes the two read() overloads; ExoPlayer's
-                // progressive path uses the ByteArray one.
+                // site= distinguishes the two read() overloads.
                 val blockT0 = SystemClock.elapsedRealtime()
                 val preDone = future.isDone
                 currentChunk = future.get(60, TimeUnit.SECONDS)
@@ -2387,11 +3194,11 @@ internal class ParallelRangeDataSource(
                         "waitMs=${SystemClock.elapsedRealtime() - blockT0} preDone=$preDone"
                 )
             } catch (e: Exception) {
-                if (closed.get()) return C.RESULT_END_OF_INPUT
+                if (closed.get()) return endedEarly("closed")
                 // Mirror of the byte[] path: cancel before dropping,
                 // ownership-gated release if the download won the race.
                 if (activeSession.futures.remove(chunkIndex, future)) {
-                    activeSession.lastTouch.remove(chunkIndex)
+                    activeSession.forgetTouch(chunkIndex)
                     if (!future.cancel(true) && future.isDone && !future.isCancelled) {
                         try {
                             resources.releaseSessionBuffer(future.get().buffer, activeSession.chunkSize, maxPoolSize)
@@ -2407,24 +3214,21 @@ internal class ParallelRangeDataSource(
             scheduleChunks()
         }
 
-        val chunk = currentChunk ?: return C.RESULT_END_OF_INPUT
+        val chunk = currentChunk ?: return endedEarly("no piece")
         val available = chunk.size - currentChunkReadOffset
         if (available <= 0) {
-            if (chunk === bootstrapChunk) {
+            val wasBootstrap = chunk === bootstrapChunk
+            if (wasBootstrap) {
                 bootstrapChunk = null
                 bootstrapStartPosition = C.TIME_UNSET
             }
             currentChunk = null
+            if (!wasBootstrap && position / chunkSize == currentChunkIndex) return endedEarly("piece ran out")
             return read(buffer, length)
         }
 
         val readSize = minOf(toRead, available)
-        val copied = chunk.buffer.leased { bytes ->
-            val src = bytes.duplicate()
-            src.position(currentChunkReadOffset)
-            src.limit(currentChunkReadOffset + readSize)
-            buffer.put(src)
-        }
+        val copied = chunk.buffer.leased { it.copyOut(currentChunkReadOffset, buffer, readSize) }
         if (copied == null) {
             currentChunk = null
             currentChunkIndex = -1
@@ -2472,6 +3276,30 @@ internal class ParallelRangeDataSource(
     }
 
     /**
+     * Schedules the piece that starts at [position] onto a pending session, so a chunk session with another piece size
+     * can take over there without waiting. False when another link's pre-start is waiting and must be kept.
+     */
+    internal fun prestartChunkAt(uri: Uri, position: Long): Boolean {
+        try {
+            if (resources.otherPendingSession(uri)) return false
+            val pending = resources.obtainPendingSession(
+                uri, emptyMap(), chunkSize, sessionChunkCap, maxPoolSize, effectivePrefetchDepth
+            ) ?: return true
+            session = pending
+            try {
+                ensureChunkScheduled(position / chunkSize)
+            } finally {
+                session = null
+            }
+            Log.i(TAG, "PRESTART: scheduled chunk ${position / chunkSize} for a piece size change " +
+                "chunkSize=${chunkSize / 1024L}KB host=${uri.host}")
+            return true
+        } finally {
+            close()
+        }
+    }
+
+    /**
      * Factory for creating ParallelRangeDataSource instances.
      */
     class Factory(
@@ -2483,7 +3311,16 @@ internal class ParallelRangeDataSource(
         private val shouldAllowBackgroundPrefetch: () -> Boolean = { true },
         private val onResolvedUri: (Uri?) -> Unit = {},
         private val allowContinuationReopen: Boolean = true,
-        private val defaultRequestHeaders: Map<String, String> = emptyMap()
+        private val defaultRequestHeaders: Map<String, String> = emptyMap(),
+        private val depthLimit: (() -> Int)? = null,
+        private val receivedBytes: java.util.concurrent.atomic.AtomicLong? = null,
+        private val onPiece: ((PieceTiming) -> Unit)? = null,
+        private val requestMeter: RequestMeter? = null,
+        private val dropStaleConnections: (() -> Unit)? = null,
+        private val onRateLimited: ((Uri?, Int, Int) -> Unit)? = null,
+        private val onExtraRefused: ((Uri?, Int) -> Unit)? = null,
+        private val onAllFailed: ((Uri?, AllDownloadsFailed) -> Unit)? = null,
+        private val heldLimit: (() -> Long)? = null
     ) : DataSource.Factory {
         @Volatile
         private var startupBootstrapCache: BootstrapCacheEntry? = null
@@ -2497,6 +3334,9 @@ internal class ParallelRangeDataSource(
             (createDataSource() as ParallelRangeDataSource).prestartChunk0(uri)
         }
 
+        fun prestartAt(uri: Uri, position: Long): Boolean =
+            (createDataSource() as ParallelRangeDataSource).prestartChunkAt(uri, position)
+
         override fun createDataSource(): DataSource {
             return ParallelRangeDataSource(
                 upstreamFactory = upstreamFactory,
@@ -2508,6 +3348,15 @@ internal class ParallelRangeDataSource(
                 onResolvedUri = onResolvedUri,
                 allowContinuationReopen = allowContinuationReopen,
                 defaultRequestHeaders = defaultRequestHeaders,
+                depthLimit = depthLimit,
+                receivedBytes = receivedBytes,
+                onPiece = onPiece,
+                requestMeter = requestMeter,
+                dropStaleConnections = dropStaleConnections,
+                onRateLimited = onRateLimited,
+                onExtraRefused = onExtraRefused,
+                onAllFailed = onAllFailed,
+                heldLimit = heldLimit,
                 consumeBootstrapCache = { dataSpec ->
                     val cached = startupBootstrapCache ?: return@ParallelRangeDataSource null
                     val isFresh = SystemClock.uptimeMillis() - cached.createdAtUptimeMs <= 15_000L
@@ -2696,5 +3545,21 @@ internal object PrefetchWindowStore {
             }
             entry.bootstrapData
         }
+    }
+}
+
+/**
+ * Hands each request a piece download makes on its own thread to that download, so tearing a session down from any
+ * thread can cancel the request. The reader then fails and closes its own source.
+ */
+internal class PieceCallFactory(private val delegate: Call.Factory) : Call.Factory {
+    override fun newCall(request: Request): Call = delegate.newCall(request).also { call -> sink.get()?.invoke(call) }
+
+    companion object {
+        private val sink = ThreadLocal<((Call) -> Unit)?>()
+
+        fun begin(onCall: (Call) -> Unit) = sink.set(onCall)
+
+        fun end() = sink.remove()
     }
 }

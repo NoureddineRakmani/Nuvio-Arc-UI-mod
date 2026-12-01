@@ -27,6 +27,7 @@ data class CalendarSettings(
     val profileId: Int? = null,
     val menuVisible: Boolean = true,
     val includePersonalLists: Boolean = false,
+    val followOtherServices: Boolean = false,
     val windowDays: Int = CALENDAR_DEFAULT_WINDOW_DAYS,
     val zoneOverride: String? = null,
     val cornerMessage: Boolean = true,
@@ -34,12 +35,18 @@ data class CalendarSettings(
     val hiddenTitleKeys: Set<String> = emptySet(),
     val bellOn: Set<String> = emptySet(),
     /** Names of hidden titles, so they can be listed after the Calendar has dropped them. */
-    val hiddenTitleNames: Map<String, String> = emptyMap()
+    val hiddenTitleNames: Map<String, String> = emptyMap(),
+    /** Shows left out of the Home Coming up row only; the Calendar still follows them. */
+    val comingUpHiddenKeys: Set<String> = emptySet(),
+    val comingUpHiddenNames: Map<String, String> = emptyMap(),
+    /** The view last picked in the Calendar header (Week, List or Month), by name; null until one was picked. */
+    val viewMode: String? = null
 )
 
 internal object CalendarSettingsKeys {
     val menuVisible = booleanPreferencesKey("calendar_menu_visible")
     val includePersonalLists = booleanPreferencesKey("calendar_include_personal_lists")
+    val followOtherServices = booleanPreferencesKey("calendar_follow_other_services")
     val windowDays = intPreferencesKey("calendar_window_days")
     val zoneOverride = stringPreferencesKey("calendar_zone_override")
     val cornerMessage = booleanPreferencesKey("calendar_corner_message")
@@ -47,6 +54,14 @@ internal object CalendarSettingsKeys {
     val hiddenTitleKeys = stringSetPreferencesKey("calendar_hidden_titles")
     val bellOn = stringSetPreferencesKey("calendar_bell_on")
     val hiddenTitleNames = stringSetPreferencesKey("calendar_hidden_names")
+    val comingUpHiddenKeys = stringSetPreferencesKey("calendar_coming_up_hidden")
+    val comingUpHiddenNames = stringSetPreferencesKey("calendar_coming_up_hidden_names")
+    val viewMode = stringPreferencesKey("calendar_view_mode")
+
+    val names: Set<String> = setOf(
+        menuVisible, includePersonalLists, followOtherServices, windowDays, zoneOverride, cornerMessage, comingUpRow,
+        hiddenTitleKeys, bellOn, hiddenTitleNames, comingUpHiddenKeys, comingUpHiddenNames, viewMode
+    ).mapTo(linkedSetOf()) { it.name }
 }
 
 private const val NAME_SEPARATOR = '\u001F'
@@ -70,6 +85,7 @@ fun normalizeCalendarZoneOverride(zone: String?): String? =
 internal fun Preferences.toCalendarSettings() = CalendarSettings(
     menuVisible = this[CalendarSettingsKeys.menuVisible] ?: true,
     includePersonalLists = this[CalendarSettingsKeys.includePersonalLists] ?: false,
+    followOtherServices = this[CalendarSettingsKeys.followOtherServices] ?: false,
     windowDays = normalizeCalendarWindowDays(this[CalendarSettingsKeys.windowDays]),
     zoneOverride = normalizeCalendarZoneOverride(this[CalendarSettingsKeys.zoneOverride]),
     cornerMessage = this[CalendarSettingsKeys.cornerMessage] ?: true,
@@ -77,7 +93,11 @@ internal fun Preferences.toCalendarSettings() = CalendarSettings(
     hiddenTitleKeys = this[CalendarSettingsKeys.hiddenTitleKeys].orEmpty(),
     bellOn = this[CalendarSettingsKeys.bellOn].orEmpty(),
     hiddenTitleNames = decodeCalendarHiddenNames(this[CalendarSettingsKeys.hiddenTitleNames])
-        .filterKeys { it in this[CalendarSettingsKeys.hiddenTitleKeys].orEmpty() }
+        .filterKeys { it in this[CalendarSettingsKeys.hiddenTitleKeys].orEmpty() },
+    comingUpHiddenKeys = this[CalendarSettingsKeys.comingUpHiddenKeys].orEmpty(),
+    comingUpHiddenNames = decodeCalendarHiddenNames(this[CalendarSettingsKeys.comingUpHiddenNames])
+        .filterKeys { it in this[CalendarSettingsKeys.comingUpHiddenKeys].orEmpty() },
+    viewMode = this[CalendarSettingsKeys.viewMode]
 )
 
 /** Turning a title off also removes keys that name the same title by another of its ids. */
@@ -89,6 +109,20 @@ internal fun Set<String>.withTitleKey(titleKey: String, present: Boolean): Set<S
 
 internal fun MutablePreferences.toggleInSet(key: Preferences.Key<Set<String>>, value: String, present: Boolean) {
     this[key] = this[key].orEmpty().withTitleKey(value, present)
+}
+
+private fun MutablePreferences.toggleNamed(
+    keys: Preferences.Key<Set<String>>,
+    names: Preferences.Key<Set<String>>,
+    titleKey: String,
+    present: Boolean,
+    name: String?
+) {
+    toggleInSet(keys, titleKey, present)
+    val current = this[keys].orEmpty()
+    val kept = decodeCalendarHiddenNames(this[names]).filterKeys { it in current }
+        .let { if (present && !name.isNullOrBlank()) it + (titleKey to name.trim()) else it }
+    this[names] = encodeCalendarHiddenNames(kept)
 }
 
 @Singleton
@@ -114,31 +148,40 @@ class CalendarSettingsDataStore @Inject constructor(
     suspend fun setIncludePersonalLists(include: Boolean) =
         store().edit { it[CalendarSettingsKeys.includePersonalLists] = include }
 
+    suspend fun setFollowOtherServices(follow: Boolean) =
+        store().edit { it[CalendarSettingsKeys.followOtherServices] = follow }
+
     suspend fun setWindowDays(days: Int) =
         store().edit { it[CalendarSettingsKeys.windowDays] = normalizeCalendarWindowDays(days) }
 
+    /** Back to the device's zone is stored as blank, so the choice reaches other boxes through sync. */
     suspend fun setZoneOverride(zone: String?) = store().edit { preferences ->
-        val normalized = normalizeCalendarZoneOverride(zone)
-        if (normalized == null) preferences.remove(CalendarSettingsKeys.zoneOverride)
-        else preferences[CalendarSettingsKeys.zoneOverride] = normalized
+        preferences[CalendarSettingsKeys.zoneOverride] = normalizeCalendarZoneOverride(zone).orEmpty()
     }
 
     suspend fun setCornerMessage(enabled: Boolean) = store().edit { it[CalendarSettingsKeys.cornerMessage] = enabled }
 
     suspend fun setComingUpRow(enabled: Boolean) = store().edit { it[CalendarSettingsKeys.comingUpRow] = enabled }
 
-    suspend fun setTitleHidden(titleKey: String, hidden: Boolean, name: String? = null) = store().edit { preferences ->
-        preferences.toggleInSet(CalendarSettingsKeys.hiddenTitleKeys, titleKey, hidden)
-        val keys = preferences[CalendarSettingsKeys.hiddenTitleKeys].orEmpty()
-        val names = decodeCalendarHiddenNames(preferences[CalendarSettingsKeys.hiddenTitleNames]).filterKeys { it in keys }
-            .let { current -> if (hidden && !name.isNullOrBlank()) current + (titleKey to name.trim()) else current }
-        preferences[CalendarSettingsKeys.hiddenTitleNames] = encodeCalendarHiddenNames(names)
+    suspend fun setViewMode(mode: String) = store().edit { it[CalendarSettingsKeys.viewMode] = mode }
+
+    suspend fun setTitleHidden(titleKey: String, hidden: Boolean, name: String? = null) = store().edit {
+        it.toggleNamed(CalendarSettingsKeys.hiddenTitleKeys, CalendarSettingsKeys.hiddenTitleNames, titleKey, hidden, name)
+    }
+
+    suspend fun setHiddenFromComingUp(titleKey: String, hidden: Boolean, name: String? = null) = store().edit {
+        it.toggleNamed(CalendarSettingsKeys.comingUpHiddenKeys, CalendarSettingsKeys.comingUpHiddenNames, titleKey, hidden, name)
+    }
+
+    suspend fun unhideAllFromComingUp() = store().edit {
+        it[CalendarSettingsKeys.comingUpHiddenKeys] = emptySet()
+        it[CalendarSettingsKeys.comingUpHiddenNames] = emptySet()
     }
 
     suspend fun setBell(titleKey: String, on: Boolean) =
         store().edit { it.toggleInSet(CalendarSettingsKeys.bellOn, titleKey, on) }
 
-    private companion object {
+    companion object {
         const val FEATURE = "calendar_settings"
     }
 }

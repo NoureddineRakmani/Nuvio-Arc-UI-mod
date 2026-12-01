@@ -2,6 +2,7 @@ package com.nuvio.tv.ui.screens.player
 
 import com.nuvio.tv.core.player.DolbyVisionConversionStats
 import com.nuvio.tv.core.player.DoviBridge
+import com.nuvio.tv.data.repository.AddonEventDispatcher
 import android.content.Context
 import android.os.Debug
 import androidx.lifecycle.SavedStateHandle
@@ -69,6 +70,7 @@ class PlayerViewModel @Inject constructor(
     private val subtitleRepository: com.nuvio.tv.domain.repository.SubtitleRepository,
     private val parentalGuideRepository: ParentalGuideRepository,
     private val trackingScrobbleCoordinator: TrackingScrobbleCoordinator,
+    private val addonEventDispatcher: AddonEventDispatcher,
     private val traktEpisodeMappingService: TraktEpisodeMappingService,
     private val skipIntroRepository: SkipIntroRepository,
     private val playerSettingsDataStore: PlayerSettingsDataStore,
@@ -114,13 +116,17 @@ class PlayerViewModel @Inject constructor(
     private val serverPlayback: com.nuvio.tv.data.mediaserver.ServerPlayback,
     private val serverStreams: com.nuvio.tv.data.mediaserver.ServerStreams,
     private val thumbnailCopyDebrid: com.nuvio.tv.core.debrid.ThumbnailCopyDebrid,
+    private val usenetSourceSettings: com.nuvio.tv.core.usenet.UsenetSourceSettings,
     profileManager: com.nuvio.tv.core.profile.ProfileManager,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
+    val scoutContentId: String? get() = controller.contentId
+
 
     private val diagnosticPlaybackLease = com.nuvio.tv.core.network.DiagnosticPlaybackGuard.shared.enterPlayback()
 
     init {
+        com.nuvio.tv.core.atmosphere.sound.AtmosSoundGate.hold(this)
         // Release trailer player codec resources so the full-screen player can
         // claim hardware decoders without contention (prevents black screen).
         trailerPlayerPool.yield()
@@ -137,6 +143,7 @@ class PlayerViewModel @Inject constructor(
         subtitleRepository = subtitleRepository,
         parentalGuideRepository = parentalGuideRepository,
         trackingScrobbleCoordinator = trackingScrobbleCoordinator,
+        addonEventDispatcher = addonEventDispatcher,
         traktEpisodeMappingService = traktEpisodeMappingService,
         skipIntroRepository = skipIntroRepository,
         playerSettingsDataStore = playerSettingsDataStore,
@@ -166,6 +173,7 @@ class PlayerViewModel @Inject constructor(
         tvRecommendationManager = tvRecommendationManager,
         serverPlayback = serverPlayback,
         serverStreams = serverStreams,
+        usenetSourceSettings = usenetSourceSettings,
         profileId = savedStateHandle.get<String>("profileId")?.toIntOrNull()
             ?: profileManager.activeProfileId.value,
         savedStateHandle = savedStateHandle,
@@ -214,6 +222,9 @@ class PlayerViewModel @Inject constructor(
                 .map { it.currentStreamInfoHash }
                 .distinctUntilChanged()
                 .collect { thumbnailCopyDebrid.notePlaying(it) }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            com.nuvio.tv.core.performance.ArtCompileStatus.logOnce(context, PlayerRuntimeController.TAG)
         }
     }
 
@@ -302,6 +313,38 @@ class PlayerViewModel @Inject constructor(
     /** Fresh TCP diagnostic with a bounded caller wait and one owned resolver worker. */
     internal suspend fun samplePing(): PlaybackConnectSample? = PlaybackConnectProbe.shared.sample()
 
+    @Volatile
+    private var statsUsenetReading: UsenetStatsReading? = null
+
+    private fun usenetStatsUrl(): String? {
+        if (!com.nuvio.tv.core.usenet.BuiltInUsenet.available) return null
+        return runCatching { controller.getCurrentStreamUrl() }.getOrNull()
+            ?.takeIf { com.nuvio.tv.core.usenet.UsenetSidecar.isSessionUrl(it) }
+    }
+
+    /** Reads the engine's counters for the playing release; nothing is asked for any other stream. */
+    internal suspend fun refreshUsenetStats() {
+        val url = usenetStatsUrl()
+        if (url == null) {
+            statsUsenetReading = null
+            return
+        }
+        val before = statsUsenetReading?.takeIf { it.url == url }
+        val reading = withContext(Dispatchers.IO) {
+            val live = com.nuvio.tv.core.usenet.UsenetSidecar.peek()?.liveStats(url) ?: return@withContext null
+            val sources = com.nuvio.tv.core.usenet.UsenetSourceStats.get(context)
+            val names = live.servers.mapNotNull { server -> sources.providerName(server)?.let { server to it } }.toMap()
+            UsenetStatsReading(url, live, before?.live, names)
+        }
+        // A failed read keeps the last counters on screen.
+        statsUsenetReading = reading ?: before
+    }
+
+    private fun statsRowsForStream(rows: List<StatsRow>, waiting: Boolean): List<StatsRow> {
+        val url = usenetStatsUrl() ?: return rows
+        return usenetStatsRows(rows, statsUsenetReading?.takeIf { it.url == url }, waiting)
+    }
+
     /**
      * One ~1 Hz sample for the live playback stats overlay.
      * Called from a main-thread LaunchedEffect in PlayerScreen while the overlay
@@ -316,15 +359,21 @@ class PlayerViewModel @Inject constructor(
         displayModeHeight: Int?,
         lastPingMs: PlaybackConnectSample?
     ): PlaybackStatsSample {
+        val timeline = controller.playbackTimeline.value
+        val positionRow = positionStatsRow(timeline.playbackPosition, timeline.duration, timeline.isLive)
         val engine = controller.currentInternalPlayerEngine
         val mpvActive = controller.isUsingMpvEngine() ||
             (engine == InternalPlayerEngine.AUTO && controller.mpvView != null)
         if (mpvActive) {
-            return PlaybackStatsSample(isExoPlayer = false, engineLabel = "libmpv", sections = emptyList())
+            return PlaybackStatsSample(
+                isExoPlayer = false,
+                engineLabel = "libmpv",
+                sections = buildStatsSections(statsRowsForStream(listOf(positionRow), waiting = false))
+            )
         }
         val t = PlaybackStatsThresholds
         val nowMs = android.os.SystemClock.elapsedRealtime()
-        val rows = mutableListOf<StatsRow>()
+        val rows = mutableListOf(positionRow)
         val player = controller.exoPlayer
         val hud = controller.playbackAnalyticsDiagnostics.hudSample()
         val streamUrl = runCatching { controller.getCurrentStreamUrl() }.getOrNull()
@@ -410,19 +459,13 @@ class PlayerViewModel @Inject constructor(
             streamName = statsUi.currentStreamName,
             streamDescription = controller.currentStreamDescription,
             addonName = statsUi.currentStreamAddonName,
-            host = host
+            host = host,
+            servingHost = hud.transfer.endpoint?.host
         ))?.let { rows += StatsRow("Provider", it) }
         // Resolved only by this media source's network data sources; background calls cannot set it.
         hud.transfer.endpoint?.let { rows += StatsRow("Server", it.display) }
             ?: host?.let { rows += StatsRow("Source host", "$it · serving endpoint unavailable") }
-        val urlFileName = streamUrl
-            ?.let { runCatching { URI(it).path }.getOrNull() }
-            ?.substringAfterLast('/')
-            ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrNull() ?: it }
-            ?.takeIf { it.isNotBlank() && it.contains('.') }
-        val scraperFileName = controller.currentFilename?.takeIf { it.isNotBlank() }
-        (scraperFileName ?: urlFileName ?: controller.uiState.value.currentStreamName)
-            ?.takeIf { it.isNotBlank() }
+        controller.playingFileName()
             ?.let { rows += StatsRow("File", it.replace("\n", " \u00b7 "), marquee = true) }
 
         // File size, whenever the source declared a content length at open(). It also
@@ -447,17 +490,13 @@ class PlayerViewModel @Inject constructor(
             val codec = format.sampleMimeType?.substringAfter('/')
             listOfNotNull(size, fps, codec).joinToString(" · ")
                 .takeIf { it.isNotBlank() }?.let { rows += StatsRow("Video", it) }
-            // The MKV Colour element is optional, and neither MatroskaExtractor nor the
-            // vendored dvmkv copy falls back to the HEVC SPS when it is missing, so a
-            // remux muxed without it reports colorInfo == null even for a genuine HDR10
-            // stream that the decoder and display take as HDR from the SPS.
-            // PlaybackVideoColorTransfer reads the SPS when the container is silent.
-            val colorTransfer = PlaybackVideoColorTransfer.of(format)
+            val hdrFormats = format.hdrFormats()
             val hdr = when {
-                format.sampleMimeType?.contains("dolby-vision") == true -> "Dolby Vision"
-                colorTransfer == C.COLOR_TRANSFER_ST2084 -> "HDR10 / PQ"
-                colorTransfer == C.COLOR_TRANSFER_HLG -> "HLG"
-                else -> "SDR"
+                "DV" in hdrFormats -> "Dolby Vision"
+                "HDR10" in hdrFormats -> "HDR10 / PQ"
+                "HLG" in hdrFormats -> "HLG"
+                format.dynamicRangeKnown() -> "SDR"
+                else -> "Unknown"
             }
             rows += StatsRow("HDR", hdr)
 
@@ -548,7 +587,10 @@ class PlayerViewModel @Inject constructor(
         // RPU. Gated on its own value rather than the DV-conversion line above,
         // so it also appears on strip/HDR10 paths where no source-profile line is
         // emitted. Informational only, no health dot.
-        (DolbyVisionConversionStats.getLastRpuMetadata()?.toDiagnosticLine() ?: dvDiag.dvHdrMastering)?.takeIf { it.isNotBlank() }?.let { mastering ->
+        // The RPU detail rows only for native DV7 FEL/MEL, so the panel fits smaller screens on every other film.
+        val dvDetail = dvDiag.dvSourceProfile?.trim() == "7" && dvDiag.dv7ModeEffective == "NATIVE_FEL"
+        (DolbyVisionConversionStats.getLastRpuMetadata()?.toDiagnosticLine() ?: dvDiag.dvHdrMastering)
+            ?.takeIf { dvDetail && it.isNotBlank() }?.let { mastering ->
             rows += StatsRow("DV HDR", mastering, StatsDot.NONE, marquee = mastering.length > 40)
         }
 
@@ -557,7 +599,7 @@ class PlayerViewModel @Inject constructor(
         // at the playback position; CM version and levels fall back to the first RPU.
         // Only for a DV stream: a late write from the previous title's loader (after the per-playback reset)
         // must not put DV rows on a non-DV title.
-        val dvStream = !dvDiag.dvSourceProfile.isNullOrBlank()
+        val dvStream = dvDetail
         val dmLive = if (dvStream) player?.let { DolbyVisionConversionStats.liveDmAt(it.currentPosition * 1000L) } else null
         val dmFirst = if (dvStream) DolbyVisionConversionStats.getFirstDm() else null
         (dmLive ?: dmFirst)?.let { dm ->
@@ -635,7 +677,7 @@ class PlayerViewModel @Inject constructor(
                 if (singleMode) add("1 mode")
             }
             val suffix = if (notes.isEmpty()) "" else " · " + notes.joinToString(", ")
-            // Output resolution first, mode-descriptor style ("3840×2160 · 23.98 Hz").
+            // Output resolution first, mode-descriptor style ("3840×2160 · 23.976 Hz").
             // This is the negotiated output MODE, distinct from the Video row's SOURCE
             // resolution above it: a 4K file on a 1080p output reads Video 3840×2160 /
             // Display 1920×1080, making the downscale self-evident. Deliberately no dot
@@ -643,7 +685,20 @@ class PlayerViewModel @Inject constructor(
             val modeSize = if ((displayModeWidth ?: 0) > 0 && (displayModeHeight ?: 0) > 0) {
                 "${displayModeWidth}×${displayModeHeight} · "
             } else ""
-            rows += StatsRow("Display", modeSize + String.format("%.2f Hz", hz) + suffix, dot)
+            rows += StatsRow("Display", modeSize + com.nuvio.tv.core.player.DisplayRefreshMeter.format(hz) + " Hz" + suffix, dot)
+        }
+        // What the screen really ticks at, timed after the switch: Android only reports the mode it selected.
+        com.nuvio.tv.core.player.DisplayRefreshMeter.latest?.takeIf { it.reliable }?.let { reading ->
+            val how = when (reading.seamless) {
+                true -> " · no mode change (QMS/VRR)"
+                false -> " · mode change"
+                null -> ""
+            }
+            rows += StatsRow(
+                "Measured",
+                com.nuvio.tv.core.player.DisplayRefreshMeter.format(reading.measuredHz) + " Hz" + how,
+                if (com.nuvio.tv.core.player.DisplayRefreshMeter.differs(reading)) StatsDot.BAD else StatsDot.NONE
+            )
         }
 
         // Buffer health with startup grace and end-of-file guard.
@@ -661,6 +716,7 @@ class PlayerViewModel @Inject constructor(
                 else -> StatsDot.BAD
             }
             rows += StatsRow("Buffer", String.format("%.1f s ahead", aheadS), dot)
+            rows += StatsRow("Back buffer", backBufferKeptText(controller.effectiveBackBufferDurationMs), StatsDot.NONE)
         }
 
         val transferRate = transferRateSampler.sample(hud.transfer)
@@ -673,6 +729,10 @@ class PlayerViewModel @Inject constructor(
         }
         // A zero is an idle counted interval, not proof of starvation or a full buffer.
         rows += StatsRow("Speed", speedText, StatsDot.NONE)
+        rows += StatsRow("Connections", PlaybackLanes.connectionsText(hud.lanes), StatsDot.NONE)
+        PlaybackLanes.requestsText(hud.lanes?.takeIf { it.auto }?.let { AutoSpeedup.hud() })?.let {
+            rows += StatsRow("Requests", it, StatsDot.NONE, marquee = true)
+        }
         lastPingMs?.takeIf { it.matches(hud.transfer) }?.let { ping ->
             rows += StatsRow("Server latency", "${ping.elapsedMs} ms", StatsDot.NONE)
         }
@@ -770,7 +830,7 @@ class PlayerViewModel @Inject constructor(
 
         // Audio: format + passthrough state + bitrate.
         player?.audioFormat?.let { format ->
-            val codec = audioCodecLabel(format.sampleMimeType)
+            val codec = bitstreamAudioLabel(format) ?: audioCodecLabel(format.sampleMimeType)
             val srcChannels = format.channelCount.takeIf { it > 0 }
             // Output channel count: for a PCM decode (incl. FFmpeg downmix) the sink's
             // configured input IS the decoder's PCM output, so its channelCount is the
@@ -795,7 +855,7 @@ class PlayerViewModel @Inject constructor(
                 null -> StatsDot.NONE
             }
             listOfNotNull(codec, channels, rate, mode).joinToString(" · ")
-                .takeIf { it.isNotBlank() }?.let { rows += StatsRow("Audio", it, dot) }
+                .takeIf { it.isNotBlank() }?.let { rows += StatsRow("Audio", it, dot, marquee = true) }
             // Nothing declares a bitrate for a lossless track (MKV has no field for it and
             // TrueHD / DTS-HD MA are genuinely variable-rate), so under passthrough the sink
             // measures the encoded bitstream on its way out.
@@ -869,6 +929,17 @@ class PlayerViewModel @Inject constructor(
             )
         }
 
+        // TrueHD keep-alive filler that went in mid-film. Hidden while it stays 0; a count means the
+        // content ran out and silence was slipped between content frames.
+        controller.playbackSpeedAwareAudioSink?.iecFillerWhilePlaying()?.takeIf { it > 0L }?.let { filler ->
+            rows += StatsRow("A filler", "while playing $filler", StatsDot.WARN)
+        }
+
+        // The audio clock proved too jumpy on this box, so the picture follows the averaged head position.
+        if (controller.playbackSpeedAwareAudioSink?.iecClockSteadied() == true) {
+            rows += StatsRow("A clock", "steadied", StatsDot.WARN)
+        }
+
         // App CPU and memory.
         playbackStatsCpuSampler.samplePercent()?.let { pct ->
             val dot = when {
@@ -884,7 +955,7 @@ class PlayerViewModel @Inject constructor(
         val nativeMb = android.os.Debug.getNativeHeapAllocatedSize() / (1024L * 1024L)
         rows += StatsRow(
             "Memory",
-            "Java heap ${heapUsed / (1024L * 1024L)}/${heapMax / (1024L * 1024L)} MB · native heap $nativeMb MB",
+            memoryRowText(heapUsed / (1024L * 1024L), heapMax / (1024L * 1024L), nativeMb),
             StatsDot.NONE
         )
 
@@ -909,7 +980,12 @@ class PlayerViewModel @Inject constructor(
                 dot
             )
         }
-        return PlaybackStatsSample(isExoPlayer = true, engineLabel = "ExoPlayer", sections = buildStatsSections(rows))
+        val waiting = player?.let { it.playWhenReady && it.playbackState == Player.STATE_BUFFERING } == true
+        return PlaybackStatsSample(
+            isExoPlayer = true,
+            engineLabel = "ExoPlayer",
+            sections = buildStatsSections(statsRowsForStream(rows, waiting))
+        )
     }
 
     /**
@@ -923,8 +999,7 @@ class PlayerViewModel @Inject constructor(
      */
     private fun audioCodecLabel(mimeType: String?): String? = when (mimeType) {
         MimeTypes.AUDIO_TRUEHD -> "TrueHD"
-        // MIME-honest: vnd.dts.hd covers both MA and HRA; the container label may
-        // say MA but the MIME cannot confirm it. Matches the diagnostics card.
+        // vnd.dts.hd covers MA, HRA and DTS:X; the caller names them when the frames said which.
         MimeTypes.AUDIO_DTS_HD -> "DTS-HD"
         MimeTypes.AUDIO_DTS_EXPRESS -> "DTS Express"
         MimeTypes.AUDIO_DTS_X -> "DTS:X"
@@ -963,9 +1038,15 @@ class PlayerViewModel @Inject constructor(
     /** True when [seekThumbnailIdentity] is the videoId, not a fallback shared by a show's episodes. */
     fun seekThumbnailIdentityExact(): Boolean = !controller.currentVideoId.isNullOrBlank()
 
+    internal fun getStreamTypeLabel(): String =
+        streamTypeLabel(controller.currentStreamType(), uiState.value.currentStreamAddonName)
+
     fun getCurrentFileSizeBytes(): Long? = controller.currentVideoSize
 
     fun currentStreamMimeType(): String? = controller.currentStreamMimeType
+
+    /** A ClearKey stream's samples are encrypted, so the thumbnail reader would decode scrambled frames. */
+    fun streamIsEncrypted(): Boolean = controller.currentClearKeys != null
 
     /** The source list as copies for a 4K or Usenet title's thumbnails. */
     internal fun thumbnailCopySources(): ThumbnailCopySources = ThumbnailCopySources(controller, thumbnailCopyDebrid)
@@ -980,8 +1061,37 @@ class PlayerViewModel @Inject constructor(
 
     fun pauseForSeekThumbnails(): Boolean? = controller.pauseForSeekThumbnails()
 
+    fun letGoForSeekThumbnails(): Boolean = controller.letGoForSeekThumbnails()
+
+    fun loadAgainAfterSeekThumbnails(play: Boolean) = controller.loadAgainAfterSeekThumbnails(play)
+
     fun seekThumbnailSkipReason(): String? =
         if (controller.isErrorCardPlayback()) "error card or a film/episode stream under 2 minutes" else null
+
+    /** Where [url] comes from, for the thumbnails "gave up" line. */
+    fun seekThumbnailKindNote(url: String?, usenet: Boolean): String {
+        val ui = controller._uiState.value
+        return thumbSourceKind(
+            serverType = serverPlayback.providerName(url),
+            usenet = usenet,
+            torrent = ui.isTorrentStream,
+            debridStore = debridStoreOf(ui.currentStreamName, controller.currentStreamDescription),
+        )
+    }
+
+    /** Player engine, buffer settings and box class, for the thumbnails "gave up" line. */
+    fun seekThumbnailSettingsNote(): String {
+        val settings = controller.currentPlayerSettingsForReport
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val info = android.app.ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) }
+        return thumbSettingsNote(
+            engine = controller.currentInternalPlayerEngine,
+            settings = settings,
+            nativeMemory = NuvioExoPlayerPerformanceHelper.enabled,
+            totalRamMb = info.totalMem / (1024L * 1024L),
+            lowRam = am?.isLowRamDevice == true,
+        )
+    }
 
     /** Connections playback keeps open to the stream. */
     fun playbackConnectionCount(): Int =
@@ -1036,6 +1146,8 @@ class PlayerViewModel @Inject constructor(
         controller.hideControls()
     }
 
+    fun cancelSeekSettle(): Boolean = controller.cancelSeekSettle()
+
     fun attachHostActivity(activity: android.app.Activity?) {
         controller.attachHostActivity(activity)
     }
@@ -1046,6 +1158,10 @@ class PlayerViewModel @Inject constructor(
 
     fun pauseForLifecycle() {
         controller.pauseForLifecycle()
+    }
+
+    fun releaseForBackground(atPause: Boolean = false) {
+        controller.releaseForBackground(atPause)
     }
 
     fun resumeForLifecycle() {
@@ -1060,6 +1176,14 @@ class PlayerViewModel @Inject constructor(
         controller.onEvent(event)
     }
 
+    suspend fun playerMediaInfo(): PlayerMediaInfo = controller.playerMediaInfo()
+
+    fun playingReleaseText(): String = controller.playingReleaseText()
+
+    fun playingFileName(): String = controller.playingFileName().orEmpty()
+
+    fun playerStreamFilename(): String? = controller.currentFilename
+
     fun bindExoSubtitleView(subtitleView: androidx.media3.ui.SubtitleView?) {
         controller.bindExoSubtitleView(subtitleView)
     }
@@ -1069,9 +1193,13 @@ class PlayerViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        com.nuvio.tv.core.atmosphere.sound.AtmosSoundGate.drop(this)
         screensaverController.setPlaybackActive(false)
         postPlayRecommendationController.stop()
+        com.nuvio.tv.core.report.PlaybackRecorder.playerClosed()
         controller.onCleared()
+        com.nuvio.tv.ui.screens.player.autosync.EmbeddedSubtitleRecording.stop(controller.currentStreamUrl)
+        com.nuvio.tv.ui.screens.player.autosync.AutomaticSubtitleSync.trimAfterPlayback()
         diagnosticPlaybackLease.close()
         // Allow the trailer player to be re-created when returning to home screen.
         trailerPlayerPool.reclaim()

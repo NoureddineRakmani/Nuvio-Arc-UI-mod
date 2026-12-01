@@ -1,10 +1,16 @@
 package com.nuvio.tv.core.di
 
+import com.nuvio.tv.core.network.ArcDns
+import com.nuvio.tv.core.network.IPv4FirstDns
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
+import com.nuvio.tv.core.network.NetworkValidation
 import com.nuvio.tv.core.network.NoDelaySocketFactory
+import com.nuvio.tv.core.report.PlaybackRecorder
+import com.nuvio.tv.data.repository.networkKindForRecorder
 import java.net.InetAddress
 import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.R
@@ -21,6 +27,7 @@ import com.nuvio.tv.data.mediaserver.ServerResumeImports
 import com.nuvio.tv.data.mediaserver.emby.EmbyProvider
 import com.nuvio.tv.data.mediaserver.jellyfin.JellyfinProvider
 import com.nuvio.tv.data.mediaserver.mediabrowser.ServerClientIdentity
+import com.nuvio.tv.data.mediaserver.plex.PlexProvider
 import com.nuvio.tv.data.mediaserver.silo.SiloNativeProvider
 import com.nuvio.tv.data.mediaserver.silo.SiloProvider
 import dagger.Module
@@ -49,6 +56,7 @@ object MediaServerModule {
         profileDataStore: ProfileDataStore
     ): ServerRepository {
         val http = OkHttpClient.Builder()
+            .dns(IPv4FirstDns(ArcDns.withSystemRetry))
             .socketFactory(NoDelaySocketFactory)
             .withServerTrust()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -61,16 +69,23 @@ object MediaServerModule {
             version = BuildConfig.VERSION_NAME,
             deviceId = identity::currentClientId
         )
+        lateinit var repository: ServerRepository
+        val profileClientIdentity = ServerClientIdentity(
+            device = clientIdentity.device,
+            version = clientIdentity.version,
+            deviceId = { repository.profileDeviceId(identity.currentClientId()) }
+        )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val repository = ServerRepository(
+        repository = ServerRepository(
             persistence = persistence,
             providers = listOf(
-                JellyfinProvider(http, clientIdentity),
-                EmbyProvider(http, clientIdentity),
+                JellyfinProvider(http, profileClientIdentity),
+                EmbyProvider(http, profileClientIdentity),
                 SiloProvider(http, clientIdentity),
                 SiloNativeProvider(http, clientIdentity) { kind ->
                     context.getString(if (kind == ServerMediaKind.SERIES) R.string.type_series else R.string.type_movies)
-                }
+                },
+                PlexProvider(http, clientIdentity)
             ),
             scope = scope,
             isOnCurrentNetwork = { host -> isOnCurrentNetwork(context, host) }
@@ -115,6 +130,17 @@ object MediaServerModule {
                     val previous = current
                     current = network
                     if (previous != null && previous != network) repository.onNetworkChanged()
+                }
+
+                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                    val validated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    NetworkValidation.note(validated)
+                    PlaybackRecorder.noteNetwork(kind = networkKindForRecorder(capabilities), validated = validated)
+                }
+
+                override fun onLost(network: Network) {
+                    NetworkValidation.note(false)
+                    PlaybackRecorder.noteNetwork(kind = "none", validated = false)
                 }
             })
         }

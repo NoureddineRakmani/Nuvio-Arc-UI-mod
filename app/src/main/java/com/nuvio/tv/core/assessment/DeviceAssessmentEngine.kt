@@ -20,6 +20,7 @@ import com.nuvio.tv.data.local.PlayerSettings
 import com.nuvio.tv.data.local.VodCacheSizeMode
 import com.nuvio.tv.ui.screens.player.AudioOutputRouteDetector
 import com.nuvio.tv.ui.screens.player.NuvioExoPlayerPerformanceHelper
+import com.nuvio.tv.ui.screens.settings.ConnectionsChoice
 import com.nuvio.tv.ui.screens.settings.MemoryBudget
 import com.nuvio.tv.ui.screens.settings.MemoryUsageStatus
 import org.json.JSONObject
@@ -58,6 +59,10 @@ object DeviceAssessmentEngine {
     // median sub-window CoV above this reads as a link that dips enough to
     // reward deeper buffers.
     private const val STABILITY_STALL_COV = 0.25
+
+    /** The disk cache earns its storage writes only when the last stream stalled or the link wobbled. */
+    internal fun vodCacheNeeded(rebufferCount: Int, stabilityCoV: Double?): Boolean =
+        rebufferCount > 0 || (stabilityCoV != null && stabilityCoV > STABILITY_STALL_COV)
 
     // Max-buffer recommendation cap, seconds.
     private const val MAX_BUFFER_CAP_S = 120
@@ -114,13 +119,26 @@ object DeviceAssessmentEngine {
         }
         val bitrateMbps = estimatedBitrate?.takeIf { it > 0 }?.let { it / 1_000_000.0 }
 
+        val perfModeSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+
         // --- Tier 1: the shared sweep against the real stream ---
+        // Cells run as many downloads at once as playback will with the performance mode and buffer settings this plan sets.
         val sweep: StreamSweepEngine.SweepOutcome? = if (!streamUrl.isNullOrBlank()) {
             StreamSweepEngine.run(
                 context = context,
                 streamUrl = streamUrl,
                 headers = headers,
                 estimatedBitrate = estimatedBitrate,
+                playback = NuvioExoPlayerPerformanceHelper.downloadWindow(
+                    settings.copy(
+                        nuvioPerformanceModeEnabled = perfModeSupported,
+                        bufferEngineEnabled = AssessmentBufferRules.bufferEngineChange(settings.bufferEngineEnabled)
+                            ?: settings.bufferEngineEnabled,
+                        bufferBudgetManaged = AssessmentBufferRules.managedBudgetChange(settings.bufferBudgetManaged)
+                            ?: settings.bufferBudgetManaged
+                    ),
+                    context
+                ),
                 onState = onSweepState,
                 onPassAdded = onSweepPassAdded,
                 onPassResult = onSweepPassResult
@@ -135,15 +153,60 @@ object DeviceAssessmentEngine {
         val off = s(R.string.assessment_value_off)
 
         val currentChunkLabel = chunkLabel(context, settings.parallelChunkSizeKb)
-        val currentParallelLabel = if (settings.useParallelConnections) {
+        val parallelInUse = AssessmentBufferRules.parallelInUse(
+            settings.parallelNetworkEnabled, settings.useParallelConnections
+        )
+        val currentParallelLabel = if (parallelInUse) {
             s(R.string.assessment_current_parallel_on, settings.parallelConnectionCount, currentChunkLabel)
         } else {
             off
         }
+        val currentConnectionsLabel = when (
+            ConnectionsChoice.from(
+                settings.parallelNetworkEnabled, settings.useParallelConnections, settings.parallelConnectionCount
+            )
+        ) {
+            ConnectionsChoice.AUTOMATIC -> s(R.string.playback_net_connections_auto)
+            1 -> "1"
+            else -> currentParallelLabel
+        }
+        val autoSpeedup = settings.autoSpeedupEnabled
 
         // --- Tier 1 rows ---
         val rec = sweep?.recommendation
-        if (sweep != null && sweep.errorText == null) {
+        val sweepUsable = sweep != null && sweep.errorText == null
+        if (autoSpeedup) {
+            val groundsKind =
+                AssessmentBufferRules.connectionsGrounds(sweep?.verdictKind?.takeIf { sweepUsable }, rec != null)
+            val grounds = when (groundsKind) {
+                AssessmentBufferRules.ConnectionsGrounds.MORE_HELP -> s(
+                    R.string.assessment_grounds_connections_auto,
+                    "%.1f Mbps".format(sweep!!.baselineMbps),
+                    "%.1f Mbps".format(rec!!.mbps),
+                    rec.connections,
+                    rec.chunkMb
+                )
+                AssessmentBufferRules.ConnectionsGrounds.ONE_IS_ENOUGH -> s(
+                    R.string.assessment_grounds_connections_auto_one,
+                    "%.1f Mbps".format(sweep!!.baselineMbps)
+                )
+                AssessmentBufferRules.ConnectionsGrounds.UNTESTED ->
+                    s(R.string.assessment_grounds_connections_auto_untested)
+            }
+            items += AssessmentItem(
+                key = "connections",
+                title = s(R.string.playback_net_connections),
+                currentValue = currentConnectionsLabel,
+                recommendedValue = s(R.string.assessment_value_connections_auto),
+                grounds = grounds,
+                tier = if (groundsKind == AssessmentBufferRules.ConnectionsGrounds.UNTESTED) {
+                    AssessmentTier.CALCULATED
+                } else {
+                    AssessmentTier.MEASURED
+                },
+                changeNeeded = settings.parallelNetworkEnabled
+            )
+        } else if (sweep != null && sweep.errorText == null) {
             when (sweep.verdictKind) {
                 StreamSweepEngine.VerdictKind.LEAVE_PARALLEL_OFF -> {
                     items += AssessmentItem(
@@ -156,7 +219,7 @@ object DeviceAssessmentEngine {
                             "%.1f Mbps".format(sweep.baselineMbps)
                         ),
                         tier = AssessmentTier.MEASURED,
-                        changeNeeded = settings.useParallelConnections
+                        changeNeeded = parallelInUse
                     )
                 }
                 StreamSweepEngine.VerdictKind.RECOMMEND_CONFIG,
@@ -209,7 +272,7 @@ object DeviceAssessmentEngine {
                                 ""
                             },
                             tier = AssessmentTier.MEASURED,
-                            changeNeeded = !settings.useParallelConnections ||
+                            changeNeeded = !parallelInUse ||
                                 settings.parallelConnectionCount != rec.connections ||
                                 settings.parallelChunkSizeKb != rec.chunkMb * 1024,
                             memoryStatus = status
@@ -256,11 +319,10 @@ object DeviceAssessmentEngine {
         )
 
         // Custom network is only needed for the parallel connections recommended above.
-        val sweepUsable = sweep != null && sweep.errorText == null
         val networkRecommended = AssessmentBufferRules.networkRecommendation(
-            sweep?.verdictKind?.takeIf { sweepUsable }, sweepUsable && rec != null
+            sweep?.verdictKind?.takeIf { sweepUsable }, sweepUsable && rec != null, autoSpeedup
         )
-        items += AssessmentItem(
+        if (!autoSpeedup) items += AssessmentItem(
             key = "network_master",
             title = s(R.string.assessment_item_network_master),
             currentValue = if (settings.parallelNetworkEnabled) on else off,
@@ -278,7 +340,6 @@ object DeviceAssessmentEngine {
             changeNeeded = AssessmentBufferRules.networkChange(networkRecommended, settings.parallelNetworkEnabled) != null
         )
 
-        val perfModeSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
         items += AssessmentItem(
             key = "perf_mode",
             title = s(R.string.assessment_item_perf_mode),
@@ -359,6 +420,41 @@ object DeviceAssessmentEngine {
             changeNeeded = AssessmentBufferRules.allowLargeChange(totalRamBytes, settings.allowLargeTargetBuffer) != null
         )
 
+        HeavySetup.latest()?.let { counts ->
+            val heavy = HeavySetup.check(counts, totalRamBytes / (1024L * 1024L))
+            val countsText = s(R.string.assessment_value_addon_counts, counts.addons, counts.catalogues)
+            items += AssessmentItem(
+                key = "addon_load",
+                title = s(R.string.assessment_item_addon_load),
+                currentValue = countsText,
+                recommendedValue = if (heavy.heavy) s(R.string.assessment_value_use_fewer) else countsText,
+                grounds = if (!heavy.heavy) {
+                    s(R.string.assessment_grounds_addon_load_fine)
+                } else buildString {
+                    if (HeavySetup.Reason.CATALOGUES in heavy.reasons) {
+                        append(
+                            if (heavy.ceiling == HeavySetup.Ceiling.APP) {
+                                s(R.string.assessment_grounds_addon_load_catalogues_app, groupedNumber(counts.catalogues))
+                            } else {
+                                s(R.string.assessment_grounds_addon_load_catalogues, groupedNumber(counts.catalogues), ramLabel)
+                            }
+                        )
+                    }
+                    if (HeavySetup.Reason.STREAM_ADDONS in heavy.reasons) {
+                        if (isNotEmpty()) append('\n')
+                        append(s(R.string.assessment_grounds_addon_load_streams, counts.streamAddons, ramLabel))
+                    }
+                },
+                tier = AssessmentTier.CALCULATED,
+                changeNeeded = heavy.heavy,
+                memoryStatus = when {
+                    heavy.veryHeavy -> MemoryUsageStatus.DANGER
+                    heavy.heavy -> MemoryUsageStatus.WARNING
+                    else -> null
+                }
+            )
+        }
+
         // Max buffer: the seconds the automatic size can hold at this title's bitrate.
         val recTargetMb = autoBufferMb
         val capacityS = AssessmentBufferRules.capacitySeconds(autoBufferMb, bitrateMbps)
@@ -403,16 +499,32 @@ object DeviceAssessmentEngine {
             settings.vodCacheSizeMode == VodCacheSizeMode.AUTO -> s(R.string.assessment_value_auto)
             else -> s(R.string.assessment_unit_mb, settings.vodCacheSizeMb)
         }
-        if (autoBytes > 0L) {
+        val cacheHelps = vodCacheNeeded(diagnostics.rebufferCount, sweep?.stabilityCoV)
+        if (autoBytes > 0L && cacheHelps) {
             items += AssessmentItem(
                 key = "vod_cache",
                 title = s(R.string.assessment_item_vod_cache),
                 currentValue = vodCurrent,
                 recommendedValue = s(R.string.assessment_value_on_auto, formatBytes(autoBytes)),
-                grounds = s(R.string.assessment_grounds_vod_auto, formatBytes(autoBytes)),
+                grounds = s(R.string.assessment_grounds_vod_auto, formatBytes(autoBytes)) + "\n" +
+                    s(R.string.assessment_grounds_vod_writes),
                 tier = AssessmentTier.CALCULATED,
                 changeNeeded = !settings.vodCacheEnabled ||
                     settings.vodCacheSizeMode != VodCacheSizeMode.AUTO
+            )
+        } else if (autoBytes > 0L) {
+            items += AssessmentItem(
+                key = "vod_cache",
+                title = s(R.string.assessment_item_vod_cache),
+                currentValue = vodCurrent,
+                recommendedValue = vodCurrent,
+                grounds = if (diagnostics.result == "Played" && !diagnostics.streamUrl.isNullOrBlank()) {
+                    s(R.string.assessment_grounds_vod_not_needed) + "\n" + s(R.string.assessment_grounds_vod_writes)
+                } else {
+                    s(R.string.assessment_grounds_vod_writes)
+                },
+                tier = AssessmentTier.CALCULATED,
+                changeNeeded = false
             )
         } else {
             items += AssessmentItem(
@@ -575,34 +687,27 @@ object DeviceAssessmentEngine {
             changeNeeded = settings.dv7HandlingMode != Dv7HandlingMode.AUTO && !(settings.dv7HandlingMode == Dv7HandlingMode.NATIVE_FEL && facts.nativeFelUsable)
         )
 
-        val dv5RecommendOn = !policy.displayDv && policy.bridgeReady && policy.codecSupportsDvheSt
-        items += AssessmentItem(
-            key = "dv5",
-            title = s(R.string.assessment_item_dv5),
-            currentValue = if (settings.dv5ToDv81Enabled) on else off,
-            recommendedValue = if (dv5RecommendOn) on else off,
-            grounds = when {
-                policy.displayDv -> s(R.string.assessment_grounds_dv5_off_display)
-                dv5RecommendOn -> s(R.string.assessment_grounds_dv5_on)
-                else -> s(R.string.assessment_grounds_dv5_off_nopath)
-            },
-            tier = AssessmentTier.VERIFY,
-            changeNeeded = settings.dv5ToDv81Enabled != dv5RecommendOn
-        )
-
-        val stripRecommendOn = policy.hdrCapsKnown && !policy.displayHdr10Plus
+        // An SDR display shows no HDR at all, so the setting changes nothing there.
+        val sdrDisplay = policy.hdrCapsKnown && !policy.displayDv && !policy.displayHdr10 &&
+            !policy.displayHdr10Plus && !policy.displayHlg
+        val stripRecommendOn = policy.hdrCapsKnown && !policy.displayHdr10Plus && !sdrDisplay
         items += AssessmentItem(
             key = "strip_hdr10plus",
             title = s(R.string.assessment_item_strip_hdr10plus),
             currentValue = if (settings.stripHdr10PlusSei) on else off,
-            recommendedValue = if (stripRecommendOn) on else off,
+            recommendedValue = when {
+                sdrDisplay -> s(R.string.assessment_value_leave_as_is)
+                stripRecommendOn -> on
+                else -> off
+            },
             grounds = when {
                 !policy.hdrCapsKnown -> s(R.string.assessment_grounds_dv7_unknown)
+                sdrDisplay -> s(R.string.assessment_grounds_strip_sdr)
                 stripRecommendOn -> s(R.string.assessment_grounds_strip_on)
                 else -> s(R.string.assessment_grounds_strip_off)
             },
             tier = AssessmentTier.VERIFY,
-            changeNeeded = settings.stripHdr10PlusSei != stripRecommendOn
+            changeNeeded = !sdrDisplay && settings.stripHdr10PlusSei != stripRecommendOn
         )
 
         // --- Tier 4: not queryable at all - verify yourself ---
@@ -707,25 +812,25 @@ object DeviceAssessmentEngine {
                 capacityS != null && settings.bufferSettings.maxBufferMs / 1000 != recMaxS
             },
             useParallelConnections = when {
-                sweep == null || sweep.errorText != null -> null
+                autoSpeedup || sweep == null || sweep.errorText != null -> null
                 sweep.verdictKind == StreamSweepEngine.VerdictKind.LEAVE_PARALLEL_OFF ->
                     false.takeIf { settings.useParallelConnections }
                 rec != null -> true.takeIf { !settings.useParallelConnections }
                 else -> null
             },
             parallelConnectionCount = rec?.connections?.takeIf {
-                sweep?.errorText == null && settings.parallelConnectionCount != it
+                !autoSpeedup && sweep?.errorText == null && settings.parallelConnectionCount != it
             },
             parallelChunkSizeKb = rec?.let { it.chunkMb * 1024 }?.takeIf {
-                sweep?.errorText == null && settings.parallelChunkSizeKb != it
+                !autoSpeedup && sweep?.errorText == null && settings.parallelChunkSizeKb != it
             },
-            vodCacheEnabled = if (autoBytes > 0L) {
-                true.takeIf { !settings.vodCacheEnabled }
-            } else {
-                false.takeIf { settings.vodCacheEnabled }
+            vodCacheEnabled = when {
+                autoBytes <= 0L -> false.takeIf { settings.vodCacheEnabled }
+                cacheHelps -> true.takeIf { !settings.vodCacheEnabled }
+                else -> null
             },
             vodCacheSizeMode = VodCacheSizeMode.AUTO.takeIf {
-                autoBytes > 0L && settings.vodCacheSizeMode != VodCacheSizeMode.AUTO
+                autoBytes > 0L && cacheHelps && settings.vodCacheSizeMode != VodCacheSizeMode.AUTO
             },
             frameRateMatchingMode = afrPlan,
             // Preference row: never written (see the res_match item above).
@@ -747,7 +852,9 @@ object DeviceAssessmentEngine {
             timestampMs = now,
             header = header,
             sweepRan = sweep != null,
-            sweepVerdictText = sweep?.verdictText,
+            sweepVerdictText = sweep?.verdictText?.takeIf {
+                AssessmentBufferRules.showSweepVerdict(sweep?.verdictKind, autoSpeedup)
+            },
             items = items.toList(),
             profiles = profiles,
             suggestedProfile = suggestedProfile,
@@ -841,6 +948,8 @@ object DeviceAssessmentEngine {
                 }
             }
     }
+
+    private fun groupedNumber(value: Int): String = java.text.NumberFormat.getIntegerInstance().format(value)
 
     private fun resolutionsLabel(display: DisplayCapabilities.Snapshot): String =
         display.supportedModes

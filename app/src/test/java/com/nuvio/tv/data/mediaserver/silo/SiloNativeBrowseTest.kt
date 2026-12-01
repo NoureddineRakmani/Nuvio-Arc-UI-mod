@@ -1,6 +1,7 @@
 package com.nuvio.tv.data.mediaserver.silo
 
 import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.data.mediaserver.DrawnArtworkWidths
 import com.nuvio.tv.data.mediaserver.ServerConnection
 import com.nuvio.tv.data.mediaserver.ServerHomeRow
 import com.nuvio.tv.data.mediaserver.ServerLibrary
@@ -27,10 +28,10 @@ class SiloNativeBrowseTest {
 
     private val notFound = Reply(404, """{"type":"https://siloserver.org/docs/api/v2/problems/not_found","title":"x","status":404,"detail":"","instance":"i"}""")
 
-    private fun silo(routes: (Request) -> Reply?): Pair<SiloNativeProvider, TestHttp> {
+    private fun silo(widths: DrawnArtworkWidths? = null, routes: (Request) -> Reply?): Pair<SiloNativeProvider, TestHttp> {
         val reply = { request: Request -> routes(request) ?: notFound }
         val http = TestHttp(status = { reply(it).status }, responder = { reply(it).body })
-        return SiloNativeProvider(http.client, testIdentity, now = { 1_000L }) to http
+        return SiloNativeProvider(http.client, testIdentity, now = { 1_000L }, drawnWidths = { widths }) to http
     }
 
     private fun session(libraries: List<ServerLibrary> = listOf(movies, shows)) = ServerSession(
@@ -91,6 +92,73 @@ class SiloNativeBrowseTest {
             assertEquals("Bearer acc", it.header("Authorization"))
             assertNull(it.url.queryParameter("offset"))
         }
+    }
+
+    @Test
+    fun rowsAskForArtworkAtTheWidthHomeDrawsIt() = runTest {
+        val (provider, http) = silo(widths = DrawnArtworkWidths.of(posterPx = 254, logoPx = 330, screenWidthPx = 3840)) { request ->
+            when (request.url.encodedPath) {
+                "/api/v2/catalog" -> Reply(200, """{"items":[${card("movie-tmdb-603", "The Matrix")}],"page":{"has_more":false},"total":1,"total_exact":true}""")
+                "/api/v2/home/sections" -> Reply(200, """{"sections":[]}""")
+                else -> null
+            }
+        }
+
+        provider.libraryPage(session(), movies, 0, 1)
+        provider.homeRows(session())
+
+        val reads = http.requests.filter { it.url.encodedPath != "/api/v2/home/capabilities" }
+        reads.forEach {
+            assertEquals("254", it.url.queryParameter("poster_width"))
+            assertEquals("2560", it.url.queryParameter("backdrop_width"))
+            assertEquals("330", it.url.queryParameter("logo_width"))
+        }
+        assertEquals(listOf("medium", "small"), reads.map { it.url.queryParameter("image_size") })
+    }
+
+    @Test
+    fun withoutAKnownScreenSiloGetsTheSizeNamesOnly() = runTest {
+        val (provider, http) = silo { request ->
+            if (request.url.encodedPath == "/api/v2/catalog") {
+                Reply(200, """{"items":[],"page":{"has_more":false},"total":0,"total_exact":true}""")
+            } else null
+        }
+
+        provider.libraryPage(session(), movies, 0, 1)
+
+        val url = http.requests.single().url
+        assertEquals("medium", url.queryParameter("image_size"))
+        assertTrue(url.queryParameterNames.none { it.endsWith("_width") })
+    }
+
+    @Test
+    fun aTitlePageAsksForTheBackdropAtScreenWidthAndUsesSilosWideThumb() = runTest {
+        val (provider, http) = silo(widths = DrawnArtworkWidths.of(posterPx = 254, logoPx = 330, screenWidthPx = 1920)) { request ->
+            if (request.url.encodedPath == "/api/v2/catalog/items/movie-tmdb-603") {
+                Reply(200, """{"content_id":"movie-tmdb-603","type":"movie","title":"The Matrix","genres":[],"keywords":[],"status":"matched",
+                    "backdrop_url":"/api/v2/artwork/b.webp?exp=1&sig=c","thumb_url":"/api/v2/artwork/t.webp?exp=1&sig=d",
+                    "banner_url":"/api/v2/artwork/s.webp?exp=1&sig=e","ratings":[],"subtitles":[],"versions":[]}""")
+            } else null
+        }
+
+        val meta = provider.details(session(), "movie-tmdb-603").meta
+        val fresh = provider.freshArtwork(session(), "movie-tmdb-603")
+
+        assertEquals("http://silo.local:8090/api/v2/artwork/t.webp?exp=1&sig=d#nuvio-silo=c1.movie-tmdb-603.landscape", meta.landscapePoster)
+        assertEquals("http://silo.local:8090/api/v2/artwork/b.webp?exp=1&sig=c#nuvio-silo=c1.movie-tmdb-603.background", meta.background)
+        assertEquals("http://silo.local:8090/api/v2/artwork/t.webp?exp=1&sig=d", fresh[SiloArtworkKind.LANDSCAPE])
+        val page = http.requests.first().url
+        assertEquals("large", page.queryParameter("image_size"))
+        assertEquals("1920", page.queryParameter("backdrop_width"))
+        assertNull(page.queryParameter("poster_width"))
+        assertNull(page.queryParameter("logo_width"))
+        assertEquals("254", http.requests.last().url.queryParameter("poster_width"))
+    }
+
+    @Test
+    fun drawnWidthsStayInsideTheScreenAndSilosBackdropLimit() {
+        assertEquals(DrawnArtworkWidths(poster = 1280, backdrop = 1280, logo = 330), DrawnArtworkWidths.of(4000, 330, 1280))
+        assertEquals(2560, DrawnArtworkWidths.of(254, 330, 3840).backdrop)
     }
 
     @Test
@@ -254,6 +322,69 @@ class SiloNativeBrowseTest {
     }
 
     @Test
+    fun theRowListAsksForAFewCardsWhenTheServerAllowsIt() = runTest {
+        val rows = """{"sections":[{"id":"new","section_type":"recently_added","title":"New","total_count":100,"items":[${card("movie-tmdb-603", "The Matrix")}]}]}"""
+        val (provider, http) = silo { request ->
+            when (request.url.encodedPath) {
+                "/api/v2/home/capabilities" -> Reply(200, """{"section_item_limit_max":100}""")
+                "/api/v2/home/sections" -> Reply(200, rows)
+                else -> null
+            }
+        }
+
+        assertEquals(listOf("new"), provider.homeRows(session()).map { it.id })
+        assertEquals(listOf("20"), http.requests.filter { it.url.encodedPath == "/api/v2/home/sections" }.map { it.url.queryParameter("item_limit") })
+    }
+
+    @Test
+    fun aServerThatDoesNotOfferTheLimitIsNotSentIt() = runTest {
+        val (provider, http) = silo { request ->
+            if (request.url.encodedPath == "/api/v2/home/sections") Reply(200, """{"sections":[]}""") else null
+        }
+
+        provider.homeRows(session())
+
+        assertNull(http.requests.single { it.url.encodedPath == "/api/v2/home/sections" }.url.queryParameter("item_limit"))
+    }
+
+    @Test
+    fun aRowEmptiedByTheSmallerReadIsReadAgainInFull() = runTest {
+        val full = """{"sections":[{"id":"new","section_type":"recently_added","title":"New","total_count":40,"items":[${card("movie-tmdb-603", "The Matrix")}]}]}"""
+        val cut = """{"sections":[{"id":"new","section_type":"recently_added","title":"New","total_count":40,"items":[]}]}"""
+        val (provider, http) = silo { request ->
+            when (request.url.encodedPath) {
+                "/api/v2/home/capabilities" -> Reply(200, """{"section_item_limit_max":100}""")
+                "/api/v2/home/sections" -> Reply(200, if (request.url.queryParameter("item_limit") != null) cut else full)
+                else -> null
+            }
+        }
+
+        assertEquals(listOf("new"), provider.homeRows(session()).map { it.id })
+        assertEquals(2, http.requests.count { it.url.encodedPath == "/api/v2/home/sections" })
+    }
+
+    @Test
+    fun episodeCardsShowTheSeriesPicturesWhenSiloSendsThem() = runTest {
+        val episode = card(
+            "episode-tvdb-121361-1-3",
+            "Lord Snow",
+            type = "episode",
+            extra = ",\"series_id\":\"series-tvdb-121361\",\"series_title\":\"Game of Thrones\"," +
+                "\"backdrop_url\":\"/still.webp\",\"series_poster_url\":\"/series-poster.webp\",\"series_backdrop_url\":\"/series-backdrop.webp\""
+        )
+        val (provider, _) = silo { request ->
+            if (request.url.encodedPath == "/api/v2/home/sections/next/items") {
+                Reply(200, """{"id":"next","section_type":"next_up","title":"Next Up","items":[$episode]}""")
+            } else null
+        }
+
+        val preview = provider.homeRowItems(session(), "next").single().preview
+
+        assertTrue(preview.poster!!.contains("/series-poster.webp"))
+        assertTrue(preview.background!!.contains("/series-backdrop.webp"))
+    }
+
+    @Test
     fun silosHomeRowsComeWithoutContinueWatchingAndEpisodesShowTheirSeries() = runTest {
         val episode = card(
             "episode-tvdb-121361-1-3",
@@ -312,6 +443,22 @@ class SiloNativeBrowseTest {
         val page = http.requests.last()
         assertEquals("12", page.url.queryParameter("library_id"))
         assertEquals("series", page.url.queryParameter("type"))
+    }
+
+    @Test
+    fun aSearchAsksEachLibraryOfItsKindOnce() = runTest {
+        val films4k = ServerLibrary("3", "4K", ServerMediaKind.MOVIE)
+        val (provider, http) = silo { request ->
+            if (request.url.encodedPath != "/api/v2/catalog") return@silo null
+            Reply(200, """{"items":[${card("movie-tmdb-603", "The Matrix")}],"page":{"has_more":false}}""")
+        }
+
+        val found = provider.search(session(listOf(movies, films4k, shows)), ServerMediaKind.MOVIE, listOf(movies, films4k), "matrix", 30)
+
+        assertEquals(listOf("The Matrix"), found.map { it.preview.name })
+        val searches = http.requests.filter { it.url.encodedPath == "/api/v2/catalog" }
+        assertEquals(setOf("1", "3"), searches.map { it.url.queryParameter("library_id") }.toSet())
+        assertTrue(searches.all { it.url.queryParameter("q") == "matrix" && it.url.queryParameter("type") == "movie" })
     }
 
     @Test

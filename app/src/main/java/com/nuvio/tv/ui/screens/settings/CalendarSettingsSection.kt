@@ -3,6 +3,7 @@ package com.nuvio.tv.ui.screens.settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
@@ -10,6 +11,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -26,6 +28,7 @@ import androidx.tv.material3.Text
 import com.nuvio.tv.R
 import com.nuvio.tv.core.calendar.CALENDAR_WINDOW_OPTIONS
 import com.nuvio.tv.core.calendar.CalendarSettings
+import com.nuvio.tv.core.tracking.TrackingProviderId
 import com.nuvio.tv.ui.components.NuvioDialog
 import com.nuvio.tv.ui.components.PanelActionRow
 import com.nuvio.tv.ui.screens.calendar.CalendarScreenData
@@ -85,13 +88,23 @@ class CalendarSettingsViewModel @Inject constructor(
     fun setZone(zone: String?) = viewModelScope.launch { data.setZoneOverride(zone) }
     fun setCornerMessage(enabled: Boolean) = viewModelScope.launch { data.setCornerMessage(enabled) }
     fun setIncludePersonalLists(include: Boolean) = viewModelScope.launch { data.setIncludePersonalLists(include) }
+    fun setFollowOtherServices(follow: Boolean) = viewModelScope.launch { data.setFollowOtherServices(follow) }
+    suspend fun librarySource(): TrackingProviderId? = data.librarySource()
     fun setComingUpRow(enabled: Boolean) = viewModelScope.launch { data.setComingUpRow(enabled) }
     fun unhide(titleKey: String) = viewModelScope.launch { data.setHidden(titleKey, hidden = false, name = null) }
+    fun unhideFromComingUp(titleKey: String) = viewModelScope.launch { data.setHiddenFromComingUp(titleKey, hidden = false) }
+    fun unhideAllFromComingUp() = viewModelScope.launch { data.unhideAllFromComingUp() }
 
     suspend fun zoneOptions(locale: Locale, regionNames: Map<String, String>): List<CalendarZoneOption> =
         withContext(Dispatchers.Default) {
             calendarZoneOptions(data.now(), androidExemplarCity(locale)) { regionNames[it] ?: it }
         }
+}
+
+@Composable
+internal fun calendarComingUpRowOn(viewModel: CalendarSettingsViewModel = hiltViewModel()): Boolean {
+    val settings by viewModel.settings.collectAsState()
+    return settings?.comingUpRow == true
 }
 
 /** Lives in Layout > Home content with the other Home rows. */
@@ -105,6 +118,76 @@ internal fun CalendarComingUpRowSetting(viewModel: CalendarSettingsViewModel = h
         checked = current.comingUpRow,
         onToggle = { viewModel.setComingUpRow(!current.comingUpRow) }
     )
+    if (!current.comingUpRow) return
+    var open by remember { mutableStateOf(false) }
+    val hiddenCount = current.comingUpHiddenKeys.size
+    SettingsActionRow(
+        title = stringResource(R.string.calendar_coming_up_hidden),
+        subtitle = stringResource(R.string.calendar_coming_up_hidden_sub),
+        value = if (hiddenCount == 0) stringResource(R.string.action_none)
+        else pluralStringResource(R.plurals.calendar_setting_hidden_value, hiddenCount, hiddenCount),
+        onClick = { open = true }
+    )
+    if (open) {
+        ComingUpHiddenDialog(
+            settings = current,
+            onUnhide = { key ->
+                viewModel.unhideFromComingUp(key)
+                if (hiddenCount <= 1) open = false
+            },
+            onUnhideAll = {
+                viewModel.unhideAllFromComingUp()
+                open = false
+            },
+            onDismiss = { open = false }
+        )
+    }
+}
+
+@Composable
+private fun ComingUpHiddenDialog(
+    settings: CalendarSettings,
+    onUnhide: (String) -> Unit,
+    onUnhideAll: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val first = remember { FocusRequester() }
+    val names = settings.comingUpHiddenNames
+    val keys = settings.comingUpHiddenKeys.sortedBy { (names[it] ?: it).lowercase() }
+    LaunchedEffect(keys.isEmpty()) { if (keys.isNotEmpty()) first.requestFocusAfterFrames() }
+    NuvioDialog(
+        onDismiss = onDismiss,
+        title = stringResource(R.string.calendar_coming_up_hidden),
+        subtitle = stringResource(R.string.calendar_coming_up_hidden_dialog_subtitle)
+    ) {
+        if (keys.isEmpty()) {
+            Text(
+                text = stringResource(R.string.calendar_hidden_none),
+                style = MaterialTheme.typography.bodyMedium,
+                color = NuvioTheme.colors.TextSecondary
+            )
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(vertical = NuvioTheme.spacing.sm),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)
+            ) {
+                itemsIndexed(keys, key = { _, key -> key }) { index, key ->
+                    PanelActionRow(
+                        label = names[key] ?: key,
+                        onClick = { onUnhide(key) },
+                        focusRequester = if (index == 0) first else null
+                    )
+                }
+            }
+            if (keys.size > 1) {
+                PanelActionRow(
+                    label = stringResource(R.string.calendar_coming_up_unhide_all),
+                    onClick = onUnhideAll
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -149,6 +232,14 @@ internal fun LayoutCalendarSection(viewModel: CalendarSettingsViewModel = hiltVi
         subtitle = stringResource(R.string.calendar_setting_lists_sub),
         checked = current.includePersonalLists,
         onToggle = { viewModel.setIncludePersonalLists(!current.includePersonalLists) }
+    )
+    val librarySource by produceState<TrackingProviderId?>(null, viewModel) { value = viewModel.librarySource() }
+    SettingsToggleRow(
+        title = stringResource(R.string.calendar_setting_other_services),
+        subtitle = librarySource?.let { stringResource(R.string.calendar_setting_other_services_from, calendarServiceName(it)) }
+            ?: stringResource(R.string.calendar_setting_other_services_nuvio),
+        checked = current.followOtherServices,
+        onToggle = { viewModel.setFollowOtherServices(!current.followOtherServices) }
     )
     val hiddenCount = current.hiddenTitleKeys.size
     SettingsActionRow(
@@ -251,6 +342,7 @@ private fun CalendarHiddenDialog(
             )
         } else {
             LazyColumn(
+                contentPadding = PaddingValues(vertical = NuvioTheme.spacing.sm),
                 modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
                 verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)
             ) {
@@ -278,3 +370,11 @@ private fun calendarZoneRegionNames(): Map<String, String> = mapOf(
     "Indian" to stringResource(R.string.calendar_zone_region_indian),
     "Pacific" to stringResource(R.string.calendar_zone_region_pacific)
 )
+
+private fun calendarServiceName(provider: TrackingProviderId): String = when (provider) {
+    TrackingProviderId.TRAKT -> "Trakt"
+    TrackingProviderId.SIMKL -> "Simkl"
+    TrackingProviderId.MDBLIST -> "MDBList"
+    TrackingProviderId.FLOPPY -> "Floppy"
+    TrackingProviderId.WETRAKR -> "WeTrakr"
+}

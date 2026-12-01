@@ -8,8 +8,10 @@ import com.nuvio.tv.core.auth.diagnostics.AuthDiagnosticsSession
 import com.nuvio.tv.core.auth.diagnostics.authDiagnosticFilteredBody
 import com.nuvio.tv.core.logging.bodySnippetForLog
 import com.nuvio.tv.core.logging.diagnosticSummary
+import com.nuvio.tv.core.logging.forLog
 import com.nuvio.tv.core.logging.rawForLog
 import com.nuvio.tv.core.logging.urlForLog
+import com.nuvio.tv.core.util.findCause
 import com.nuvio.tv.data.local.AuthSessionNoticeDataStore
 import com.nuvio.tv.data.remote.supabase.DeviceLoginStartResult
 import com.nuvio.tv.data.remote.supabase.TvLoginExchangeResult
@@ -60,7 +62,9 @@ private const val TAG = "AuthManager"
 private const val AUTH_ENDPOINT_SIGNUP = "/auth/v1/signup"
 private const val AUTH_ENDPOINT_PASSWORD = "/auth/v1/token?grant_type=password"
 private const val AUTH_ENDPOINT_REFRESH = "/auth/v1/token?grant_type=refresh_token"
-private const val AUTH_ENDPOINT_START_DEVICE_LOGIN = "/rest/v1/rpc/start_device_login_session"
+private const val AUTH_ENDPOINT_SETTINGS = "/auth/v1/settings"
+private const val SERVER_STATUS_TIMEOUT_SECONDS = 6L
+private const val AUTH_ENDPOINT_START_DEVICE_LOGIN ="/rest/v1/rpc/start_device_login_session"
 private const val AUTH_ENDPOINT_START_TV_LOGIN = "/rest/v1/rpc/start_tv_login_session"
 private const val AUTH_ENDPOINT_POLL_TV_LOGIN = "/rest/v1/rpc/poll_tv_login_session"
 private const val AUTH_ENDPOINT_EXCHANGE_TV_LOGIN = "/functions/v1/tv-logins-exchange"
@@ -87,7 +91,8 @@ class AuthManager @Inject constructor(
     private val authSessionNoticeDataStore: AuthSessionNoticeDataStore,
     private val accountLocalDataResetService: AccountLocalDataResetService,
     private val authDiagnosticReportRepository: AuthDiagnosticReportRepository,
-    private val serverConfiguration: ServerConfiguration
+    private val serverConfiguration: ServerConfiguration,
+    private val signOutSafetyCopy: dagger.Lazy<SignOutSafetyCopy>
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true }
@@ -143,8 +148,11 @@ class AuthManager @Inject constructor(
                                     Log.d(TAG, "Skipping authentication publication for a superseded user")
                                     return@collect
                                 }
+                                if (authSessionNoticeDataStore.keptDataBelongsToAnotherAccount(user.id)) {
+                                    accountLocalDataResetService.clearAfterSignOut()
+                                }
                                 _authState.value = AuthState.FullAccount(userId = user.id, email = user.email!!)
-                                authSessionNoticeDataStore.markNuvioAuthenticated()
+                                authSessionNoticeDataStore.markNuvioAuthenticated(user.id)
                                 finishStartupAuthDiagnostics("success", "authenticated_session_validated")
                             }
                         } else {
@@ -273,6 +281,11 @@ class AuthManager @Inject constructor(
             else -> null
         }
 
+    fun hasLiveSession(): Boolean {
+        val userId = currentUserId ?: return false
+        return auth.currentUserOrNull()?.id == userId
+    }
+
     /**
      * Returns the effective user ID for data operations.
      * For sync-linked devices, this returns the sync owner's user ID.
@@ -315,20 +328,20 @@ class AuthManager @Inject constructor(
                 } catch (retryError: Exception) {
                     if (!isCurrentUser()) return null
                     if (fallbackToOwnIdOnFailure) {
-                        Log.e(TAG, "Failed to get effective user ID after refresh; falling back to own ID", retryError)
+                        Log.e(TAG, "Failed to get effective user ID after refresh; falling back to own ID", retryError.forLog())
                         userId
                     } else {
-                        Log.e(TAG, "Failed to get effective user ID after refresh", retryError)
+                        Log.e(TAG, "Failed to get effective user ID after refresh", retryError.forLog())
                         null
                     }
                 }
             }
 
             if (fallbackToOwnIdOnFailure) {
-                Log.e(TAG, "Failed to get effective user ID, falling back to own ID", e)
+                Log.e(TAG, "Failed to get effective user ID, falling back to own ID", e.forLog())
                 userId
             } else {
-                Log.e(TAG, "Failed to get effective user ID", e)
+                Log.e(TAG, "Failed to get effective user ID", e.forLog())
                 null
             }
         }
@@ -359,7 +372,7 @@ class AuthManager @Inject constructor(
             diagnostics.finishSuccess("signup_completed")
             Result.success(Unit)
         } catch (e: Exception) {
-            Log.e(TAG, "Sign up failed", e)
+            Log.e(TAG, "Sign up failed", e.forLog())
             diagnostics.finishFailure("signup_failed", AUTH_ENDPOINT_SIGNUP, e.authHttpStatus(), e)
             Result.failure(e)
         }
@@ -389,7 +402,7 @@ class AuthManager @Inject constructor(
             diagnostics.finishSuccess("password_login_completed")
             Result.success(Unit)
         } catch (e: Exception) {
-            Log.e(TAG, "Sign in failed", e)
+            Log.e(TAG, "Sign in failed", e.forLog())
             diagnostics.finishFailure("password_login_failed", AUTH_ENDPOINT_PASSWORD, e.authHttpStatus(), e)
             Result.failure(e)
         }
@@ -405,12 +418,23 @@ class AuthManager @Inject constructor(
         try {
             auth.signOut()
         } catch (e: Exception) {
-            Log.e(TAG, "Sign out failed", e)
+            Log.e(TAG, "Sign out failed", e.forLog())
         }
         cachedEffectiveUserId = null
         cachedEffectiveUserSourceUserId = null
         _authState.value = AuthState.SignedOut
         accountLocalDataResetService.clearAfterSignOut()
+    }
+
+    suspend fun continueWithoutAccount() {
+        val hadSession = auth.currentSessionOrNull() != null || _authState.value is AuthState.FullAccount
+        if (hadSession) {
+            signOut()
+            return
+        }
+        sessionValidator.reset()
+        authSessionNoticeDataStore.markNuvioExplicitLogout(keepDataOwner = true)
+        _authState.value = AuthState.SignedOut
     }
 
     suspend fun prepareForServerSwitch(): Result<Unit> {
@@ -435,9 +459,41 @@ class AuthManager @Inject constructor(
         sessionValidator.reset()
         cachedEffectiveUserId = null
         cachedEffectiveUserSourceUserId = null
+        val hadAccount = authSessionNoticeDataStore.markUnexpectedNuvioLogoutIfNeeded()
+        var clearBox = hadAccount && shouldClearBoxAfterUnexpectedSignOut(serverStatusForApp())
+        if (clearBox) {
+            try {
+                signOutSafetyCopy.get().save()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                Log.w(TAG, "Could not save a copy before clearing the box; keeping what is on it", error.forLog())
+                clearBox = false
+            }
+        }
         _authState.value = AuthState.SignedOut
-        if (authSessionNoticeDataStore.markUnexpectedNuvioLogoutIfNeeded()) {
+        if (clearBox) {
             accountLocalDataResetService.clearAfterSignOut()
+        } else if (hadAccount) {
+            Log.w(TAG, "Signed out; keeping what is on the box")
+            authSessionNoticeDataStore.markDataKeptForLastAccount()
+        }
+    }
+
+    /** The status the server gives the app itself, with no account involved. Null when it cannot be reached. */
+    private suspend fun serverStatusForApp(): Int? = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url(supabaseUrl(AUTH_ENDPOINT_SETTINGS))
+            .headers(Headers.Builder().apply { supabaseHeaders().forEach { (name, value) -> add(name, value) } }.build())
+            .get()
+            .build()
+        val client = authHttpClient.newBuilder()
+            .callTimeout(SERVER_STATUS_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        try {
+            client.newCall(request).execute().use { it.code }
+        } catch (error: IOException) {
+            null
         }
     }
 
@@ -446,14 +502,14 @@ class AuthManager @Inject constructor(
         val refreshToken = auth.currentSessionOrNull()?.refreshToken?.takeIf { it.isNotBlank() }
             ?: run {
                 Log.w(TAG, "JWT expired but no refresh token available; cannot refresh session")
-                clearInvalidRemoteSession(error)
                 return false
             }
         val outcome = refreshCurrentSessionSerialized(
             observedRefreshToken = refreshToken,
             reason = "JWT expired"
         )
-        if (outcome.result == SessionRefreshResult.INVALID_SESSION) {
+        // Only a refusal from the server ends the session; a session the library is not holding right now is kept.
+        if (outcome.result == SessionRefreshResult.INVALID_SESSION && outcome.error != null) {
             clearInvalidRemoteSession(outcome.error)
         }
         return outcome.result == SessionRefreshResult.REFRESHED
@@ -480,13 +536,13 @@ class AuthManager @Inject constructor(
                 }
                 AuthSessionValidationResult.INVALID_SESSION -> {
                     outcome.error?.let { error ->
-                        Log.w(TAG, "Supabase session is no longer active; clearing local authentication", error)
+                        Log.w(TAG, "Supabase session is no longer active; clearing local authentication", error.forLog())
                     }
                     clearInvalidRemoteSession(outcome.error)
                     false
                 }
                 AuthSessionValidationResult.TRANSIENT_FAILURE -> {
-                    Log.w(TAG, "Unable to validate Supabase session; keeping cached authentication", outcome.error)
+                    Log.w(TAG, "Unable to validate Supabase session; keeping cached authentication", outcome.error?.forLog())
                     true
                 }
             }
@@ -500,7 +556,7 @@ class AuthManager @Inject constructor(
             throw cancellation
         } catch (clearError: Throwable) {
             if (error != null) clearError.addSuppressed(error)
-            Log.w(TAG, "Failed to clear invalid Supabase session", clearError)
+            Log.w(TAG, "Failed to clear invalid Supabase session", clearError.forLog())
         }
         handleUnexpectedSignedOut()
     }
@@ -560,9 +616,9 @@ class AuthManager @Inject constructor(
                 )
             }
             if (result == SessionRefreshResult.INVALID_SESSION) {
-                Log.e(TAG, "Supabase session refresh failed with invalid session", refreshError)
+                Log.e(TAG, "Supabase session refresh failed with invalid session", refreshError.forLog())
             } else {
-                Log.w(TAG, "Supabase session refresh failed transiently", refreshError)
+                Log.w(TAG, "Supabase session refresh failed transiently", refreshError.forLog())
             }
             SessionRefreshOutcome(result, refreshError)
         }
@@ -604,7 +660,7 @@ class AuthManager @Inject constructor(
             val missingV2 = message.contains("could not find the function") &&
                 message.contains("start_device_login_session")
             if (!missingV2) {
-                Log.e(TAG, "$trace startDeviceLoginSession failed elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs} error=${error.diagnosticSummary()}", error)
+                Log.e(TAG, "$trace startDeviceLoginSession failed elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs} error=${error.diagnosticSummary()}", error.forLog())
                 return Result.failure(error)
             }
 
@@ -669,12 +725,12 @@ class AuthManager @Inject constructor(
                     Log.d(TAG, "$trace startTvLoginSession legacy retry ok elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs} code=${result.code.rawForLog()} url=${result.webUrl.urlForLog()} urlLength=${result.webUrl.length} expiresAt=${result.expiresAt} pollInterval=${result.pollIntervalSeconds}")
                     Result.success(result)
                 } catch (retryError: Exception) {
-                    Log.e(TAG, "$trace startTvLoginSession legacy retry failed elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs} error=${retryError.diagnosticSummary()}", retryError)
+                    Log.e(TAG, "$trace startTvLoginSession legacy retry failed elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs} error=${retryError.diagnosticSummary()}", retryError.forLog())
                     Result.failure(retryError)
                 }
             }
 
-            Log.e(TAG, "$trace startTvLoginSession failed elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs} error=${e.diagnosticSummary()}", e)
+            Log.e(TAG, "$trace startTvLoginSession failed elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs} error=${e.diagnosticSummary()}", e.forLog())
             Result.failure(e)
         }
     }
@@ -735,7 +791,7 @@ class AuthManager @Inject constructor(
             Log.d(TAG, "$trace pollTvLoginSession ok attempt=${attempt ?: "-"} rows=${results.size} status=${result.status} expiresAt=${result.expiresAt ?: "-"} pollInterval=${result.pollIntervalSeconds ?: "-"} elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs}")
             Result.success(result)
         } catch (e: Exception) {
-            Log.e(TAG, "$trace pollTvLoginSession failed attempt=${attempt ?: "-"} elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs} error=${e.diagnosticSummary()}", e)
+            Log.e(TAG, "$trace pollTvLoginSession failed attempt=${attempt ?: "-"} elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs} error=${e.diagnosticSummary()}", e.forLog())
             Result.failure(e)
         }
     }
@@ -768,7 +824,7 @@ class AuthManager @Inject constructor(
             Log.d(TAG, "$trace exchangeTvLoginSession imported auth token elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs}")
             Result.success(Unit)
         } catch (e: Exception) {
-            Log.e(TAG, "$trace exchangeTvLoginSession failed elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs} error=${e.diagnosticSummary()}", e)
+            Log.e(TAG, "$trace exchangeTvLoginSession failed elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs} error=${e.diagnosticSummary()}", e.forLog())
             Result.failure(e)
         }
     }
@@ -876,7 +932,7 @@ class AuthManager @Inject constructor(
             }
         } catch (e: Exception) {
             diagnostics?.recordException(endpoint, e)
-            Log.e(TAG, "auth request #$requestId attempt=$attempt endpoint=$endpoint failed elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs} error=${e.diagnosticSummary()}", e)
+            Log.e(TAG, "auth request #$requestId attempt=$attempt endpoint=$endpoint failed elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs} error=${e.diagnosticSummary()}", e.forLog())
             throw e
         }
     }
@@ -1010,15 +1066,6 @@ private fun Throwable.shouldRetryWithAuthFallback(): Boolean {
 
 private inline fun <reified T : Throwable> Throwable.hasCause(): Boolean =
     findCause<T>() != null
-
-private inline fun <reified T : Throwable> Throwable.findCause(): T? {
-    var current: Throwable? = this
-    while (current != null) {
-        if (current is T) return current
-        current = current.cause
-    }
-    return null
-}
 
 private fun Throwable.causeMessages(): String {
     val messages = mutableListOf<String>()

@@ -6,6 +6,14 @@
     <string name="calendar_title">Kalendar</string>
     <string name="calendar_view_list">Lista</string>
     <string name="calendar_view_month">Mesec</string>
+    <string name="calendar_view_week">Nedelja</string>
+    <string name="calendar_filter_all">Sve</string>
+    <string name="calendar_filter_shows">Serije</string>
+    <string name="calendar_filter_films">Filmovi</string>
+    <string name="calendar_week_empty">Ništa ove nedelje</string>
+    <string name="calendar_cd_week_previous">Prethodna nedelja</string>
+    <string name="calendar_cd_week_next">Sledeća nedelja</string>
+    <string name="calendar_next_from">Sledeće iz: %1$s</string>
     <string name="calendar_times_in">Vremenska zona: %1$s</string>
     <string name="calendar_zone_with_city">%1$s (%2$s)</string>
     <string name="calendar_credit">Raspored epizoda: TVmaze</string>
@@ -18,6 +26,7 @@
     <string name="calendar_section_no_date">Još bez datuma</string>
     <string name="calendar_section_no_date_hint">Obnovljena ili u produkciji</string>
     <string name="calendar_episode_code">S%1$d E%2$d</string>
+    <string name="calendar_episode_range">S%1$d E%2$d–E%3$d</string>
     <string name="calendar_line_join">%1$s · %2$s</string>
     <string name="calendar_film_cinema">U bioskopima</string>
     <string name="calendar_film_digital">Striming i digitalno izdanje</string>
@@ -25,6 +34,8 @@
     <string name="calendar_show_in_production">U produkciji</string>
     <string name="calendar_show_next_unknown">Sledeća epizoda još nema datum</string>
     <string name="calendar_time_not_announced">Vreme nije najavljeno</string>
+    <string name="calendar_streaming">Striming</string>
+    <string name="calendar_time_about">Oko %1$s</string>
     <string name="calendar_unknown_title">Neimenovano</string>
     <string name="calendar_label_new_show">Nova serija</string>
     <string name="calendar_label_season_premiere">Premijera sezone</string>
@@ -90,6 +101,9 @@
     <string name="calendar_setting_corner_sub">Kratka poruka u uglu kada serija sa uključenim zvoncem dobije novu epizodu</string>
     <string name="calendar_setting_lists">Uključi moje liste</string>
     <string name="calendar_setting_lists_sub">Prati i naslove iz vaših Trakt i MDBList lista. Duge liste pretrpavaju Kalendar.</string>
+    <string name="calendar_setting_other_services">Prati i moje ostale servise</string>
+    <string name="calendar_setting_other_services_from">Vaša biblioteka dolazi iz %1$s i vaše Nuvio biblioteke. Uključite da pratite i Trakt, Simkl i MDBList.</string>
+    <string name="calendar_setting_other_services_nuvio">Vaša biblioteka dolazi iz vaše Nuvio biblioteke. Uključite da pratite i Trakt, Simkl i MDBList.</string>
     <string name="calendar_setting_hidden">Sakrivene serije</string>
     <string name="calendar_setting_hidden_sub">Naslovi koje ste sakrili iz Kalendara. Izaberite jedan da se ponovo prikaže.</string>
     <plurals name="calendar_setting_hidden_value">
@@ -103,9 +117,15 @@
     <string name="calendar_setting_coming_up">Red „Uskoro stiže“</string>
     <string name="calendar_setting_coming_up_sub">Red posle „Nastavi gledanje“ sa novim i predstojećim epizodama i filmovima iz Kalendara</string>
     <string name="calendar_coming_up_title">Uskoro stiže</string>
+    <string name="calendar_coming_up_takes_upcoming">Dok je red „Uskoro stiže“ u Kalendaru uključen, ove epizode se prikazuju u njemu.</string>
     <string name="calendar_coming_up_new">Novo</string>
     <string name="calendar_coming_up_today_at">Danas u %1$s</string>
     <string name="calendar_coming_up_tonight_at">Večeras u %1$s</string>
+    <string name="calendar_coming_up_hide">Sakrij iz reda „Uskoro stiže“</string>
+    <string name="calendar_coming_up_hidden">Sakriveno iz reda „Uskoro stiže“</string>
+    <string name="calendar_coming_up_hidden_sub">Serije koje ste sakrili iz reda „Uskoro stiže“. Ostaju u Kalendaru i Biblioteci.</string>
+    <string name="calendar_coming_up_hidden_dialog_subtitle">Izaberite seriju da se vrati u „Uskoro stiže“</string>
+    <string name="calendar_coming_up_unhide_all">Prikaži sve</string>
     <string name="calendar_reminder_title_one">Nova epizoda</string>
     <string name="calendar_reminder_title_one_film">Novi film</string>
     <string name="calendar_reminder_title_one_release">Novo izdanje</string>

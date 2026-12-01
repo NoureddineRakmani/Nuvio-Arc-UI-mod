@@ -1,11 +1,15 @@
 package com.nuvio.tv.core.sync
 
+import com.nuvio.tv.core.report.ReportBusy
 import android.os.SystemClock
 import android.util.Log
 import com.nuvio.tv.core.auth.AuthManager
+import com.nuvio.tv.core.logging.forLog
+import com.nuvio.tv.core.player.PlayerSessionTracker
 import com.nuvio.tv.core.plugin.PluginManager
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.data.local.StartupSyncPreferences
+import com.nuvio.tv.data.local.effectivePluginProfileId
 import com.nuvio.tv.data.local.WatchProgressPreferences
 import com.nuvio.tv.data.repository.AddonRepositoryImpl
 import com.nuvio.tv.data.repository.LibraryRepositoryImpl
@@ -21,12 +25,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.coroutineContext
 
 private const val TAG = "StartupSyncService"
 private const val FORCE_RESYNC_MIN_INTERVAL_MS = 30_000L
@@ -60,7 +66,7 @@ class StartupSyncService @Inject constructor(
     private val profileSettingsSyncService: ProfileSettingsSyncService,
     private val providerCredentialSyncService: ProviderCredentialSyncService,
     private val profileSyncService: ProfileSyncService,
-    private val pluginManager: PluginManager,
+    private val pluginManager: dagger.Lazy<PluginManager>,
     private val addonRepository: AddonRepositoryImpl,
     private val watchProgressRepository: WatchProgressRepositoryImpl,
     private val libraryRepository: LibraryRepositoryImpl,
@@ -73,6 +79,19 @@ class StartupSyncService @Inject constructor(
     private var startupPullJob: Job? = null
     private var activityPullJob: Job? = null
     private var periodicSurfacePullJob: Job? = null
+    private val pluginSyncGenerationLock = Any()
+    private var pluginSyncGeneration = 0
+    private val pluginSyncScheduler = PluginSyncScheduler(
+        scope = scope,
+        onReplace = {
+            synchronized(pluginSyncGenerationLock) { pluginSyncGeneration++ }
+        },
+        currentGeneration = {
+            synchronized(pluginSyncGenerationLock) { pluginSyncGeneration }
+        }
+    ) { profileId, generation ->
+        pullPlugins(profileId, generation)
+    }
     private var lastPulledKey: String? = null
     private var lastPulledIncludedProfileSettings: Boolean = false
     private var lastPulledAtMs: Long = 0L
@@ -91,6 +110,7 @@ class StartupSyncService @Inject constructor(
             authManager.authState.collect { state ->
                 when (state) {
                     is AuthState.FullAccount -> {
+                        profileManager.activeProfileReady.first { it }
                         val force = forceSyncRequested
                         val includeProfileSettings = if (force) forceSyncIncludesProfileSettings else true
                         val started = scheduleStartupPull(
@@ -107,6 +127,7 @@ class StartupSyncService @Inject constructor(
                         activityPullJob = null
                         periodicSurfacePullJob?.cancel()
                         periodicSurfacePullJob = null
+                        pluginSyncScheduler.cancel()
                         lastPulledKey = null
                         lastPulledIncludedProfileSettings = false
                         lastPulledAtMs = 0L
@@ -161,6 +182,15 @@ class StartupSyncService @Inject constructor(
         )
     }
 
+    /** In-app navigation never resumes the activity, so it asks for the same throttled pull. */
+    fun requestNavigationSync() {
+        scheduleActivityPull(
+            reason = "navigation",
+            delayMs = FOREGROUND_ACTIVITY_PULL_DELAY_MS,
+            minIntervalMs = FOREGROUND_ACTIVITY_PULL_MIN_INTERVAL_MS
+        )
+    }
+
     private val _manualAddonRefreshes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     /** Emits after a manual addon refresh, so screens holding catalogs can re-request them. */
@@ -183,7 +213,7 @@ class StartupSyncService @Inject constructor(
 
                 Log.d(TAG, "Manual addon sync pulled ${remoteAddonUrls.size} addons for profile $profileId")
             } catch (e: Exception) {
-                Log.e(TAG, "Manual addon sync failed for profile $profileId", e)
+                Log.e(TAG, "Manual addon sync failed for profile $profileId", e.forLog())
             } finally {
                 addonRepository.isSyncingFromRemote = false
                 // The user asked for a refresh, so let screens holding catalogs re-request them
@@ -204,7 +234,7 @@ class StartupSyncService @Inject constructor(
             Log.i(TAG, "Realtime surface pull requested profile=$profileId surface=$surface")
             when (surface) {
                 "addons" -> pullRealtimeAddons(profileId)
-                "plugins" -> pullRealtimePlugins(profileId)
+                "plugins" -> enqueuePluginSync()
                 "library" -> pullNuvioLibrary(profileId)
                 "watch_progress" -> {
                     syncWatchProgressDelta(
@@ -226,7 +256,7 @@ class StartupSyncService @Inject constructor(
                             Log.d(TAG, "Realtime profile settings pull completed profile=$profileId applied=$applied")
                         }
                         .onFailure { error ->
-                            Log.e(TAG, "Realtime profile settings pull failed profile=$profileId", error)
+                            Log.e(TAG, "Realtime profile settings pull failed profile=$profileId", error.forLog())
                         }
                 }
                 "provider_credentials" -> {
@@ -235,7 +265,7 @@ class StartupSyncService @Inject constructor(
                             Log.d(TAG, "Realtime provider credential pull completed profile=$profileId applied=$applied")
                         }
                         .onFailure { error ->
-                            Log.e(TAG, "Realtime provider credential pull failed profile=$profileId", error)
+                            Log.e(TAG, "Realtime provider credential pull failed profile=$profileId", error.forLog())
                         }
                 }
                 "collections" -> {
@@ -244,7 +274,7 @@ class StartupSyncService @Inject constructor(
                             Log.d(TAG, "Realtime collections pull completed profile=$profileId applied=$applied")
                         }
                         .onFailure { error ->
-                            Log.e(TAG, "Realtime collections pull failed profile=$profileId", error)
+                            Log.e(TAG, "Realtime collections pull failed profile=$profileId", error.forLog())
                         }
                 }
                 "home_catalog_settings" -> {
@@ -253,7 +283,7 @@ class StartupSyncService @Inject constructor(
                             Log.d(TAG, "Realtime home catalog settings pull completed profile=$profileId applied=$applied")
                         }
                         .onFailure { error ->
-                            Log.e(TAG, "Realtime home catalog settings pull failed profile=$profileId", error)
+                            Log.e(TAG, "Realtime home catalog settings pull failed profile=$profileId", error.forLog())
                         }
                 }
                 "profiles" -> {
@@ -262,7 +292,7 @@ class StartupSyncService @Inject constructor(
                             Log.d(TAG, "Realtime profiles pull completed count=${profiles.size}")
                         }
                         .onFailure { error ->
-                            Log.e(TAG, "Realtime profiles pull failed", error)
+                            Log.e(TAG, "Realtime profiles pull failed", error.forLog())
                         }
                 }
                 else -> Log.w(TAG, "Unknown realtime sync surface=$surface profile=$profileId")
@@ -283,14 +313,18 @@ class StartupSyncService @Inject constructor(
 
         activityPullJob = scope.launch {
             if (delayMs > 0L) delay(delayMs)
+            // A pull due in the first minute of playback waits for it to settle in.
+            PlayerSessionTracker.settled.first { it }
             val currentState = authManager.authState.value as? AuthState.FullAccount ?: return@launch
             if (pullKey(currentState.userId) != key || startupPullJob?.isActive == true) return@launch
             val profileId = profileManager.activeProfileId.value
             Log.d(TAG, "Activity sync started profile=$profileId reason=$reason")
-            val succeeded = coroutineScope {
-                val watchState = async { pullPeriodicWatchState() }
-                val library = async { pullPeriodicLibrary() }
-                watchState.await() && library.await()
+            val succeeded = ReportBusy.during(ReportBusy.SYNC) {
+                coroutineScope {
+                    val watchState = async { pullPeriodicWatchState() }
+                    val library = async { pullPeriodicLibrary() }
+                    watchState.await() && library.await()
+                }
             }
             if (succeeded) {
                 activityPullFreshness = SurfacePullFreshness(
@@ -380,11 +414,13 @@ class StartupSyncService @Inject constructor(
             val maxAttempts = 3
             var syncCompleted = false
             for (attempt in 1..maxAttempts) {
-                val result = pullRemoteData(
-                    userId = userId,
-                    force = force,
-                    includeProfileSettings = includeProfileSettings
-                )
+                val result = ReportBusy.during(ReportBusy.SYNC) {
+                    pullRemoteData(
+                        userId = userId,
+                        force = force,
+                        includeProfileSettings = includeProfileSettings
+                    )
+                }
                 if (result.isSuccess) {
                     lastPulledKey = key
                     lastPulledIncludedProfileSettings = includeProfileSettings
@@ -397,7 +433,7 @@ class StartupSyncService @Inject constructor(
                     break
                 }
 
-                Log.w(TAG, "Startup sync attempt $attempt failed for key=$key", result.exceptionOrNull())
+                Log.w(TAG, "Startup sync attempt $attempt failed for key=$key", result.exceptionOrNull()?.forLog())
                 if (attempt < maxAttempts) {
                     delay(3000)
                 }
@@ -420,6 +456,7 @@ class StartupSyncService @Inject constructor(
                     )
                 }
             }
+            if (isActive) enqueuePluginSync()
         }
         return true
     }
@@ -432,9 +469,9 @@ class StartupSyncService @Inject constructor(
         try {
             val profileId = profileManager.activeProfileId.value
             val syncState = startupSyncPreferences.getState(profileId)
+            // Decided from the saved state, so a cold start within FULL_STARTUP_PULL_TTL_MS of the last full pull
+            // reads only what changed; the full pull still runs once that time has passed.
             val canUseWarmSync = !force &&
-                lastPulledKey == pullKey(userId) &&
-                lastPulledAtMs > 0L &&
                 syncState.lastFullPullUserId == userId &&
                 syncState.lastFullPullAtMs > 0L &&
                 System.currentTimeMillis() - syncState.lastFullPullAtMs < FULL_STARTUP_PULL_TTL_MS &&
@@ -449,25 +486,27 @@ class StartupSyncService @Inject constructor(
             }
 
             Log.d(TAG, "Pulling remote data for profile $profileId")
-            pullBroadRemoteData(profileId, includeProfileSettings)
-
-            val shouldUseSupabaseWatchProgressSync = watchProgressSyncService.shouldUseSupabaseWatchProgressSync(profileId)
-            Log.d(
-                TAG,
-                "Watch progress sync: shouldUseSupabaseWatchProgressSync=$shouldUseSupabaseWatchProgressSync"
-            )
-            if (shouldUseSupabaseWatchProgressSync) {
-                pullWatchedItemsSnapshot(profileId)
-                syncWatchProgressSnapshot(
-                    profileId = profileId,
-                    pushUnsynced = true,
-                    failureMessage = "Failed to sync watch progress, continuing"
+            pullBroadRemoteData(profileId, includeProfileSettings) {
+                val shouldUseSupabaseWatchProgressSync = watchProgressSyncService.shouldUseSupabaseWatchProgressSync(profileId)
+                Log.d(
+                    TAG,
+                    "Watch progress sync: shouldUseSupabaseWatchProgressSync=$shouldUseSupabaseWatchProgressSync"
                 )
-            } else {
-                libraryRepository.hasCompletedInitialPull = true
-                watchProgressRepository.hasCompletedInitialPull = true
-                watchProgressRepository.hasCompletedInitialWatchedItemsPull = true
-                Log.d(TAG, "Skipping Supabase watched items and watch progress for profile $profileId because a tracking provider is active")
+                if (shouldUseSupabaseWatchProgressSync) {
+                    // Watched items and progress live in separate stores, so they pull side by side.
+                    coroutineScope {
+                        launch { pullWatchedItemsSnapshot(profileId) }
+                        syncWatchProgressSnapshot(
+                            profileId = profileId,
+                            pushUnsynced = true,
+                            failureMessage = "Failed to sync watch progress, continuing"
+                        )
+                    }
+                } else {
+                    watchProgressRepository.hasCompletedInitialPull = true
+                    watchProgressRepository.hasCompletedInitialWatchedItemsPull = true
+                    Log.d(TAG, "Skipping Supabase watched items and watch progress for profile $profileId because a tracking provider is active")
+                }
             }
             startupSyncPreferences.markFullPull(
                 profileId = profileId,
@@ -476,11 +515,10 @@ class StartupSyncService @Inject constructor(
             )
             return Result.success(Unit)
         } catch (e: Exception) {
-            pluginManager.isSyncingFromRemote = false
             addonRepository.isSyncingFromRemote = false
             watchProgressRepository.isSyncingFromRemote = false
             libraryRepository.isSyncingFromRemote = false
-            Log.e(TAG, "Startup sync failed", e)
+            Log.e(TAG, "Startup sync failed", e.forLog())
             return Result.failure(e)
         }
     }
@@ -492,41 +530,40 @@ class StartupSyncService @Inject constructor(
     ): Result<Unit> {
         try {
             Log.d(TAG, "Running warm remote sync for profile $profileId")
-            pullBroadRemoteData(profileId, includeProfileSettings)
-            val shouldUseSupabaseWatchProgressSync = watchProgressSyncService.shouldUseSupabaseWatchProgressSync(profileId)
-            Log.d(
-                TAG,
-                "Warm watch progress sync: shouldUseSupabaseWatchProgressSync=$shouldUseSupabaseWatchProgressSync"
-            )
-            if (shouldUseSupabaseWatchProgressSync) {
-                pullWatchedItemsDelta(profileId)
-                syncWatchProgressDelta(
-                    profileId = profileId,
-                    pushUnsynced = true,
-                    failureMessage = "Failed to sync warm watch progress, continuing"
+            pullBroadRemoteData(profileId, includeProfileSettings) {
+                val shouldUseSupabaseWatchProgressSync = watchProgressSyncService.shouldUseSupabaseWatchProgressSync(profileId)
+                Log.d(
+                    TAG,
+                    "Warm watch progress sync: shouldUseSupabaseWatchProgressSync=$shouldUseSupabaseWatchProgressSync"
                 )
-            } else {
-                watchProgressRepository.hasCompletedInitialPull = true
-                watchProgressRepository.hasCompletedInitialWatchedItemsPull = true
-                Log.d(TAG, "Skipping warm Supabase watch progress sync for profile $profileId because a tracking provider is active")
+                if (shouldUseSupabaseWatchProgressSync) {
+                    coroutineScope {
+                        launch { pullWatchedItemsDelta(profileId) }
+                        syncWatchProgressDelta(
+                            profileId = profileId,
+                            pushUnsynced = true,
+                            failureMessage = "Failed to sync warm watch progress, continuing"
+                        )
+                    }
+                } else {
+                    watchProgressRepository.hasCompletedInitialPull = true
+                    watchProgressRepository.hasCompletedInitialWatchedItemsPull = true
+                    Log.d(TAG, "Skipping warm Supabase watch progress sync for profile $profileId because a tracking provider is active")
+                }
             }
-            startupSyncPreferences.markFullPull(
-                profileId = profileId,
-                userId = userId,
-                includeProfileSettings = includeProfileSettings
-            )
             return Result.success(Unit)
         } catch (e: Exception) {
             watchProgressRepository.isSyncingFromRemote = false
             libraryRepository.isSyncingFromRemote = false
-            Log.e(TAG, "Warm startup sync failed", e)
+            Log.e(TAG, "Warm startup sync failed", e.forLog())
             return Result.failure(e)
         }
     }
 
     private suspend fun pullBroadRemoteData(
         profileId: Int,
-        includeProfileSettings: Boolean
+        includeProfileSettings: Boolean,
+        pullWatchState: suspend () -> Unit
     ) {
         profileSyncService.pullFromRemote().getOrElse { throw it }
         Log.d(TAG, "Pulled profiles from remote")
@@ -537,7 +574,7 @@ class StartupSyncService @Inject constructor(
                     Log.d(TAG, "Profile settings blob pull completed for profile $profileId (applied=$applied)")
                 }
                 .onFailure { e ->
-                    Log.e(TAG, "Failed to pull profile settings blob, keeping local settings", e)
+                    Log.e(TAG, "Failed to pull profile settings blob, keeping local settings", e.forLog())
                 }
         }
 
@@ -546,7 +583,7 @@ class StartupSyncService @Inject constructor(
                 Log.d(TAG, "Provider credential sync completed for profile $profileId applied=$applied")
             }
             .onFailure { error ->
-                Log.e(TAG, "Failed to sync provider credentials, keeping local credentials", error)
+                Log.e(TAG, "Failed to sync provider credentials, keeping local credentials", error.forLog())
             }
 
         coroutineScope {
@@ -563,30 +600,13 @@ class StartupSyncService @Inject constructor(
                                 "upserts=${result.appliedUpserts} deletes=${result.appliedDeletes}"
                         )
                     } catch (e: Exception) {
-                        Log.e(TAG, "Failed to pull library, continuing with other syncs", e)
+                        Log.e(TAG, "Failed to pull library, continuing with other syncs", e.forLog())
                         libraryRepository.hasCompletedInitialPull = true
                     } finally {
                         libraryRepository.isSyncingFromRemote = false
                     }
                 } else {
                     libraryRepository.hasCompletedInitialPull = true
-                }
-            }
-
-            val pluginJob = async {
-                pluginManager.isSyncingFromRemote = true
-                try {
-                    val remotePlugins = pluginSyncService.getRemoteRepoUrls().getOrElse { throw it }
-                    pluginManager.reconcileWithRemoteRepoUrls(
-                        remotePlugins = remotePlugins,
-                        removeMissingLocal = true
-                    )
-                    Log.d(TAG, "Pulled ${remotePlugins.size} plugin repos from remote for profile $profileId")
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to pull plugins from remote, keeping local cache", e)
-                } finally {
-                    pluginManager.isSyncingFromRemote = false
-                    pluginManager.flushPendingSync()
                 }
             }
 
@@ -600,10 +620,18 @@ class StartupSyncService @Inject constructor(
                     )
                     Log.d(TAG, "Pulled ${remoteAddonUrls.size} addons from remote for profile $profileId")
                 } catch (e: Exception) {
-                    Log.e(TAG, "Failed to pull addons from remote, keeping local cache", e)
+                    Log.e(TAG, "Failed to pull addons from remote, keeping local cache", e.forLog())
                 } finally {
                     addonRepository.isSyncingFromRemote = false
                 }
+            }
+
+            // Watch state needs the provider credentials pulled above and the addon list,
+            // which Continue Watching resolves meta through. It does not wait for the
+            // library or catalog pulls.
+            val watchStateJob = async {
+                addonJob.await()
+                pullWatchState()
             }
 
             val collectionJob = async {
@@ -613,10 +641,10 @@ class StartupSyncService @Inject constructor(
                             Log.d(TAG, "Collections pull completed for profile $profileId (applied=$applied)")
                         }
                         .onFailure { e ->
-                            Log.e(TAG, "Failed to pull collections from remote, keeping local", e)
+                            Log.e(TAG, "Failed to pull collections from remote, keeping local", e.forLog())
                         }
                 } catch (e: Exception) {
-                    Log.e(TAG, "Failed to pull collections from remote", e)
+                    Log.e(TAG, "Failed to pull collections from remote", e.forLog())
                 }
             }
 
@@ -627,18 +655,63 @@ class StartupSyncService @Inject constructor(
                             Log.d(TAG, "Home catalog settings pull completed for profile $profileId (applied=$applied)")
                         }
                         .onFailure { e ->
-                            Log.e(TAG, "Failed to pull home catalog settings from remote, keeping local", e)
+                            Log.e(TAG, "Failed to pull home catalog settings from remote, keeping local", e.forLog())
                         }
                 } catch (e: Exception) {
-                    Log.e(TAG, "Failed to pull home catalog settings from remote", e)
+                    Log.e(TAG, "Failed to pull home catalog settings from remote", e.forLog())
                 }
             }
 
-            pluginJob.await()
             addonJob.await()
             collectionJob.await()
             homeCatalogJob.await()
             libraryJob.await()
+            watchStateJob.await()
+        }
+    }
+
+    /**
+     * Plugin reconcile downloads each repository before it returns, so it runs after the
+     * startup pull has already published addons and watch state. The same effective profile
+     * is pulled once more when a request arrives during the download. A different effective
+     * profile cancels that download and starts its own. Profiles that use primary plugins
+     * share profile 1.
+     */
+    private fun enqueuePluginSync() {
+        if (!authManager.isAuthenticated) return
+        val active = profileManager.activeProfile
+        val profileId = effectivePluginProfileId(
+            usesPrimaryPlugins = active?.usesPrimaryPlugins == true,
+            activeProfileId = profileManager.activeProfileId.value
+        )
+        pluginSyncScheduler.enqueue(profileId)
+    }
+
+    private suspend fun pullPlugins(profileId: Int, generation: Int) {
+        if (!authManager.isAuthenticated) return
+        pluginManager.get().discardPendingSync()
+        pluginManager.get().isSyncingFromRemote = true
+        try {
+            val remotePlugins = pluginSyncService.getRemoteRepoUrls().getOrElse { throw it }
+            pluginManager.get().reconcileWithRemoteRepoUrls(
+                remotePlugins = remotePlugins,
+                removeMissingLocal = true
+            )
+            Log.d(TAG, "Pulled ${remotePlugins.size} plugin repos from remote for profile $profileId")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to pull plugins from remote, keeping local cache", e.forLog())
+        } finally {
+            val ownsPull = synchronized(pluginSyncGenerationLock) { pluginSyncGeneration == generation }
+            if (ownsPull) {
+                pluginManager.get().isSyncingFromRemote = false
+                if (coroutineContext.isActive) {
+                    pluginManager.get().flushPendingSync()
+                } else {
+                    pluginManager.get().discardPendingSync()
+                }
+            }
         }
     }
 
@@ -662,27 +735,10 @@ class StartupSyncService @Inject constructor(
             true
         } catch (e: Exception) {
             libraryRepository.hasCompletedInitialPull = true
-            Log.e(TAG, "Periodic Nuvio library pull failed profile=$profileId", e)
+            Log.e(TAG, "Periodic Nuvio library pull failed profile=$profileId", e.forLog())
             false
         } finally {
             libraryRepository.isSyncingFromRemote = false
-        }
-    }
-
-    private suspend fun pullRealtimePlugins(profileId: Int) {
-        pluginManager.isSyncingFromRemote = true
-        try {
-            val remotePlugins = pluginSyncService.getRemoteRepoUrls().getOrElse { throw it }
-            pluginManager.reconcileWithRemoteRepoUrls(
-                remotePlugins = remotePlugins,
-                removeMissingLocal = true
-            )
-            Log.d(TAG, "Realtime plugins pull reconciled ${remotePlugins.size} repos for profile $profileId")
-        } catch (e: Exception) {
-            Log.e(TAG, "Realtime plugins pull failed profile=$profileId", e)
-        } finally {
-            pluginManager.isSyncingFromRemote = false
-            pluginManager.flushPendingSync()
         }
     }
 
@@ -696,7 +752,7 @@ class StartupSyncService @Inject constructor(
             )
             Log.d(TAG, "Realtime addons pull reconciled ${remoteAddonUrls.size} addons for profile $profileId")
         } catch (e: Exception) {
-            Log.e(TAG, "Realtime addons pull failed profile=$profileId", e)
+            Log.e(TAG, "Realtime addons pull failed profile=$profileId", e.forLog())
         } finally {
             addonRepository.isSyncingFromRemote = false
         }
@@ -720,7 +776,7 @@ class StartupSyncService @Inject constructor(
             }
             true
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to pull watched items, continuing with other syncs", e)
+            Log.e(TAG, "Failed to pull watched items, continuing with other syncs", e.forLog())
             false
         }
     }
@@ -739,7 +795,7 @@ class StartupSyncService @Inject constructor(
                 watchedItemsSyncService.pushToRemote(profileId)
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to pull watched items snapshot, continuing with other syncs", e)
+            Log.e(TAG, "Failed to pull watched items snapshot, continuing with other syncs", e.forLog())
         }
     }
 
@@ -809,7 +865,7 @@ class StartupSyncService @Inject constructor(
             }
             return Result.success(Unit)
         } catch (e: Exception) {
-            Log.e(TAG, failureMessage, e)
+            Log.e(TAG, failureMessage, e.forLog())
             return Result.failure(e)
         } finally {
             watchProgressRepository.isSyncingFromRemote = false

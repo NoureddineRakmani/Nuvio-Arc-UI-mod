@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.collection
 
+import com.nuvio.tv.data.mediaserver.ServerCatalog
 import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -38,6 +39,7 @@ import com.nuvio.tv.domain.model.mergeCatalogPage
 import com.nuvio.tv.domain.model.nextCatalogSkip
 import com.nuvio.tv.domain.model.skipStep
 import com.nuvio.tv.domain.model.supportsExtra
+import com.nuvio.tv.domain.model.isSeriesLikeType
 import com.nuvio.tv.domain.repository.AddonRepository
 import com.nuvio.tv.domain.repository.WatchProgressRepository
 import com.nuvio.tv.ui.screens.home.GridItem
@@ -64,6 +66,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.Instant
 import javax.inject.Inject
@@ -75,12 +78,15 @@ data class FolderDetailUiState(
     val homeLayout: HomeLayout = HomeLayout.MODERN,
     val homeImdbRatingsVisibility: HomeImdbRatingsVisibility = HomeImdbRatingsVisibility.SHOW_ALL,
     val posterLabelsEnabled: Boolean = true,
+    val modernPosterLabelsEnabled: Boolean = false,
     val catalogAddonNameEnabled: Boolean = true,
     val catalogTypeSuffixEnabled: Boolean = true,
     val hideUnreleasedContent: Boolean = false,
     val showFullReleaseDate: Boolean = true,
     val modernLandscapePostersEnabled: Boolean = false,
     val modernHeroFullScreenBackdropEnabled: Boolean = false,
+    val alwaysShowLandscapeClearlogo: Boolean = false,
+    val heroDescriptionAutoScrollEnabled: Boolean = false,
     val focusedPosterBackdropExpandEnabled: Boolean = false,
     val focusedPosterBackdropExpandDelaySeconds: Int = 3,
     val focusedPosterBackdropTrailerEnabled: Boolean = true,
@@ -116,6 +122,8 @@ data class FolderDetailGridFocusState(
     val hasSavedFocus: Boolean = false
 )
 
+private const val TRAILER_PREVIEW_DEBOUNCE_MS = 180L
+
 @HiltViewModel
 class FolderDetailViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
@@ -135,7 +143,10 @@ class FolderDetailViewModel @Inject constructor(
     private val trailerService: TrailerService,
     private val tmdbCollectionSourceResolver: TmdbCollectionSourceResolver,
     private val traktPublicListSourceResolver: TraktPublicListSourceResolver,
-    val posterOptions: com.nuvio.tv.ui.components.posteroptions.PosterOptionsController
+    private val serverCatalog: ServerCatalog,
+    val posterOptions: com.nuvio.tv.ui.components.posteroptions.PosterOptionsController,
+    private val builtInCatalogs: com.nuvio.tv.core.catalog.BuiltInCatalogs = com.nuvio.tv.core.catalog.BuiltInCatalogs.None,
+    private val scoutFolders: com.nuvio.tv.core.scout.ScoutFolderSupport? = null
 ) : ViewModel() {
 
     private val collectionId: String = savedStateHandle["collectionId"] ?: ""
@@ -216,9 +227,8 @@ class FolderDetailViewModel @Inject constructor(
                 allItems.forEach { item ->
                     val key = com.nuvio.tv.ui.screens.home.homeItemStatusKey(item.id, item.apiType)
                     val isWatched = when (item.apiType) {
-                        "movie" -> item.id in movieWatchedIds
                         "series", "tv" -> item.id in seriesWatchedIds
-                        else -> false
+                        else -> !isSeriesLikeType(item.apiType) && item.id in movieWatchedIds
                     }
                     newStatus[key] = isWatched
                 }
@@ -229,6 +239,18 @@ class FolderDetailViewModel @Inject constructor(
             }
         }
     }
+
+    val scoutSliceId: String? get() = scoutFolders?.sliceId(collectionId, folderId)
+    val scoutSliceSaved: kotlinx.coroutines.flow.Flow<Boolean>?
+        get() = scoutSliceId?.let { id -> scoutFolders?.isSaved(id) }
+
+    fun toggleScoutSlice() {
+        val id = scoutSliceId ?: return
+        viewModelScope.launch { scoutFolders?.toggleSaved(id) }
+    }
+
+    private suspend fun scoutVisible(items: List<MetaPreview>): List<MetaPreview> =
+        if (scoutSliceId != null) scoutFolders?.withoutSeen(items) ?: items else items
 
     private val hasAllTab: Boolean
         get() {
@@ -241,6 +263,7 @@ class FolderDetailViewModel @Inject constructor(
         viewModelScope.launch {
             val collections = collectionsDataStore.collections.first()
             val collection = collections.find { it.id == collectionId }
+                ?: builtInCatalogs.collectionForFolders(collectionId)
             val folder = collection?.folders?.find { it.id == folderId }
 
             if (folder == null || folder.sources.isEmpty()) {
@@ -255,16 +278,19 @@ class FolderDetailViewModel @Inject constructor(
                 return@launch
             }
 
-            val addons = addonRepository.getInstalledAddons().first().enabledAddons()
+            val addons = addonRepository.getInstalledAddons().first().enabledAddons() + serverCatalog.addons.first()
             val homeLayout = layoutPreferenceDataStore.selectedLayout.first()
             val homeImdbRatingsVisibility = layoutPreferenceDataStore.homeImdbRatingsVisibility.first()
             val posterLabelsEnabled = layoutPreferenceDataStore.posterLabelsEnabled.first()
+            val modernPosterLabelsEnabled = layoutPreferenceDataStore.modernPosterLabelsEnabled.first()
             val catalogAddonNameEnabled = layoutPreferenceDataStore.catalogAddonNameEnabled.first()
             val catalogTypeSuffixEnabled = layoutPreferenceDataStore.catalogTypeSuffixEnabled.first()
             val hideUnreleasedContent = layoutPreferenceDataStore.hideUnreleasedContent.first()
             val showFullReleaseDate = layoutPreferenceDataStore.showFullReleaseDate.first()
             val modernLandscapePosters = layoutPreferenceDataStore.landscapePosterScope.first().onAllScreens
             val modernFullScreenBackdrop = layoutPreferenceDataStore.modernHeroFullScreenBackdropEnabled.first()
+            val alwaysShowLandscapeClearlogo = layoutPreferenceDataStore.alwaysShowLandscapeClearlogo.first()
+            val heroDescriptionAutoScrollEnabled = layoutPreferenceDataStore.heroDescriptionAutoScrollEnabled.first()
             val focusedPosterBackdropExpandEnabled = layoutPreferenceDataStore.focusedPosterBackdropExpandEnabled.first()
             val focusedPosterBackdropExpandDelaySeconds = layoutPreferenceDataStore.focusedPosterBackdropExpandDelaySeconds.first()
             val focusedPosterBackdropTrailerEnabled = layoutPreferenceDataStore.focusedPosterBackdropTrailerEnabled.first()
@@ -358,12 +384,15 @@ class FolderDetailViewModel @Inject constructor(
                     homeLayout = homeLayout,
                     homeImdbRatingsVisibility = homeImdbRatingsVisibility,
                     posterLabelsEnabled = posterLabelsEnabled,
+                    modernPosterLabelsEnabled = modernPosterLabelsEnabled,
                     catalogAddonNameEnabled = catalogAddonNameEnabled,
                     catalogTypeSuffixEnabled = catalogTypeSuffixEnabled,
                     hideUnreleasedContent = hideUnreleasedContent,
                     showFullReleaseDate = showFullReleaseDate,
                     modernLandscapePostersEnabled = modernLandscapePosters,
                     modernHeroFullScreenBackdropEnabled = modernFullScreenBackdrop,
+                    alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,
+                    heroDescriptionAutoScrollEnabled = heroDescriptionAutoScrollEnabled,
                     focusedPosterBackdropExpandEnabled = focusedPosterBackdropExpandEnabled,
                     focusedPosterBackdropExpandDelaySeconds = focusedPosterBackdropExpandDelaySeconds,
                     focusedPosterBackdropTrailerEnabled = focusedPosterBackdropTrailerEnabled &&
@@ -573,9 +602,11 @@ class FolderDetailViewModel @Inject constructor(
                         isLoading = anyLoading,
                         homeLayout = s.homeLayout,
                         homeImdbRatingsVisibility = s.homeImdbRatingsVisibility,
-                        posterLabelsEnabled = if (s.homeLayout == HomeLayout.MODERN) false else s.posterLabelsEnabled,
+                        posterLabelsEnabled = if (s.homeLayout == HomeLayout.MODERN) s.modernPosterLabelsEnabled else s.posterLabelsEnabled,
                         modernLandscapePostersEnabled = s.modernLandscapePostersEnabled,
                         modernHeroFullScreenBackdropEnabled = s.modernHeroFullScreenBackdropEnabled,
+                        alwaysShowLandscapeClearlogo = s.alwaysShowLandscapeClearlogo,
+                        heroDescriptionAutoScrollEnabled = s.heroDescriptionAutoScrollEnabled,
                         catalogAddonNameEnabled = s.catalogAddonNameEnabled,
                         catalogTypeSuffixEnabled = s.catalogTypeSuffixEnabled,
                         focusedPosterBackdropExpandEnabled = s.focusedPosterBackdropExpandEnabled,
@@ -612,6 +643,8 @@ class FolderDetailViewModel @Inject constructor(
                     posterLabelsEnabled = s.posterLabelsEnabled,
                     modernLandscapePostersEnabled = s.modernLandscapePostersEnabled,
                     modernHeroFullScreenBackdropEnabled = s.modernHeroFullScreenBackdropEnabled,
+                    alwaysShowLandscapeClearlogo = s.alwaysShowLandscapeClearlogo,
+                    heroDescriptionAutoScrollEnabled = s.heroDescriptionAutoScrollEnabled,
                     catalogAddonNameEnabled = s.catalogAddonNameEnabled,
                     catalogTypeSuffixEnabled = s.catalogTypeSuffixEnabled,
                     focusedPosterBackdropExpandEnabled = s.focusedPosterBackdropExpandEnabled,
@@ -659,63 +692,57 @@ class FolderDetailViewModel @Inject constructor(
                 targetRowKeys.add(allRows[focusedIdx + 1].key)
             }
 
-            val itemsToFetch = mutableListOf<MetaPreview>()
-            for (rk in targetRowKeys) {
-                val carouselRow = allRows.firstOrNull { it.key == rk } ?: continue
-                for (carouselItem in carouselRow.items.list) {
-                    val meta = carouselItem.metaPreview ?: continue
-                    if (meta.mdbListRatings != null) continue
-                    if (meta.id in mdbBatchNegativeIds) continue
-                    if (meta.id.startsWith("__placeholder")) continue
-                    itemsToFetch.add(meta)
-                }
+            val nearbyItems = targetRowKeys.flatMap { rk ->
+                allRows.firstOrNull { it.key == rk }?.items?.list.orEmpty().mapNotNull { it.metaPreview }
             }
+            val itemsToFetch = mdbRatingsToFetch(nearbyItems, mdbBatchNegativeIds)
 
             if (itemsToFetch.isEmpty()) return@launch
+            val anyRated = java.util.concurrent.atomic.AtomicBoolean(false)
             val ratingOrder = settings.enabledRatingOrder()
-            kotlinx.coroutines.coroutineScope {
-                itemsToFetch.map { item ->
-                    async(kotlinx.coroutines.Dispatchers.IO) {
-                        try {
-                            val meta = com.nuvio.tv.domain.model.Meta(
-                                id = item.id, type = item.type, name = item.name,
-                                poster = item.poster, posterShape = item.posterShape,
-                                background = item.background, logo = item.logo,
-                                description = item.description, releaseInfo = item.releaseInfo,
-                                imdbRating = item.imdbRating, genres = item.genres,
-                                runtime = item.runtime, director = item.director,
-                                cast = emptyList(), videos = emptyList(),
-                                country = item.country, awards = null,
-                                language = item.language, links = item.links
+            try {
+                fetchMdbRatings(
+                    items = itemsToFetch,
+                    noRating = mdbBatchNegativeIds,
+                    lookup = { item ->
+                        val meta = com.nuvio.tv.domain.model.Meta(
+                            id = item.id, type = item.type, name = item.name,
+                            poster = item.poster, posterShape = item.posterShape,
+                            background = item.background, logo = item.logo,
+                            description = item.description, releaseInfo = item.releaseInfo,
+                            imdbRating = item.imdbRating, genres = item.genres,
+                            runtime = item.runtime, director = item.director,
+                            cast = emptyList(), videos = emptyList(),
+                            country = item.country, awards = null,
+                            language = item.language, links = item.links
+                        )
+                        mdbListRepository.getRatingsForMeta(
+                            meta = meta, fallbackItemId = item.id, fallbackItemType = item.apiType
+                        )
+                    },
+                    onRated = { item, result ->
+                        anyRated.set(true)
+                        updateItemInTabs(item.id) { current ->
+                            current.copy(
+                                mdbListRatings = result.ratings,
+                                mdbListRatingOrder = ratingOrder,
+                                imdbRating = result.ratings.imdb?.toFloat() ?: current.imdbRating
                             )
-                            val result = mdbListRepository.getRatingsForMeta(
-                                meta = meta, fallbackItemId = item.id, fallbackItemType = item.apiType
-                            )
-                            if (result != null) {
-                                updateItemInTabs(item.id) { current ->
-                                    current.copy(
-                                        mdbListRatings = result.ratings,
-                                        mdbListRatingOrder = ratingOrder,
-                                        imdbRating = result.ratings.imdb?.toFloat() ?: current.imdbRating
-                                    )
-                                }
-                                val existing = _enrichedPreviews.value[item.id]
-                                if (existing != null) {
-                                    val enriched = _uiState.value.tabs
-                                        .firstNotNullOfOrNull { tab -> tab.catalogRow?.items?.firstOrNull { it.id == item.id } }
-                                    if (enriched != null) {
-                                        publishEnrichedPreview(item.id, enriched)
-                                    }
-                                }
-                            } else {
-                                mdbBatchNegativeIds.add(item.id)
+                        }
+                        val existing = _enrichedPreviews.value[item.id]
+                        if (existing != null) {
+                            val enriched = _uiState.value.tabs
+                                .firstNotNullOfOrNull { tab -> tab.catalogRow?.items?.firstOrNull { it.id == item.id } }
+                            if (enriched != null) {
+                                publishEnrichedPreview(item.id, enriched)
                             }
-                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                        catch (_: Exception) { }
+                        }
                     }
-                }.awaitAll()
+                )
+            } finally {
+                // Moving on cancels the batch: still show the ratings that already landed.
+                if (anyRated.get()) rebuildFollowLayoutState()
             }
-            rebuildFollowLayoutState()
         }
     }
 
@@ -754,7 +781,7 @@ class FolderDetailViewModel @Inject constructor(
 
     private fun loadAddonCatalogForTab(tabIndex: Int, source: AddonCatalogCollectionSource) {
         viewModelScope.launch {
-            val addons = addonRepository.getInstalledAddons().first().enabledAddons()
+            val addons = addonRepository.getInstalledAddons().first().enabledAddons() + serverCatalog.addons.first()
             val addon = addons.find { it.id == source.addonId }
 
             if (addon == null) {
@@ -1068,7 +1095,7 @@ class FolderDetailViewModel @Inject constructor(
                             } else {
                                 filteredData
                             }
-                            if (tabIndex < tabs.size) tabs[tabIndex] = tabs[tabIndex].copy(catalogRow = row.copy(items = row.items.withCustomPosterUrls(com.nuvio.tv.core.poster.patternForScreen(posterPattern, com.nuvio.tv.core.poster.CustomPosterScreen.COLLECTIONS, enabledScreens))), isLoading = false)
+                            if (tabIndex < tabs.size) tabs[tabIndex] = tabs[tabIndex].copy(catalogRow = row.copy(items = scoutVisible(row.items).withCustomPosterUrls(com.nuvio.tv.core.poster.patternForScreen(posterPattern, com.nuvio.tv.core.poster.CustomPosterScreen.COLLECTIONS, enabledScreens))), isLoading = false)
                             s.copy(tabs = tabs)
                         }
                         rebuildAllTab()
@@ -1466,6 +1493,9 @@ class FolderDetailViewModel @Inject constructor(
         trailerPreviewJob = viewModelScope.launch {
             val folderItem = findItemInTabs(itemId)
             val lookup = try {
+                // Wait for focus to settle before hitting the network, as the home screen does.
+                delay(TRAILER_PREVIEW_DEBOUNCE_MS)
+                if (trailerPreviewRequestVersion != requestVersion) return@launch
                 lookupTrailerPreview(
                     trailerService = trailerService,
                     tmdbService = tmdbService,
@@ -1486,8 +1516,12 @@ class FolderDetailViewModel @Inject constructor(
 
             val resolvedSource = lookup.source
             if (resolvedSource == null) {
-                trailerPreviewNegativeCache[itemId] =
-                    trailerPreviewMissTimestamp(lookup.rememberMiss, System.currentTimeMillis())
+                // While YouTube is rate limiting, a miss isn't remembered, so the
+                // trailer comes back on a later focus once the pause is over.
+                if (!trailerService.isRateLimited()) {
+                    trailerPreviewNegativeCache[itemId] =
+                        trailerPreviewMissTimestamp(lookup.rememberMiss, System.currentTimeMillis())
+                }
                 _trailerPreviewUrls.update { it - itemId }
                 _trailerPreviewAudioUrls.update { it - itemId }
             } else {
@@ -1565,13 +1599,8 @@ class FolderDetailViewModel @Inject constructor(
             var changed = false
             val updatedTabs = state.tabs.map { tab ->
                 val row = tab.catalogRow ?: return@map tab
-                val idx = row.items.indexOfFirst { it.id == itemId }
-                if (idx < 0) return@map tab
-                val merged = transform(row.items[idx])
-                if (merged == row.items[idx]) return@map tab
+                val items = replaceEveryCopy(row.items, itemId, transform) ?: return@map tab
                 changed = true
-                val items = row.items.toMutableList()
-                items[idx] = merged
                 tab.copy(catalogRow = row.copy(items = items))
             }
             if (changed) state.copy(tabs = updatedTabs) else state

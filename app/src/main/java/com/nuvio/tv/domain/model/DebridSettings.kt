@@ -11,6 +11,7 @@ data class DebridSettings(
     val torboxApiKey: String = "",
     val premiumizeApiKey: String = "",
     val realDebridApiKey: String = "",
+    val allDebridApiKey: String = "",
     val preferredResolverProviderId: String = "",
     val instantPlaybackPreparationLimit: Int = 0,
     val streamMaxResults: Int = 0,
@@ -53,6 +54,7 @@ data class DebridSettings(
             DebridProviders.TORBOX_ID -> torboxApiKey
             DebridProviders.PREMIUMIZE_ID -> premiumizeApiKey
             DebridProviders.REAL_DEBRID_ID -> realDebridApiKey
+            DebridProviders.ALL_DEBRID_ID -> allDebridApiKey
             else -> ""
         }
     }
@@ -254,6 +256,7 @@ enum class DebridStreamLanguage(val code: String, val label: String) {
     JA("ja", "Japanese"),
     KO("ko", "Korean"),
     ZH("zh", "Chinese"),
+    HE("he", "Hebrew"),
     MULTI("multi", "Multi"),
     UNKNOWN("unknown", "Unknown")
 }

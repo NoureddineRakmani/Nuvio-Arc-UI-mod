@@ -2,6 +2,8 @@ package com.nuvio.tv.ui.screens.player
 
 import android.util.Log
 import com.nuvio.tv.core.logging.redactLinksForLog
+import com.nuvio.tv.core.report.PlaybackRecorder
+import com.nuvio.tv.core.report.RecorderEvent
 
 import android.os.SystemClock
 import androidx.media3.common.C
@@ -16,6 +18,7 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
+import androidx.media3.exoplayer.upstream.Loader
 import com.nuvio.tv.data.repository.PlaybackIssuePlaybackAnalyticsInput
 import com.nuvio.tv.data.repository.PlaybackIssuePlaybackEventInput
 import com.nuvio.tv.data.repository.PlaybackIssuePlaybackFormatInput
@@ -94,6 +97,23 @@ internal class PlayerPlaybackAnalyticsDiagnostics {
     private var totalBytesLoaded: Long = 0L
     private var lastLoad: PlaybackIssuePlaybackLoadInput? = null
     private var lastLoadError: PlaybackIssuePlaybackLoadErrorInput? = null
+    val lastLoadErrorHttpStatus: Int? get() = lastLoadError?.httpStatus
+    val lastLoadErrorClass: String? get() = lastLoadError?.exceptionClass
+    /** The last load error and the errors inside it, outermost first: a failed name lookup arrives wrapped. */
+    var lastLoadErrorClasses: List<String> = emptyList()
+        private set
+    /** No load has completed since the last load error. */
+    var lastLoadFailed: Boolean = false
+        private set
+    val lastLoadErrorDurationMs: Long? get() = lastLoadError?.durationMs
+    val bytesLoadedSoFar: Long get() = totalBytesLoaded
+    private var lastLoadStartedAtElapsedMs: Long? = null
+    /** How long the newest request has been open, or null when no request is open. */
+    val openLoadAgeMs: Long?
+        get() {
+            if (loadStartedCount <= loadCompletedCount + loadCanceledCount + loadErrorCount) return null
+            return lastLoadStartedAtElapsedMs?.let { SystemClock.elapsedRealtime() - it }
+        }
     // Last COMPLETED load of dataType MEDIA only. The HUD's Request row
     // reads this instead of lastLoad: on progressive streams the single long
     // read only ever ends by CANCELLATION (seek/stop/track change), and its
@@ -106,6 +126,7 @@ internal class PlayerPlaybackAnalyticsDiagnostics {
     private var initializationStartedAtWallTimeMs: Long = 0L
     private var startPositionMs: Long? = null
     private var lastHealthSnapshotAtElapsedMs: Long = 0L
+    private var rebufferAheadAtStartMs: Long = 0L
 
     fun setTraceContext(host: String?, engine: String?) {
         traceHost = host?.takeIf { it.isNotBlank() } ?: "unknown"
@@ -148,7 +169,8 @@ internal class PlayerPlaybackAnalyticsDiagnostics {
         val startPositionMs: Long?,
         val transferredBytesTotal: Long,
         val transferredNetworkBytes: Long,
-        val transfer: PlaybackTransferSnapshot
+        val transfer: PlaybackTransferSnapshot,
+        val lanes: PlaybackLanes? = null
     )
 
     fun hudSample(): HudSample {
@@ -178,7 +200,8 @@ internal class PlayerPlaybackAnalyticsDiagnostics {
         startPositionMs = startPositionMs,
         transferredBytesTotal = transfer.readBytes,
         transferredNetworkBytes = transfer.networkBytes,
-        transfer = transfer
+        transfer = transfer,
+        lanes = PlaybackLanes.current()
         )
     }
 
@@ -235,9 +258,12 @@ internal class PlayerPlaybackAnalyticsDiagnostics {
         loadCompletedCount = 0
         loadCanceledCount = 0
         loadErrorCount = 0
+        lastLoadStartedAtElapsedMs = null
         totalBytesLoaded = 0L
         lastLoad = null
         lastLoadError = null
+        lastLoadErrorClasses = emptyList()
+        lastLoadFailed = false
         lastCompletedMediaLoad = null
         rawEventLines.clear()
         launchStartedAtElapsedMs = null
@@ -248,6 +274,8 @@ internal class PlayerPlaybackAnalyticsDiagnostics {
         PlaybackConnectionEvents.clear()
         LoggingDataSource.clear()
     }
+
+    fun audioUnderrunTotal(): Int = audioUnderrunCount
 
     fun recordRawEventLine(line: String) {
         rawEventLines.addLast(line.rawPlaybackLine())
@@ -541,9 +569,11 @@ internal class PlayerPlaybackAnalyticsDiagnostics {
 
     fun onVideoDisabled(eventTime: AnalyticsListener.EventTime, counters: DecoderCounters) {
         counters.ensureUpdated()
-        videoRenderedOutputBuffers = counters.renderedOutputBufferCount
-        videoDroppedBuffers = counters.droppedBufferCount
-        videoMaxConsecutiveDroppedBuffers = counters.maxConsecutiveDroppedBufferCount
+        // The native FEL renderer never counts output frames, so its zeros are not a measurement.
+        val counted = !isNativeFelDecoder(videoDecoderName)
+        videoRenderedOutputBuffers = counters.renderedOutputBufferCount.takeIf { counted }
+        videoDroppedBuffers = counters.droppedBufferCount.takeIf { counted }
+        videoMaxConsecutiveDroppedBuffers = counters.maxConsecutiveDroppedBufferCount.takeIf { counted }
         if (counters.videoFrameProcessingOffsetCount > 0) {
             videoFrameProcessingOffsetTotalUs = counters.totalVideoFrameProcessingOffsetUs
             videoFrameProcessingOffsetCount = counters.videoFrameProcessingOffsetCount
@@ -648,6 +678,7 @@ internal class PlayerPlaybackAnalyticsDiagnostics {
         mediaLoadData: MediaLoadData
     ) {
         loadStartedCount += 1
+        lastLoadStartedAtElapsedMs = SystemClock.elapsedRealtime()
         lastLoad = loadEventInfo.toPlaybackLoad(mediaLoadData)
         record(
             name = "load_started",
@@ -662,6 +693,7 @@ internal class PlayerPlaybackAnalyticsDiagnostics {
         mediaLoadData: MediaLoadData
     ) {
         loadCompletedCount += 1
+        lastLoadFailed = false
         totalBytesLoaded += loadEventInfo.bytesLoaded.coerceAtLeast(0L)
         lastLoad = loadEventInfo.toPlaybackLoad(mediaLoadData)
         if (mediaLoadData.dataType == C.DATA_TYPE_MEDIA) {
@@ -696,6 +728,8 @@ internal class PlayerPlaybackAnalyticsDiagnostics {
         wasCanceled: Boolean
     ) {
         loadErrorCount += 1
+        lastLoadFailed = true
+        lastLoadErrorClasses = PlayerErrorCauses.causeClasses(error)
         val load = loadEventInfo.toPlaybackLoad(mediaLoadData)
         lastLoad = load
         lastLoadError = PlaybackIssuePlaybackLoadErrorInput(
@@ -716,7 +750,8 @@ internal class PlayerPlaybackAnalyticsDiagnostics {
                 "exception" to error.javaClass.name,
                 "message" to error.message,
                 "httpStatus" to error.findHttpStatus()?.toString(),
-                "wasCanceled" to wasCanceled.toString()
+                "wasCanceled" to wasCanceled.toString(),
+                "thrownAt" to unexpectedLoaderFrames(error)
             )
         )
     }
@@ -906,6 +941,7 @@ internal class PlayerPlaybackAnalyticsDiagnostics {
         val now = SystemClock.elapsedRealtime()
         val timeMs = System.currentTimeMillis()
         eventCount += 1
+        if (!name.keptInEventLists()) return
         val position = eventTime?.currentPlaybackPositionMs.safeTimeMs() ?: positionMs
         val bufferedPosition = eventTime?.bufferedPositionMs() ?: bufferedPositionMs
         val rawLine = buildRawEventLine(
@@ -916,6 +952,7 @@ internal class PlayerPlaybackAnalyticsDiagnostics {
             details = details
         )
         recordRawEventLine(rawLine)
+        mirrorToRecorder(name, details)
         // Fork: mirror warning-class events and Loader load
         // lifecycle events to logcat so a device log capture can see load_error
         // exception/dataType and dropped_video_frames timing. The in-memory ring
@@ -939,6 +976,38 @@ internal class PlayerPlaybackAnalyticsDiagnostics {
         )
         while (events.size > PLAYBACK_ANALYTICS_EVENT_LIMIT) {
             events.removeFirst()
+        }
+    }
+
+    private fun mirrorToRecorder(name: String, details: Map<String, String>) {
+        when (name) {
+            "play_when_ready" -> PlaybackRecorder.event(
+                if (details["ready"] == "true") RecorderEvent.PLAY else RecorderEvent.PAUSE,
+                "reason=${details["reason"]}"
+            )
+            "dropped_video_frames" ->
+                PlaybackRecorder.event(
+                    RecorderEvent.DROPPED,
+                    "count=${details["count"]} total=${details["total"]} windowMs=${details["elapsedMs"]}"
+                )
+            "rebuffer_start" -> {
+                val ahead = ((bufferedPositionMs ?: 0L) - (positionMs ?: 0L)).coerceAtLeast(0L)
+                rebufferAheadAtStartMs = ahead
+                PlaybackRecorder.event(RecorderEvent.REBUFFER, "start count=${details["count"]} aheadMs=$ahead")
+            }
+            "rebuffer_end" ->
+                PlaybackRecorder.event(
+                    RecorderEvent.REBUFFER,
+                    "end lengthMs=${details["lastDurationMs"]} totalMs=${details["totalMs"]} aheadAtStartMs=$rebufferAheadAtStartMs"
+                )
+            "position_stall", "position_stall_recovered" ->
+                PlaybackRecorder.event(RecorderEvent.STALL, "$name ${details.recorderFields(STALL_FIELDS)}")
+            "player_error", "load_error" ->
+                PlaybackRecorder.event(RecorderEvent.ERROR, "$name ${details.recorderFields(ERROR_FIELDS)}")
+            "video_decoder_initialized", "audio_decoder_initialized", "video_decoder_released", "audio_decoder_released" ->
+                PlaybackRecorder.event(RecorderEvent.TRACK, "$name ${details.recorderFields(DECODER_FIELDS)}")
+            "video_format", "audio_format" ->
+                PlaybackRecorder.event(RecorderEvent.TRACK, "$name ${details.recorderFields(FORMAT_FIELDS)}")
         }
     }
 
@@ -970,7 +1039,21 @@ internal fun PlayerRuntimeController.flushPendingPlaybackRawEventLines() {
     }
 }
 
+/**
+ * Loading flips on and off with every piece the player fetches, so its lines pushed everything else out of the
+ * report; each kept line already says whether the player was loading.
+ */
+internal fun String.keptInEventLists(): Boolean = this != "is_loading"
+
 private const val EXO_EVENT_LOG_TAG = "NuvioExoEvent"
+
+private val STALL_FIELDS = listOf("count", "stallMs", "lastDurationMs", "totalMs", "positionMs", "bufferedPositionMs", "state")
+private val ERROR_FIELDS = listOf("errorCode", "errorCodeName", "exception", "cause", "httpStatus", "dataType", "wasCanceled", "thrownAt")
+private val DECODER_FIELDS = listOf("decoder", "initMs", "count")
+private val FORMAT_FIELDS = listOf("trackType", "mime", "size", "frameRate", "channels", "sampleRate", "language")
+
+private fun Map<String, String>.recorderFields(allowed: List<String>): String =
+    allowed.mapNotNull { key -> this[key]?.let { "$key=$it" } }.joinToString(" ")
 
 private fun String.isLoaderLoadEvent(): Boolean =
     this == "load_started" ||
@@ -1151,6 +1234,17 @@ private fun Int.decoderReuseResultName(): String =
         DecoderReuseEvaluation.REUSE_RESULT_YES_WITHOUT_RECONFIGURATION -> "yes_without_reconfiguration"
         else -> "unknown_$this"
     }
+
+/**
+ * Where a crash inside a load was thrown, for the build's mapping file. Written as class#method(line) with # for
+ * the dots, so the report's host and key rules leave it alone.
+ */
+internal fun unexpectedLoaderFrames(error: Throwable, maxFrames: Int = 4): String? {
+    if (error !is Loader.UnexpectedLoaderException) return null
+    return error.cause?.stackTrace?.take(maxFrames)
+        ?.joinToString(" < ") { "${it.className.replace('.', '#')}#${it.methodName}(${it.lineNumber})" }
+        ?.takeIf { it.isNotEmpty() }
+}
 
 private fun details(vararg pairs: Pair<String, String?>): Map<String, String> =
     pairs.mapNotNull { (key, value) ->

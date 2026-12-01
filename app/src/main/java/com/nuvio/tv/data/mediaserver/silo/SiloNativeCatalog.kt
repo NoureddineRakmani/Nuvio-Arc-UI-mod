@@ -20,6 +20,11 @@ import kotlinx.serialization.Serializable
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Serializable
+internal data class CatalogFiltersWire(
+    val genres: List<String> = emptyList()
+)
+
+@Serializable
 internal data class CatalogPageWire(
     val items: List<CatalogItemWire> = emptyList(),
     val page: PageWire? = null,
@@ -53,6 +58,9 @@ internal data class CatalogItemWire(
     @SerialName("poster_url") val posterUrl: String? = null,
     @SerialName("backdrop_url") val backdropUrl: String? = null,
     @SerialName("logo_url") val logoUrl: String? = null,
+    @SerialName("thumb_url") val thumbUrl: String? = null,
+    @SerialName("series_poster_url") val seriesPosterUrl: String? = null,
+    @SerialName("series_backdrop_url") val seriesBackdropUrl: String? = null,
     val genres: List<String> = emptyList(),
     val countries: List<String> = emptyList(),
     @SerialName("user_state") val userState: UserStateWire? = null,
@@ -123,8 +131,12 @@ internal data class HomeSectionWire(
     val id: String = "",
     @SerialName("section_type") val sectionType: String = "",
     val title: String = "",
-    val items: List<CatalogItemWire> = emptyList()
+    val items: List<CatalogItemWire> = emptyList(),
+    @SerialName("total_count") val totalCount: Int? = null
 )
+
+@Serializable
+internal data class HomeCapabilitiesWire(@SerialName("section_item_limit_max") val sectionItemLimitMax: Int? = null)
 
 /** Turns Silo's catalog answers into the app's titles, with links to [address]'s artwork. */
 internal class SiloNativeMapper(address: String, private val connectionId: String) {
@@ -181,6 +193,7 @@ internal class SiloNativeMapper(address: String, private val connectionId: Strin
             posterShape = PosterShape.POSTER,
             background = artwork(item.backdropUrl, item.contentId, SiloArtworkKind.BACKGROUND),
             logo = artwork(item.logoUrl, item.contentId, SiloArtworkKind.LOGO),
+            landscapePoster = artwork(item.thumbUrl, item.contentId, SiloArtworkKind.LANDSCAPE),
             description = item.overview,
             releaseInfo = releaseInfo(item, kind),
             status = item.showStatus,
@@ -254,9 +267,9 @@ internal class SiloNativeMapper(address: String, private val connectionId: Strin
             id = ref(seriesId),
             type = ContentType.SERIES,
             name = item.seriesTitle ?: item.title,
-            poster = artwork(item.posterUrl, seriesId, SiloArtworkKind.POSTER),
+            poster = artwork(item.seriesPosterUrl ?: item.posterUrl, seriesId, SiloArtworkKind.POSTER),
             posterShape = PosterShape.POSTER,
-            background = artwork(item.backdropUrl, seriesId, SiloArtworkKind.BACKGROUND),
+            background = artwork(item.seriesBackdropUrl ?: item.backdropUrl, seriesId, SiloArtworkKind.BACKGROUND),
             logo = artwork(item.logoUrl, seriesId, SiloArtworkKind.LOGO),
             description = item.overview,
             releaseInfo = null,
@@ -321,7 +334,7 @@ internal fun contentIdCandidates(kind: ServerMediaKind, ids: TrackingExternalIds
     return when (kind) {
         ServerMediaKind.MOVIE -> listOfNotNull(tmdb, imdb, tvdb).map { "movie-$it" }
         ServerMediaKind.SERIES -> listOfNotNull(tvdb, tmdb, imdb).map { "series-$it" }
-        ServerMediaKind.COLLECTION -> emptyList()
+        ServerMediaKind.COLLECTION, ServerMediaKind.MIXED -> emptyList()
     }
 }
 
@@ -330,6 +343,12 @@ internal fun episodeContentId(seriesId: String, season: Int, episode: Int): Stri
     if (!seriesId.startsWith("series-") || CONTENT_ID.matchEntire(seriesId) == null) return null
     return "episode-${seriesId.removePrefix("series-")}-$season-$episode"
 }
+
+/** The series id an episode id such as episode-tvdb-121361-2-4 sits under. */
+internal fun seriesContentId(episodeId: String): String? =
+    EPISODE_ID.matchEntire(episodeId.trim())?.let { "series-${it.groupValues[1]}-${it.groupValues[2]}" }
+
+private val EPISODE_ID = Regex("""episode-(tmdb|tvdb|imdb)-([A-Za-z0-9]+)-\d+-\d+""")
 
 private val CONTENT_ID = Regex("""(movie|series)-(tmdb|tvdb|imdb)-([A-Za-z0-9]+)""")
 private val IMDB_ID = Regex("""tt\d+""")

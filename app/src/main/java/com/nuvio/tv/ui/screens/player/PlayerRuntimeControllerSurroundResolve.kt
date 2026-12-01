@@ -2,6 +2,7 @@ package com.nuvio.tv.ui.screens.player
 
 import android.content.Context
 import android.util.Log
+import androidx.media3.common.Player
 import com.nuvio.tv.core.player.DeniedTranscodePlanner
 import com.nuvio.tv.core.player.SurroundFormatResolver
 import com.nuvio.tv.data.local.AudioOutputChannels
@@ -17,7 +18,8 @@ internal data class SurroundResolveInputs(
     val softwareDecodersAvailable: Boolean,
     val forceOpticalActive: Boolean,
     val effectiveDownmixEnabled: Boolean,
-    val effectiveAudioOutputChannels: AudioOutputChannels
+    val effectiveAudioOutputChannels: AudioOutputChannels,
+    val surroundAacToAc3Allowed: Boolean = false
 )
 
 internal data class SurroundResolveResult(
@@ -25,7 +27,8 @@ internal data class SurroundResolveResult(
     val targetChannels: Int?,
     val downmixEnabled: Boolean,
     val audioOutputChannels: AudioOutputChannels,
-    val deniedTranscodeMimes: Set<String>
+    val deniedTranscodeMimes: Set<String>,
+    val forceAc3: Boolean = false
 )
 
 internal fun resolveSurroundForRoute(
@@ -79,14 +82,16 @@ internal fun resolveSurroundForRoute(
     val deniedTranscodeMimes = DeniedTranscodePlanner.effectiveTranscodeMimes(
         policy = surroundResolution.policy,
         transcodeDeniedToAc3 = surroundResolution.transcodePreferred,
-        forcePassthroughActive = inputs.forceOpticalActive
+        forcePassthroughActive = inputs.forceOpticalActive,
+        surroundAacToAc3 = surroundResolution.surroundAacToAc3 && inputs.surroundAacToAc3Allowed
     )
     return SurroundResolveResult(
         resolution = surroundResolution,
         targetChannels = surroundTargetChannels,
         downmixEnabled = surroundDownmixEnabled,
         audioOutputChannels = surroundAudioOutputChannels,
-        deniedTranscodeMimes = deniedTranscodeMimes
+        deniedTranscodeMimes = deniedTranscodeMimes,
+        forceAc3 = inputs.forceOpticalActive
     )
 }
 
@@ -209,6 +214,7 @@ private fun PlayerRuntimeController.commitSurroundResolution(
     val routeKey = currentAudioOutputRoute?.key ?: inputs.routeKey
     val policy = surround.resolution.policy
     val policyChanged = playbackSpeedAwareAudioSink?.setPassthroughPolicy(policy) == true
+    playbackSpeedAwareAudioSink?.setAc3TranscodeMimes(surround.deniedTranscodeMimes)
     currentAudioPassthroughPolicy = policy
     ffmpegAudioRenderer?.applyDownmixSettings(
         downmixEnabled = surround.downmixEnabled,
@@ -235,10 +241,22 @@ private fun PlayerRuntimeController.commitSurroundResolution(
             "transcodePreferred=${surround.resolution.transcodePreferred} " +
             "channelTarget=${surround.targetChannels} tvArcSoundbar=${settings.surroundTvArcSoundbar}"
     )
+    if (SpeakerlessBoxRoute.hdmiSoundOff(routeKey)) logHdmiSoundOff(reason, routeKey)
+    if (changed) {
+        com.nuvio.tv.core.report.PlaybackRecorder.event(
+            com.nuvio.tv.core.report.RecorderEvent.SURROUND,
+            "reason=$reason mode=${settings.surroundFormatMode.name} ac3=${policy.allowAc3} eac3=${policy.allowEac3} " +
+                "truehd=${policy.allowTrueHd} dts=${policy.allowDts} dtshd=${policy.allowDtsHd} " +
+                "transcode=${surround.resolution.transcodePreferred}"
+        )
+    }
     if (!changed) return
     val wasPlaying = hasActivePlayIntent() && !userPausedManually
     playbackSpeedAwareAudioSink?.notifyAudioProcessingRequirementChanged()
     _exoPlayer?.let { player ->
+        // Before the first tracks, or while the film is stopped for the thumbnails screen, the new policy simply
+        // applies to the next selection; a reselect then has no playing period and fails inside the player.
+        if (player.currentTracks.isEmpty || player.playbackState == Player.STATE_IDLE) return
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().build()
         if (!wasPlaying || userPausedManually) {
             player.playWhenReady = false
@@ -251,3 +269,12 @@ internal fun surroundResolveNeedsReselect(
     previous: SurroundResolveResult?,
     next: SurroundResolveResult
 ): Boolean = previous != next
+
+internal fun PlayerRuntimeController.logHdmiSoundOff(reason: String, routeKey: String?) {
+    Log.i(
+        PlayerRuntimeController.TAG,
+        "AUDIO_ROUTE_HDMI_SOUND_OFF: reason=$reason route=$routeKey; no HDMI sound on this box, " +
+            "the film holds its place until HDMI sound returns"
+    )
+    queuePlaybackRawEventLine("audio_route_hdmi_sound_off reason=$reason route=$routeKey")
+}

@@ -45,6 +45,10 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -63,6 +67,7 @@ import com.nuvio.tv.core.poster.CustomPosterScreen
 import com.nuvio.tv.domain.model.CardDepthStyle
 import com.nuvio.tv.domain.model.CardDepthSurface
 import com.nuvio.tv.domain.model.ContinueWatchingCardStyle
+import com.nuvio.tv.domain.model.ContinueWatchingClickAction
 import com.nuvio.tv.domain.model.ContinueWatchingSortMode
 import com.nuvio.tv.domain.model.DEFAULT_CARD_DEPTH_EDGE_COVERAGE
 import com.nuvio.tv.domain.model.DEFAULT_CARD_DEPTH_EDGE_STRENGTH
@@ -83,6 +88,7 @@ internal fun LayoutContinueWatchingSection(
     onEvent: (LayoutSettingsEvent) -> Unit
 ) {
     var showSortModeDialog by rememberSaveable { mutableStateOf(false) }
+    var showClickActionDialog by rememberSaveable { mutableStateOf(false) }
 
     SettingsToggleRow(
         title = stringResource(R.string.layout_cw_enabled),
@@ -133,6 +139,12 @@ internal fun LayoutContinueWatchingSection(
             )
         }
         SettingsToggleRow(
+            title = stringResource(R.string.layout_cw_episodes_left),
+            subtitle = stringResource(R.string.layout_cw_episodes_left_sub),
+            checked = uiState.cwEpisodesLeftEnabled,
+            onToggle = { onEvent(LayoutSettingsEvent.SetCwEpisodesLeftEnabled(!uiState.cwEpisodesLeftEnabled)) }
+        )
+        SettingsToggleRow(
             title = stringResource(R.string.layout_next_up_furthest_episode),
             subtitle = stringResource(R.string.layout_next_up_furthest_episode_sub),
             checked = uiState.nextUpFromFurthestEpisode,
@@ -144,15 +156,61 @@ internal fun LayoutContinueWatchingSection(
             checked = uiState.showUnairedNextUp,
             onToggle = { onEvent(LayoutSettingsEvent.SetShowUnairedNextUp(!uiState.showUnairedNextUp)) }
         )
+        val sortSubtitle = stringResource(R.string.layout_cw_sort_mode_sub)
+        val comingUpNote = stringResource(R.string.calendar_coming_up_takes_upcoming)
+        val showComingUpNote = uiState.continueWatchingSortMode == ContinueWatchingSortMode.SPLIT_UPCOMING &&
+            calendarComingUpRowOn()
+        SettingsActionRow(
+            title = stringResource(R.string.layout_cw_click_action),
+            subtitle = stringResource(R.string.layout_cw_click_action_sub),
+            value = when (uiState.continueWatchingClickAction) {
+                ContinueWatchingClickAction.STREAM -> stringResource(R.string.layout_cw_click_stream)
+                ContinueWatchingClickAction.DETAILS -> stringResource(R.string.layout_cw_click_details)
+                ContinueWatchingClickAction.DETAILS_FOR_UPCOMING -> stringResource(R.string.layout_cw_click_details_upcoming)
+            },
+            onClick = { showClickActionDialog = true }
+        )
         SettingsActionRow(
             title = stringResource(R.string.layout_cw_sort_mode),
-            subtitle = stringResource(R.string.layout_cw_sort_mode_sub),
+            subtitle = sortSubtitle,
+            subtitleContent = if (showComingUpNote) {
+                { _, alpha ->
+                    Text(
+                        text = sortSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NuvioTheme.colors.TextSecondary.copy(alpha = alpha),
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(NuvioTheme.spacing.xxs))
+                    Text(
+                        text = comingUpNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NuvioTheme.colors.Secondary.copy(alpha = alpha),
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            } else {
+                null
+            },
             value = when (uiState.continueWatchingSortMode) {
                 ContinueWatchingSortMode.DEFAULT -> stringResource(R.string.layout_cw_sort_default)
                 ContinueWatchingSortMode.STREAMING_STYLE -> stringResource(R.string.layout_cw_sort_streaming)
                 ContinueWatchingSortMode.SPLIT_UPCOMING -> stringResource(R.string.layout_cw_sort_split_upcoming)
             },
             onClick = { showSortModeDialog = true }
+        )
+    }
+
+    if (showClickActionDialog) {
+        ContinueWatchingClickActionDialog(
+            currentAction = uiState.continueWatchingClickAction,
+            onActionSelected = { action ->
+                onEvent(LayoutSettingsEvent.SetContinueWatchingClickAction(action))
+                showClickActionDialog = false
+            },
+            onDismiss = { showClickActionDialog = false }
         )
     }
 
@@ -275,7 +333,8 @@ internal fun LayoutPosterCardSection(
         PresetOption(stringResource(R.string.layout_preset_standard), 120),
         PresetOption(stringResource(R.string.layout_preset_balanced), 126),
         PresetOption(stringResource(R.string.layout_preset_comfort), 134),
-        PresetOption(stringResource(R.string.layout_preset_large), 140)
+        PresetOption(stringResource(R.string.layout_preset_large), 140),
+        PresetOption(stringResource(R.string.layout_preset_extra_large), 176)
     )
     val radiusOptions = listOf(
         PresetOption(stringResource(R.string.layout_preset_sharp), 0),
@@ -306,6 +365,12 @@ internal fun LayoutPosterCardSection(
         subtitle = stringResource(R.string.layout_always_show_landscape_clearlogo_sub),
         checked = uiState.alwaysShowLandscapeClearlogo,
         onToggle = { onEvent(LayoutSettingsEvent.SetAlwaysShowLandscapeClearlogo(!uiState.alwaysShowLandscapeClearlogo)) }
+    )
+    SettingsToggleRow(
+        title = stringResource(R.string.layout_addon_landscape_backdrop_logo),
+        subtitle = stringResource(R.string.layout_addon_landscape_backdrop_logo_sub),
+        checked = uiState.addonLandscapeBackdropLogo,
+        onToggle = { onEvent(LayoutSettingsEvent.SetAddonLandscapeBackdropLogo(!uiState.addonLandscapeBackdropLogo)) }
     )
     SettingsResetButton(
         text = stringResource(R.string.layout_reset_default),
@@ -353,7 +418,8 @@ internal fun LayoutCardDepthSection(
 internal fun LayoutCustomPosterSection(
     uiState: LayoutSettingsUiState,
     onEvent: (LayoutSettingsEvent) -> Unit,
-    onConfigureViaPhone: () -> Unit
+    onConfigureViaPhone: () -> Unit,
+    focusRequester: FocusRequester
 ) {
     val pattern = uiState.customPosterUrlPattern
     val isActive = pattern.isNotBlank()
@@ -375,7 +441,8 @@ internal fun LayoutCustomPosterSection(
     SettingsActionRow(
         title = stringResource(R.string.layout_custom_poster_qr),
         subtitle = if (isActive) stringResource(R.string.layout_custom_poster_active) else null,
-        onClick = onConfigureViaPhone
+        onClick = onConfigureViaPhone,
+        modifier = Modifier.focusRequester(focusRequester)
     )
     if (isActive) {
         SettingsActionRow(
@@ -390,7 +457,8 @@ internal fun LayoutCustomPosterSection(
             CustomPosterScreen.COLLECTIONS to R.string.layout_custom_poster_screen_collections,
             CustomPosterScreen.LIBRARY to R.string.layout_custom_poster_screen_library,
             CustomPosterScreen.SEARCH to R.string.layout_custom_poster_screen_search,
-            CustomPosterScreen.DETAILS to R.string.layout_custom_poster_screen_details
+            CustomPosterScreen.DETAILS to R.string.layout_custom_poster_screen_details,
+            CustomPosterScreen.TV_RECOMMENDATIONS to R.string.layout_custom_poster_screen_tv_recommendations
         ).forEach { (screen, label) ->
             val enabled = screen in uiState.customPosterEnabledScreens
             SettingsToggleRow(
@@ -414,12 +482,17 @@ private fun CwStyleCard(
 
     Card(
         onClick = onClick,
-        modifier = modifier.onFocusChanged { state ->
-            val nowFocused = state.isFocused
-            if (isFocused != nowFocused) {
-                isFocused = nowFocused
+        modifier = modifier
+            .onFocusChanged { state ->
+                val nowFocused = state.isFocused
+                if (isFocused != nowFocused) {
+                    isFocused = nowFocused
+                }
             }
-        },
+            .semantics {
+                role = Role.RadioButton
+                this.selected = isSelected
+            },
         colors = CardDefaults.colors(
             containerColor = NuvioTheme.colors.Background,
             focusedContainerColor = NuvioTheme.colors.Background
@@ -464,7 +537,7 @@ private fun CwStyleCard(
                 if (isSelected) {
                     Icon(
                         imageVector = Icons.Default.Check,
-                        contentDescription = stringResource(R.string.cd_selected),
+                        contentDescription = null,
                         tint = NuvioTheme.colors.FocusRing,
                         modifier = Modifier
                             .size(NuvioTheme.spacing.lg)
@@ -483,6 +556,41 @@ private fun CwStyleCard(
             }
         }
     }
+}
+
+@Composable
+private fun ContinueWatchingClickActionDialog(
+    currentAction: ContinueWatchingClickAction,
+    onActionSelected: (ContinueWatchingClickAction) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val options = listOf(
+        SettingsPickerOption(
+            ContinueWatchingClickAction.STREAM,
+            stringResource(R.string.layout_cw_click_stream),
+            stringResource(R.string.layout_cw_click_stream_desc)
+        ),
+        SettingsPickerOption(
+            ContinueWatchingClickAction.DETAILS,
+            stringResource(R.string.layout_cw_click_details),
+            stringResource(R.string.layout_cw_click_details_desc)
+        ),
+        SettingsPickerOption(
+            ContinueWatchingClickAction.DETAILS_FOR_UPCOMING,
+            stringResource(R.string.layout_cw_click_details_upcoming),
+            stringResource(R.string.layout_cw_click_details_upcoming_desc)
+        )
+    )
+
+    SettingsSingleChoiceDialog(
+        title = stringResource(R.string.layout_cw_click_action),
+        options = options,
+        selectedValue = currentAction,
+        onOptionSelected = onActionSelected,
+        onDismiss = onDismiss,
+        width = 420.dp,
+        maxHeight = 320.dp
+    )
 }
 
 @Composable
@@ -505,7 +613,8 @@ private fun ContinueWatchingSortModeDialog(
         SettingsPickerOption(
             ContinueWatchingSortMode.SPLIT_UPCOMING,
             stringResource(R.string.layout_cw_sort_split_upcoming),
-            stringResource(R.string.layout_cw_sort_split_upcoming_desc)
+            stringResource(R.string.layout_cw_sort_split_upcoming_desc),
+            note = stringResource(R.string.calendar_coming_up_takes_upcoming)
         )
     )
 

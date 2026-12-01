@@ -23,7 +23,7 @@ class ThumbDecodeLanesTest {
     @Test fun startsAtTwoOnStrongBoxesAndOneForSmallBox4K() {
         assertEquals(2, lanes(strong = true, fourK = true).lanes)
         assertEquals(2, lanes(strong = true, fourK = false).lanes)
-        assertEquals(2, lanes(strong = true, fourK = true, phase = FetchPhase.PLAYBACK).lanes)
+        assertEquals(1, lanes(strong = true, fourK = true, phase = FetchPhase.PLAYBACK).lanes)
         assertEquals(1, lanes(strong = false, fourK = true).lanes)
         assertEquals(1, lanes(strong = false, fourK = true, phase = FetchPhase.PLAYBACK).lanes)
         assertEquals(2, lanes(strong = false, fourK = false).lanes)
@@ -35,7 +35,7 @@ class ThumbDecodeLanesTest {
         val strong4K = lanes(strong = true, fourK = true, cpus = 8)
         assertEquals(4, strong4K.ceiling(FetchPhase.GENERATING))
         assertEquals(4, strong4K.ceiling(FetchPhase.PLAYER_CLOSED))
-        assertEquals(2, strong4K.ceiling(FetchPhase.PLAYBACK))
+        assertEquals(1, strong4K.ceiling(FetchPhase.PLAYBACK))
         val strongHd = lanes(strong = true, fourK = false, cpus = 8)
         assertEquals(6, strongHd.ceiling(FetchPhase.GENERATING))
         assertEquals(2, strongHd.ceiling(FetchPhase.PLAYBACK))
@@ -90,8 +90,27 @@ class ThumbDecodeLanesTest {
         val c = lanes(cpus = 8)
         assertNull(c.feed(200, concurrent = 1, n = 20))           // other counts never decide
         assertEquals(2, c.lanes)
-        val ch = c.feed(300, concurrent = 2)                     // 300 > 1.25 x 200
+        val ch = c.feed(350, concurrent = 2)                     // 350 > 1.67 x 200
         assertEquals(1, ch!!.to)
+    }
+
+    @Test fun aSecondLaneStaysWhileItDeliversMorePicturesASecond() {
+        assertEquals(1.667, ThumbDecodeLanes.allowedRatio(2), 0.001)
+        assertEquals(1.25, ThumbDecodeLanes.allowedRatio(3), 0.001)
+        assertEquals(1.25, ThumbDecodeLanes.allowedRatio(4), 0.001)
+        // The Fire TV Stick 4K Max on a 4K remux in strips: 529 ms at one lane, 665 ms at two (up 59 % a second).
+        val c = lanes(strong = false, fourK = true, cpus = 4)
+        assertNull(c.onStrips(true))
+        assertEquals(2, c.feed(529, concurrent = 1)!!.to)
+        assertNull(c.feed(665, concurrent = 2, n = 20))
+        assertEquals(2, c.lanes)
+        val back = c.feed(900, concurrent = 2, n = 4)            // median passes 1.67 x 529 on the fourth
+        assertEquals(1, back!!.to)
+        assertTrue(back.reason, back.reason.startsWith("no gain"))
+        // Three lanes still need each decode within a quarter of the two-lane time.
+        val strong = lanes(cpus = 8)
+        assertEquals(3, strong.feed(300, concurrent = 2)!!.to)
+        assertEquals(2, strong.feed(380, concurrent = 3)!!.to)   // 380 > 1.25 x 300
     }
 
     @Test fun noLaneIsAddedWhileHot() {
@@ -130,7 +149,7 @@ class ThumbDecodeLanesTest {
     }
 
     @Test fun playbackClampsToItsCeiling() {
-        val c = lanes(cpus = 8)
+        val c = lanes(fourK = false, cpus = 8)
         c.feed(300, concurrent = 2)
         c.feed(330, concurrent = 3)
         assertEquals(4, c.lanes)
@@ -143,6 +162,16 @@ class ThumbDecodeLanesTest {
         assertNull(c.onPhase(FetchPhase.PLAYER_CLOSED))
         assertEquals(2, c.lanes)
         assertEquals(3, c.onDecode(300, 2, false)!!.to)            // room again with the player closed
+    }
+
+    @Test fun strongBox4KDecodesOneAtATimeWhileTheFilmPlays() {
+        val c = lanes(strong = true, fourK = true, cpus = 8)
+        c.feed(300, concurrent = 2)
+        assertEquals(3, c.lanes)
+        val ch = c.onPhase(FetchPhase.PLAYBACK)
+        assertEquals(1, ch!!.to)
+        assertNull(c.feed(300, concurrent = 1, n = 20))
+        assertEquals(1, c.lanes)
     }
 
     @Test fun smallBox4KStaysAtOneEverywhere() {
@@ -175,5 +204,22 @@ class ThumbDecodeLanesTest {
         assertEquals(0L, ThumbDecodeLanes.median(emptyList()))
         assertEquals(5L, ThumbDecodeLanes.median(listOf(9L, 5L, 1L)))
         assertEquals(4L, ThumbDecodeLanes.median(listOf(1L, 3L, 5L, 100L)))
+    }
+
+    @Test fun small4KInStripsGetsTwoLanesWhileNoFilmDecodes() {
+        val c = lanes(strong = false, fourK = true, cpus = 4)
+        assertNull(c.onStrips(true))
+        assertEquals(2, c.ceiling(FetchPhase.GENERATING))
+        assertEquals(2, c.ceiling(FetchPhase.PLAYER_CLOSED))
+        assertEquals(1, c.ceiling(FetchPhase.PLAYBACK))
+        val up = c.feed(900, concurrent = 1)
+        assertNotNull(up)
+        assertEquals(2, up!!.to)
+        assertNull(c.onStrips(true))
+        val down = c.onStrips(false)
+        assertNotNull(down)
+        assertEquals(1, down!!.to)
+        assertEquals("keyframes decode whole", down.reason)
+        assertEquals(1, lanes(strong = false, fourK = true, cpus = 2).also { it.onStrips(true) }.ceiling(FetchPhase.GENERATING))
     }
 }

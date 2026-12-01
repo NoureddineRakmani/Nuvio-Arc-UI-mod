@@ -141,6 +141,7 @@ class HomeEnrichmentRetryTest {
         }
         val tmdbMetadataService = mockk<TmdbMetadataService>(relaxed = true) {
             coEvery { fetchEnrichment(any(), any(), any()) } returns mockk<TmdbEnrichment>(relaxed = true)
+            coEvery { fetchHomeHero(any(), any(), any()) } returns mockk<TmdbEnrichment>(relaxed = true)
         }
         val viewModel = newViewModel(repository, tmdbService, tmdbMetadataService)
         viewModel.currentTmdbSettings = TmdbSettings(enabled = true, modernHomeEnabled = true)
@@ -165,7 +166,7 @@ class HomeEnrichmentRetryTest {
             "the external retry resolved, so it should now be cached too",
             itemId in viewModel.prefetchedExternalMetaIds
         )
-        coVerify(exactly = 1) { tmdbMetadataService.fetchEnrichment(eq("1399"), any(), any()) }
+        coVerify(exactly = 1) { tmdbMetadataService.fetchHomeHero(eq("1399"), any(), any()) }
     }
 
     /**
@@ -257,6 +258,7 @@ class HomeEnrichmentRetryTest {
         }
         val tmdbMetadataService = mockk<TmdbMetadataService>(relaxed = true) {
             coEvery { fetchEnrichment(any(), any(), any()) } returns mockk<TmdbEnrichment>(relaxed = true)
+            coEvery { fetchHomeHero(any(), any(), any()) } returns mockk<TmdbEnrichment>(relaxed = true)
         }
         val viewModel = newViewModel(repository, tmdbService, tmdbMetadataService)
         viewModel.currentTmdbSettings = TmdbSettings(enabled = true, modernHomeEnabled = true)
@@ -266,7 +268,7 @@ class HomeEnrichmentRetryTest {
         focusAndSettle(viewModel, item(itemId))
 
         assertEquals("external already resolved, so it is not fetched again", 0, calls.get())
-        coVerify(exactly = 0) { tmdbMetadataService.fetchEnrichment(any(), any(), any()) }
+        coVerify(exactly = 0) { tmdbMetadataService.fetchHomeHero(any(), any(), any()) }
     }
 
     @Test
@@ -319,8 +321,8 @@ class HomeEnrichmentRetryTest {
 
     private suspend fun focusAndSettle(viewModel: HomeViewModel, item: MetaPreview) {
         viewModel.onItemFocusPipeline(item)
-        // Debounce plus the fetch itself; the assertions that need a specific count poll instead.
-        delay(HomeViewModel.EXTERNAL_META_PREFETCH_FOCUS_DEBOUNCE_MS + 400)
+        // A settled focus rests long enough for the details pre-fetch, plus the fetch itself.
+        delay(maxOf(HomeViewModel.EXTERNAL_META_PREFETCH_FOCUS_DEBOUNCE_MS, DetailsPrefetchRest.AFTER_SETTLE_MS) + 400)
     }
 
     /**
@@ -473,6 +475,8 @@ class HomeEnrichmentRetryTest {
             cwEnrichmentCache = cwEnrichmentCache,
             profileManager = profileManager,
             tvRecommendationManager = mockk(relaxed = true),
+            simklSyncRepository = mockk(relaxed = true),
+            simklRewatchWriter = mockk(relaxed = true),
             homeRefreshSignal = mockk(relaxed = true),
             prefetchSelectionSupplier = mockk(relaxed = true),
             streamRepository = mockk(relaxed = true),

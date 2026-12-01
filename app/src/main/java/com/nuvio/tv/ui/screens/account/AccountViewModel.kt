@@ -11,14 +11,18 @@ import com.nuvio.tv.core.auth.AuthManager
 import com.nuvio.tv.core.auth.diagnostics.AuthDiagnosticsSession
 import com.nuvio.tv.core.logging.bodySnippetForLog
 import com.nuvio.tv.core.logging.diagnosticSummary
+import com.nuvio.tv.core.logging.forLog
 import com.nuvio.tv.core.logging.rawForLog
 import com.nuvio.tv.core.logging.urlForLog
+import com.nuvio.tv.core.logging.withoutRequestSecrets
 import com.nuvio.tv.core.plugin.PluginManager
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.core.qr.QrCodeGenerator
 import com.nuvio.tv.core.sync.AddonSyncService
 import com.nuvio.tv.core.sync.LibrarySyncService
 import com.nuvio.tv.core.sync.PluginSyncService
+import com.nuvio.tv.data.local.PluginSyncProfile
+import com.nuvio.tv.data.local.effectivePluginProfileId
 import com.nuvio.tv.core.sync.WatchProgressSyncService
 import com.nuvio.tv.core.sync.WatchedItemsSyncService
 import com.nuvio.tv.core.sync.ProfileSettingsSyncService
@@ -43,10 +47,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.security.SecureRandom
 import java.time.OffsetDateTime
 import java.util.Base64
@@ -159,7 +165,7 @@ class AccountViewModel @Inject constructor(
             authManager.signInWithEmail(email, password).fold(
                 onSuccess = {
                     pullRemoteData().onFailure { e ->
-                        Log.e("AccountViewModel", "signIn: pullRemoteData failed, continuing signed-in flow", e)
+                        Log.e("AccountViewModel", "signIn: pullRemoteData failed, continuing signed-in flow", e.forLog())
                     }
                     loadConnectedStats()
                     _uiState.update { it.copy(isLoading = false) }
@@ -216,7 +222,7 @@ class AccountViewModel @Inject constructor(
                     if (result.success) {
                         authManager.clearEffectiveUserIdCache()
                         pullRemoteData().onFailure { e ->
-                            Log.e("AccountViewModel", "claimSyncCode: pullRemoteData failed, continuing", e)
+                            Log.e("AccountViewModel", "claimSyncCode: pullRemoteData failed, continuing", e.forLog())
                         }
                         updateEffectiveOwnerId(_uiState.value.authState)
                         _uiState.update { it.copy(isLoading = false, syncClaimSuccess = true) }
@@ -236,6 +242,13 @@ class AccountViewModel @Inject constructor(
     fun signOut() {
         viewModelScope.launch {
             authManager.signOut()
+            _uiState.update { it.copy(connectedStats = null, isStatsLoading = false) }
+        }
+    }
+
+    fun continueWithoutAccount() {
+        viewModelScope.launch {
+            authManager.continueWithoutAccount()
             _uiState.update { it.copy(connectedStats = null, isStatsLoading = false) }
         }
     }
@@ -333,11 +346,15 @@ class AccountViewModel @Inject constructor(
                         Log.w(TAG, "QR_LOGIN[$traceId] start_device_login_session returned incomplete data deviceCodeBlank=${result.deviceCode.isBlank()} userCodeBlank=${result.userCode.isBlank()} urlBlank=${result.verificationUriComplete.isBlank()}")
                     }
                     val qrStartedAtMs = SystemClock.elapsedRealtime()
-                    val qrBitmap = runCatching { QrCodeGenerator.generate(result.verificationUriComplete, 420, margin = 1) }
+                    val qrBitmap = withContext(Dispatchers.Default) {
+                        runCatching { QrCodeGenerator.generate(result.verificationUriComplete, 420, margin = 1) }
+                    }
                         .onFailure { e ->
-                            Log.e(TAG, "QR_LOGIN[$traceId] QR bitmap generation failed url=${result.verificationUriComplete.urlForLog()} urlLength=${result.verificationUriComplete.length} error=${e.diagnosticSummary()}", e)
+                            Log.e(TAG, "QR_LOGIN[$traceId] QR bitmap generation failed url=${result.verificationUriComplete.urlForLog()} urlLength=${result.verificationUriComplete.length} error=${e.diagnosticSummary()}", e.forLog())
                         }
                         .getOrNull()
+                    // The session can be cleared or replaced while the bitmap is built off the main thread.
+                    if (activeQrLoginTraceId != traceId) return@launch
                     Log.d(
                         TAG,
                         "QR_LOGIN[$traceId] start_device_login_session ok totalElapsedMs=${SystemClock.elapsedRealtime() - startedAtMs} deviceCode=${result.deviceCode.rawForLog()} userCode=${result.userCode.rawForLog()} url=${result.verificationUriComplete.urlForLog()} urlLength=${result.verificationUriComplete.length} legacy=${result.legacy} expiresAt=${result.expiresAt} expiresAtMs=${expiresAtMillis ?: "-"} pollInterval=${result.pollIntervalSeconds} qrBitmap=${qrBitmap != null} qrElapsedMs=${SystemClock.elapsedRealtime() - qrStartedAtMs}"
@@ -358,7 +375,7 @@ class AccountViewModel @Inject constructor(
                     startQrLoginPolling()
                 },
                 onFailure = { e ->
-                    Log.e(TAG, "QR_LOGIN[$traceId] start_device_login_session failed totalElapsedMs=${SystemClock.elapsedRealtime() - startedAtMs} error=${e.diagnosticSummary()}", e)
+                    Log.e(TAG, "QR_LOGIN[$traceId] start_device_login_session failed totalElapsedMs=${SystemClock.elapsedRealtime() - startedAtMs} error=${e.diagnosticSummary()}", e.forLog())
                     diagnostics.finishFailure("start_device_login_session_failed", QR_ENDPOINT_START, error = e)
                     activeQrLoginDiagnostics = null
                     _uiState.update {
@@ -406,13 +423,13 @@ class AccountViewModel @Inject constructor(
                         diagnostics?.finishSuccess("qr_login_completed")
                         if (activeQrLoginDiagnostics === diagnostics) activeQrLoginDiagnostics = null
                         pullRemoteData().onFailure { e ->
-                            Log.e(TAG, "QR_LOGIN[${traceId ?: "-"}] exchange pullRemoteData failed, continuing error=${e.diagnosticSummary()}", e)
+                            Log.e(TAG, "QR_LOGIN[${traceId ?: "-"}] exchange pullRemoteData failed, continuing error=${e.diagnosticSummary()}", e.forLog())
                         }
                         loadConnectedStats()
                         _uiState.update { it.copy(isLoading = false, qrLoginStatus = context.getString(R.string.qr_login_success)) }
                     },
                     onFailure = { e ->
-                        Log.e(TAG, "QR_LOGIN[${traceId ?: "-"}] exchange failed elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs} error=${e.diagnosticSummary()}", e)
+                        Log.e(TAG, "QR_LOGIN[${traceId ?: "-"}] exchange failed elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs} error=${e.diagnosticSummary()}", e.forLog())
                         diagnostics?.finishFailure("exchange_tv_login_session_failed", QR_ENDPOINT_EXCHANGE, error = e)
                         if (activeQrLoginDiagnostics === diagnostics) activeQrLoginDiagnostics = null
                         _uiState.update {
@@ -574,7 +591,7 @@ class AccountViewModel @Inject constructor(
     private fun userFriendlyError(e: Throwable): String {
         val raw = e.message ?: ""
         val message = raw.lowercase()
-        val compactRaw = raw.bodySnippetForLog()
+        val compactRaw = raw.withoutRequestSecrets().bodySnippetForLog()
         Log.w(TAG, "Raw error: $compactRaw")
 
         val resId = when {
@@ -701,7 +718,7 @@ class AccountViewModel @Inject constructor(
                 }
             },
             onFailure = { e ->
-                Log.e(TAG, "QR_LOGIN[${traceId ?: "-"}] poll attempt=$attempt failed elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs} error=${e.diagnosticSummary()}", e)
+                Log.e(TAG, "QR_LOGIN[${traceId ?: "-"}] poll attempt=$attempt failed elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs} error=${e.diagnosticSummary()}", e.forLog())
                 cancelQrLoginPolling()
                 diagnostics?.finishFailure("poll_tv_login_session_failed", QR_ENDPOINT_POLL, error = e)
                 if (activeQrLoginDiagnostics === diagnostics) activeQrLoginDiagnostics = null
@@ -726,16 +743,12 @@ class AccountViewModel @Inject constructor(
             // Capture profile ID once to prevent cross-profile data leaks
             // if the user switches profiles during this long-running operation.
             val profileId = profileManager.activeProfileId.value
+            val pluginProfileId = effectivePluginProfileId(
+                usesPrimaryPlugins = profileManager.activeProfile?.usesPrimaryPlugins == true,
+                activeProfileId = profileId
+            )
             profileSettingsSyncService.pullCurrentProfileFromRemote()
             providerCredentialSyncService.syncFromRemote(profileId).getOrElse { throw it }
-            pluginManager.isSyncingFromRemote = true
-            val remotePlugins = pluginSyncService.getRemoteRepoUrls().getOrElse { throw it }
-            pluginManager.reconcileWithRemoteRepoUrls(
-                remotePlugins = remotePlugins,
-                removeMissingLocal = true
-            )
-            pluginManager.isSyncingFromRemote = false
-            pluginManager.flushPendingSync()
 
             addonRepository.isSyncingFromRemote = true
             val remoteAddonUrls = addonSyncService.fetchAndApplyRemoteAddonUrls().getOrElse { throw it }
@@ -772,7 +785,7 @@ class AccountViewModel @Inject constructor(
                         )
                     },
                     onFailure = { e ->
-                        Log.e("AccountViewModel", "pullRemoteData: failed to pull library items", e)
+                        Log.e("AccountViewModel", "pullRemoteData: failed to pull library items", e.forLog())
                     }
                 )
                 libraryRepository.hasCompletedInitialPull = true
@@ -799,6 +812,16 @@ class AccountViewModel @Inject constructor(
                     Log.d("AccountViewModel", "pullRemoteData: detected unsynced watched items in Trakt mode, pushing")
                     watchedItemsSyncService.pushToRemote(profileId)
                 }
+            }
+            withContext(PluginSyncProfile(pluginProfileId)) {
+                pluginManager.isSyncingFromRemote = true
+                val remotePlugins = pluginSyncService.getRemoteRepoUrls().getOrElse { throw it }
+                pluginManager.reconcileWithRemoteRepoUrls(
+                    remotePlugins = remotePlugins,
+                    removeMissingLocal = true
+                )
+                pluginManager.isSyncingFromRemote = false
+                pluginManager.flushPendingSync()
             }
             return Result.success(Unit)
         } catch (e: Exception) {

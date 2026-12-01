@@ -27,6 +27,8 @@ class TraktTrackingProgressProvider @Inject constructor(
     override val allProgress = service.observeAllProgress()
     override val remoteProgressLoaded = service.observeRemoteProgressLoaded()
     override val watchedMovieIds = service.observeAllWatchedMovieIds()
+    override val tasteHistory = service.observeTasteHistory()
+    override val reportedWatchedMovieIds = service.observeReportedWatchedMovieIds()
     override val nextUpSeeds = combine(
         service.observeWatchedShowSeeds(),
         service.observeAllProgress().map { items ->
@@ -42,6 +44,8 @@ class TraktTrackingProgressProvider @Inject constructor(
     }
 
     override fun episodeProgress(contentId: String) = service.observeEpisodeProgress(contentId)
+
+    override fun loadedEpisodeProgress(contentId: String) = service.loadedEpisodeProgress(contentId)
 
     override fun airedEpisodeOrder(contentId: String) = service.observeAiredEpisodes(contentId)
 
@@ -71,8 +75,18 @@ class TraktTrackingProgressProvider @Inject constructor(
         if (quiet) service.updateOptimisticProgressQuietly(progress) else service.applyOptimisticProgress(progress)
     }
 
+    override fun applyOptimisticProgressBatch(progressList: List<WatchProgress>, quiet: Boolean) {
+        if (progressList.isEmpty()) return
+        service.applyOptimisticProgressBatch(progressList, requestSync = !quiet)
+    }
+
     override fun applyOptimisticRemoval(contentId: String, season: Int?, episode: Int?) =
         service.applyOptimisticRemoval(contentId, season, episode)
+
+    override fun applyOptimisticRemovalBatch(contentId: String, episodes: List<Pair<Int, Int>>) {
+        if (episodes.isEmpty()) return
+        service.applyOptimisticRemovalBatch(contentId, episodes)
+    }
 
     override fun clearOptimistic() = service.clearOptimistic()
 

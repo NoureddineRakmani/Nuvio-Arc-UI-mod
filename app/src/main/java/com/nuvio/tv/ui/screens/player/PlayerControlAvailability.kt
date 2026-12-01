@@ -18,12 +18,12 @@ internal fun playerControlAvailability(
     if (!state.isServerStream) add(PlayerControlAction.EXTERNAL)
     if (!timeline.isLive && timeline.duration > 0L) add(PlayerControlAction.RESTART)
     if (state.currentSeason != null && state.currentEpisode != null) add(PlayerControlAction.EPISODES)
+    if (state.chapters.isNotEmpty()) add(PlayerControlAction.CHAPTERS)
     if (state.nextEpisode?.hasAired == true && (state.postPlayMode as? PostPlayMode.AutoPlay)?.let {
         !it.searching && it.countdownSec == null
     } != false) add(PlayerControlAction.NEXT_EPISODE)
     if (state.audioTracks.isNotEmpty()) add(PlayerControlAction.AUDIO)
     if (state.subtitleTracks.isNotEmpty() || state.addonSubtitles.isNotEmpty()) add(PlayerControlAction.SUBTITLES)
     if (!state.tunnelingEnabled && !appliedTunneling) add(PlayerControlAction.ASPECT)
-    if (reportsAvailable && state.playbackIssueReportsEnabled && state.playbackIssueReportStatus != PlaybackIssueReportStatus.Sending &&
-        state.playbackIssueReportStatus != PlaybackIssueReportStatus.Sent) add(PlayerControlAction.REPORT)
+    if (reportsAvailable && state.playbackIssueReportsEnabled && !state.playbackIssueReportStatus.isReportBusyOrDone) add(PlayerControlAction.REPORT)
 }

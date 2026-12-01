@@ -2,6 +2,11 @@
 
 package com.nuvio.tv.ui.screens.settings
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import android.content.Intent
@@ -898,12 +903,16 @@ private fun PersonAvatar(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val painter = rememberAsyncImagePainter(
-        model = ImageRequest.Builder(context)
+    val avatarPx = with(androidx.compose.ui.platform.LocalDensity.current) { 72.dp.roundToPx() }
+    // Built once per avatar and decoded at the card's size, not at the full upload size.
+    val request = remember(context, avatarUrl, avatarPx) {
+        ImageRequest.Builder(context)
             .data(avatarUrl)
+            .size(avatarPx)
             .crossfade(true)
             .build()
-    )
+    }
+    val painter = rememberAsyncImagePainter(model = request)
 
     Box(
         modifier = modifier
@@ -946,6 +955,10 @@ private fun RowScope.SupportersTabButton(
             .weight(1f)
             .heightIn(min = 54.dp)
             .focusRequester(focusRequester)
+            .semantics {
+                role = Role.Tab
+                this.selected = selected
+            }
             .then(
                 if (leftFocusRequester != null) {
                     Modifier.focusProperties { left = leftFocusRequester }

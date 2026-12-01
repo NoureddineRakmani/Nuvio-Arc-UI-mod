@@ -34,12 +34,11 @@ class CalendarHomeTest {
     private fun ep(airedAgo: Duration, episode: Int = 1) =
         CalendarEntry(season = 1, episode = episode, airInstantMs = now.minus(airedAgo).toEpochMilli())
 
-    @Test fun settledRefreshOncePerStartThenAfterSixHoursAway() {
+    @Test fun settledRefreshOncePerStartThenEverySixHours() {
         val sixHours = Duration.ofHours(6).toMillis()
-        assertTrue(calendarSettledRefreshDue(null, backgroundedSince = false, nowMs = 0))
-        assertFalse(calendarSettledRefreshDue(0, backgroundedSince = false, nowMs = sixHours * 2))
-        assertFalse(calendarSettledRefreshDue(0, backgroundedSince = true, nowMs = sixHours - 1))
-        assertTrue(calendarSettledRefreshDue(0, backgroundedSince = true, nowMs = sixHours))
+        assertTrue(calendarSettledRefreshDue(null, nowMs = 0))
+        assertFalse(calendarSettledRefreshDue(0, nowMs = sixHours - 1))
+        assertTrue(calendarSettledRefreshDue(0, nowMs = sixHours))
     }
 
     @Test fun nextReminderIsTheEarliestFutureDueOfABellTitle() {
@@ -138,6 +137,89 @@ class CalendarHomeTest {
         assertEquals(CalendarComingUpWhen.NEW, items.single().whenKind)
     }
 
+    private fun beavis(vararg extra: Pair<String, CalendarEntry>) = show(
+        "tt49022",
+        CalendarEntry(season = 4, episode = 5, title = "Old Beavis and Butt-Head in Beavis Take the Wheel", airDate = "2026-10-01"),
+        CalendarEntry(season = 4, episode = 6, title = "Humor in Uniform with Tom Anderson", airDate = "2026-10-01"),
+        CalendarEntry(season = 4, episode = 7, title = "Beavis and Butt-Head in Pleasure Washer", airDate = "2026-10-01"),
+        CalendarEntry(season = 4, episode = 8, title = "Beavis and Butt-Head in Schlongmerica", airDate = "2026-10-08"),
+        name = "Beavis"
+    )
+
+    private val nuvioBeavis = listOf(
+        CalendarKnownEpisode(4, 5, "Beavis, Take the Wheel", LocalDate.parse("2026-10-01")),
+        CalendarKnownEpisode(4, 6, "Pleasure Washer", LocalDate.parse("2026-10-01")),
+        CalendarKnownEpisode(4, 7, "Schlongmerica", LocalDate.parse("2026-10-08"))
+    )
+
+    private fun beavisWatched() = CalendarWatchedIndex.Builder().add("tt49022", 4, 5).add("tt49022", 4, 6)
+
+    @Test fun tvmazeCountingAShortStaysNewWhenOnlyNumbersAreKnown() {
+        val item = buildCalendarComingUp(listOf(beavis()), beavisWatched().build(), now, sydney).single()
+        assertEquals(CalendarComingUpWhen.NEW, item.whenKind)
+        assertEquals(7, item.entry.episode)
+    }
+
+    @Test fun episodesAreMatchedToNuviosListByDateAndName() {
+        val watched = beavisWatched().episodes(CalendarIds(imdb = "tt49022"), nuvioBeavis).build()
+        val item = buildCalendarComingUp(listOf(beavis()), watched, now, sydney).single()
+        assertEquals(8, item.entry.episode)
+        assertEquals(CalendarComingUpWhen.WEEKDAY, item.whenKind)
+        assertFalse(watched.isWatched(beavis(), beavis().entries.first { it.episode == 8 }))
+    }
+
+    @Test fun aNameMatchAllowsADayBetweenTheDatesAndNoMatchFallsBackToNumbers() {
+        val shifted = nuvioBeavis.map { it.copy(date = it.date.plusDays(1)) }
+        val watched = CalendarWatchedIndex.Builder().add("tt49022", 4, 6).episodes(CalendarIds(imdb = "tt49022"), shifted).build()
+        val title = beavis()
+        assertTrue(watched.isWatched(title, title.entries.first { it.episode == 7 }))
+        assertTrue(watched.isWatched(title, title.entries.first { it.episode == 6 }))
+        assertFalse(watched.isWatched(title, title.entries.first { it.episode == 5 }))
+    }
+
+    @Test fun nextUpNotOutYetMeansNothingOlderIsNew() {
+        val watched = beavisWatched().nextUpNotAired("tt49022", LocalDate.parse("2026-10-08")).build()
+        val item = buildCalendarComingUp(listOf(beavis()), watched, now, sydney).single()
+        assertEquals(8, item.entry.episode)
+        assertEquals(CalendarComingUpWhen.WEEKDAY, item.whenKind)
+    }
+
+    @Test fun theNextUpEpisodeOutEarlierInTheCalendarStaysNew() {
+        val dexter = show(
+            "tt2",
+            CalendarEntry(season = 2, episode = 1, title = "Risky Business", airDate = "2026-10-02"),
+            CalendarEntry(season = 2, episode = 2, title = "Young Blood", airDate = "2026-10-09"),
+            name = "Dexter"
+        )
+        val watched = CalendarWatchedIndex.Builder().add("tt2", 1, 10)
+            .nextUpNotAired("tt2", LocalDate.parse("2026-10-05"), 2, 1, "Risky Business").build()
+        val item = buildCalendarComingUp(listOf(dexter), watched, now, sydney).single()
+        assertEquals(1, item.entry.episode)
+        assertEquals(CalendarComingUpWhen.NEW, item.whenKind)
+    }
+
+    @Test fun aShortNumberedLikeTheNextUpEpisodeStillCountsAsWatched() {
+        val watched = beavisWatched()
+            .nextUpNotAired("tt49022", LocalDate.parse("2026-10-08"), 4, 7, "Schlongmerica").build()
+        val item = buildCalendarComingUp(listOf(beavis()), watched, now, sydney).single()
+        assertEquals(8, item.entry.episode)
+        assertEquals(CalendarComingUpWhen.WEEKDAY, item.whenKind)
+    }
+
+    @Test fun nextUpOutTheSameDayStillShowsNew() {
+        val watched = CalendarWatchedIndex.Builder().nextUpNotAired("tt49022", LocalDate.parse("2026-10-01")).build()
+        val item = buildCalendarComingUp(listOf(beavis()), watched, now, sydney).single()
+        assertEquals(CalendarComingUpWhen.NEW, item.whenKind)
+    }
+
+    @Test fun nuviosEpisodeListNeedsANumberAndADate() {
+        fun video(s: Int?, e: Int?, released: String?) = com.nuvio.tv.domain.model.Video(
+            id = "v", title = "Pleasure Washer", released = released, thumbnail = null, season = s, episode = e, overview = null
+        )
+        val list = calendarKnownEpisodes(listOf(video(4, 6, "2026-10-01T00:00:00.000Z"), video(null, 1, "2026-10-01"), video(4, 7, null)))
+        assertEquals(listOf(CalendarKnownEpisode(4, 6, "Pleasure Washer", LocalDate.parse("2026-10-01"))), list)
+    }
+
     @Test fun oneCardPerTitleAndNewWins() {
         val title = show("tt1", at("2026-10-05T20:00", 1), at("2026-10-06T08:00", 2), at("2026-10-12T20:00", 3))
         val item = buildCalendarComingUp(listOf(title), null, now, sydney).single()
@@ -163,6 +245,30 @@ class CalendarHomeTest {
         assertEquals(15, row.size)
         assertEquals(row.sortedBy { it.date }, row)
         assertTrue(row.all { it.date >= LocalDate.of(2026, 10, 10) })
+    }
+
+    @Test fun aWeekOfNewCardsLeavesRoomForTodayAndTomorrow() {
+        val out = (1..20).map { show("tt$it", at("2026-10-0${1 + it % 5}T20:00"), name = "out $it") }
+        val tomorrow = show("tt50", CalendarEntry(season = 1, episode = 1, airDate = "2026-10-07"), name = "Tomorrow")
+        val tonight = show("tt51", at("2026-10-06T20:30"), name = "Tonight")
+        val friday = show("tt52", at("2026-10-09T20:00"), name = "Friday")
+
+        val row = buildCalendarComingUp(out + listOf(friday, tomorrow, tonight), null, now, sydney)
+        assertEquals(15, row.size)
+        assertEquals(13, row.count { it.whenKind == CalendarComingUpWhen.NEW })
+        assertEquals(listOf("Tonight", "Tomorrow"), row.takeLast(2).map { it.title.name })
+        assertTrue(row.take(13).all { it.whenKind == CalendarComingUpWhen.NEW })
+
+        val onlyLater = buildCalendarComingUp(out + friday, null, now, sydney)
+        assertEquals(15, onlyLater.count { it.whenKind == CalendarComingUpWhen.NEW })
+
+        val soon = (60..69).map { show("tt$it", at("2026-10-07T${it - 50}:00"), name = "soon $it") }
+        val busy = buildCalendarComingUp(out + soon, null, now, sydney)
+        assertEquals(10, busy.count { it.whenKind == CalendarComingUpWhen.NEW })
+        assertEquals((60..64).map { "soon $it" }, busy.takeLast(5).map { it.title.name })
+
+        val few = buildCalendarComingUp(out.take(3) + soon, null, now, sydney)
+        assertEquals(13, few.size)
     }
 
     @Test fun contentIdsPreferTheAppsOwnId() {

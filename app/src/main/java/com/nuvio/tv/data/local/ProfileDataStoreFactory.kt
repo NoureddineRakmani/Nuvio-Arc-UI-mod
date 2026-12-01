@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStoreFile
 import com.nuvio.tv.domain.model.DiscoverLocation
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -19,7 +20,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
@@ -34,6 +38,7 @@ private val retainedStandaloneDataStoreNames = setOf(
     "debug_settings",
     "device_local_player_prefs",
     "device_ui_preferences_v2",
+    "format_check_device",
     "profile_lock_state",
     "profile_settings",
     "seek_thumbnails",
@@ -48,6 +53,25 @@ internal fun isProfileScopedDataStoreFile(fileName: String): Boolean {
 }
 
 private const val SHADOW_PART_SUFFIX = ".part"
+
+/** A tracker history kept beside its settings store, named `<store>.<id>.history.json`. */
+internal const val TRACKER_HISTORY_FILE_SUFFIX = ".history.json"
+
+/** [profileId] null matches every profile's history files. */
+internal fun isTrackerHistoryFile(fileName: String, profileId: Int? = null): Boolean {
+    val base = fileName.removeSuffix(SHADOW_PART_SUFFIX)
+    if (!base.endsWith(TRACKER_HISTORY_FILE_SUFFIX)) return false
+    return profileId == null || base.substringBefore('.').endsWith("_p$profileId")
+}
+
+/** Store data whose lookup runs on [lookupDispatcher], so a collector on the main thread never waits on store creation. */
+internal fun ProfileDataStoreFactory.dataOffMain(
+    profileId: Int,
+    featureName: String,
+    lookupDispatcher: CoroutineDispatcher
+): Flow<Preferences> = flow {
+    emitAll(withContext(lookupDispatcher) { get(profileId, featureName) }.data)
+}
 
 private class ScopedDataStore(
     val store: DataStore<Preferences>,
@@ -95,6 +119,9 @@ class ProfileDataStoreFactory @Inject constructor(
     internal val historyGenerationChanges: kotlinx.coroutines.flow.StateFlow<Long> get() = historyGenerations
     private val generationOwnedFeatures = setOf("watched_items_preferences", WATCH_PROGRESS_METADATA_FEATURE, WATCH_PROGRESS_RECENT_FEATURE, WATCH_PROGRESS_ARCHIVE_FEATURE)
     private var resetting = false
+
+    /** Whole tracker histories: a damaged file is fetched again from the tracker, so no backup copy is kept. */
+    private val noShadowFeatures = setOf("mdblist_sync", "simkl_sync", "wetrakr_sync")
     private val retiringProfiles = mutableSetOf<Int>()
 
     /** Set of DataStore file names that were reset due to corruption during this session. */
@@ -102,17 +129,42 @@ class ProfileDataStoreFactory @Inject constructor(
 
     fun get(profileId: Int, featureName: String): DataStore<Preferences> {
         val fileName = if (profileId == 1) featureName else "${featureName}_p$profileId"
+        synchronized(lock) { cachedStore(profileId, fileName)?.let { return it } }
+        // File system work stays outside the lock: slow storage must not hold up lookups of other stores.
+        val dataStoreDir = prepareStoreFile(fileName)
         synchronized(lock) {
-            if (profileId in deletedProfileIds || profileId in retiringProfiles) {
-                throw CancellationException("Profile store unavailable during retirement")
-            }
-            cache[fileName]?.let {
-                if (resetting && it.store is ProfileStoreLifetime) throw CancellationException("Profile store reset in progress")
-                return it.store
-            }
-            if (resetting) throw CancellationException("Profile store reset in progress")
-            return createAndCache(fileName).store
+            cachedStore(profileId, fileName)?.let { return it }
+            return createAndCache(fileName, dataStoreDir).store
         }
+    }
+
+    private fun cachedStore(profileId: Int, fileName: String): DataStore<Preferences>? {
+        if (profileId in deletedProfileIds || profileId in retiringProfiles) {
+            throw CancellationException("Profile store unavailable during retirement")
+        }
+        cache[fileName]?.let {
+            if (resetting && it.store is ProfileStoreLifetime) throw CancellationException("Profile store reset in progress")
+            return it.store
+        }
+        if (resetting) throw CancellationException("Profile store reset in progress")
+        return null
+    }
+
+    private fun prepareStoreFile(fileName: String): File {
+        // Ensure the datastore directory exists — prevents ENOENT on first read
+        // when a profile-scoped file hasn't been created yet.
+        val dataStoreDir = File(context.filesDir, "datastore")
+        if (!dataStoreDir.exists()) {
+            dataStoreDir.mkdirs()
+        }
+        // DataStore 1.1.x (okio-based) can throw FileNotFoundException if the file
+        // doesn't exist yet and a race condition occurs. Pre-create an empty file
+        // to avoid this edge case (DataStore will overwrite on first write).
+        val targetFile = File(dataStoreDir, "$fileName.preferences_pb")
+        if (!targetFile.exists()) {
+            try { targetFile.createNewFile() } catch (_: Exception) { }
+        }
+        return dataStoreDir
     }
 
     suspend fun clearProfile(profileId: Int) {
@@ -127,7 +179,9 @@ class ProfileDataStoreFactory @Inject constructor(
                 try {
                     retireStores(stores)
                     File(context.filesDir, "datastore").listFiles()?.forEach { file ->
-                        if (file.name.removeSuffix(SHADOW_PART_SUFFIX).removeSuffix(".bak").endsWith("_p$profileId.preferences_pb")) file.delete()
+                        if (file.name.removeSuffix(SHADOW_PART_SUFFIX).removeSuffix(".bak").endsWith("_p$profileId.preferences_pb") ||
+                            isTrackerHistoryFile(file.name, profileId)
+                        ) file.delete()
                     }
                 } finally {
                     synchronized(lock) { retiringProfiles.remove(profileId); historyGenerations.value++ }
@@ -157,6 +211,7 @@ class ProfileDataStoreFactory @Inject constructor(
                         val baseName = file.name.removeSuffix(SHADOW_PART_SUFFIX).removeSuffix(".bak")
                         val isShadowCopy = baseName != file.name
                         if (isProfileScopedDataStoreFile(baseName) && (isShadowCopy || baseName !in retainedFiles)) file.delete()
+                        if (isTrackerHistoryFile(file.name)) file.delete()
                     }
                 }
                 deletedProfileIds.clear()
@@ -195,7 +250,7 @@ class ProfileDataStoreFactory @Inject constructor(
         Unit
     }
 
-    private fun createAndCache(fileName: String): ScopedDataStore {
+    private fun createAndCache(fileName: String, dataStoreDir: File): ScopedDataStore {
         val job = SupervisorJob()
         val scope = CoroutineScope(Dispatchers.IO + job)
         val migrations = if (fileName == "layout_settings" || fileName.startsWith("layout_settings_p")) {
@@ -203,20 +258,7 @@ class ProfileDataStoreFactory @Inject constructor(
         } else {
             emptyList()
         }
-        // Ensure the datastore directory exists — prevents ENOENT on first read
-        // when a profile-scoped file hasn't been created yet.
-        val dataStoreDir = File(context.filesDir, "datastore")
-        if (!dataStoreDir.exists()) {
-            dataStoreDir.mkdirs()
-        }
-        // DataStore 1.1.x (okio-based) can throw FileNotFoundException if the file
-        // doesn't exist yet and a race condition occurs. Pre-create an empty file
-        // to avoid this edge case (DataStore will overwrite on first write).
-        val targetFile = File(dataStoreDir, "$fileName.preferences_pb")
-        if (!targetFile.exists()) {
-            try { targetFile.createNewFile() } catch (_: Exception) { }
-        }
-        val store = PreferenceDataStoreFactory.create(
+        val store = DiskFullSafeDataStore(PreferenceDataStoreFactory.create(
             corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler { ex ->
                 Log.e("ProfileDataStoreFactory", "DataStore corrupted ($fileName): ${ex.message} — attempting shadow copy recovery")
                 val recovered = recoverFromShadowCopy(fileName)
@@ -232,12 +274,17 @@ class ProfileDataStoreFactory @Inject constructor(
             scope = scope,
             migrations = migrations,
             produceFile = { context.preferencesDataStoreFile(fileName) }
-        )
+        ), fileName)
 
-        // Wrap store to persist a shadow copy after each successful read.
-        // The shadow copy is written once on first data emission (app start),
-        // ensuring a consistent backup exists before any corruption can occur.
-        val wrappedStore = ShadowCopyDataStore(store, fileName, scope, this)
+        // Wrap store to persist a shadow copy: on the first read only when the copy is missing or older than the
+        // store, and after every edit that changed something.
+        val keepsShadow = noShadowFeatures.none { feature -> fileName == feature || fileName.startsWith("${feature}_p") }
+        val wrappedStore = if (keepsShadow) {
+            ShadowCopyDataStore(store, fileName, scope, this)
+        } else {
+            scope.launch { runCatching { File(dataStoreDir, "$fileName.preferences_pb.bak").delete() } }
+            store
+        }
 
         val owned = generationOwnedFeatures.any { feature -> fileName == feature || fileName.startsWith("${feature}_p") }
         val scoped = ScopedDataStore(if (owned) ProfileStoreLifetime(wrappedStore, historyGenerations) else wrappedStore, scope, job)
@@ -246,6 +293,13 @@ class ProfileDataStoreFactory @Inject constructor(
     }
 
     internal fun currentShadowGeneration(): Long = shadowGeneration
+
+    internal fun shadowCopyIsCurrent(fileName: String): Boolean {
+        val dataStoreDir = File(context.filesDir, "datastore")
+        val backupFile = File(dataStoreDir, "$fileName.preferences_pb.bak")
+        val storeFile = File(dataStoreDir, "$fileName.preferences_pb")
+        return backupFile.length() > 0L && backupFile.lastModified() > storeFile.lastModified()
+    }
 
     /** Writes [preferences] to the shadow copy without opening the live store file, which DataStore renames over. */
     internal suspend fun writeShadowCopy(fileName: String, preferences: Preferences, generation: Long) {
@@ -313,22 +367,36 @@ private class ShadowCopyDataStore(
     private var shadowWritten = false
     private val shadowMutex = Mutex()
 
+    @Volatile
+    private var firstReadChecked = false
+
     override val data: kotlinx.coroutines.flow.Flow<Preferences>
         get() = delegate.data.also {
-            if (!shadowWritten) launchShadowCopy()
+            if (!shadowWritten && !firstReadChecked) {
+                firstReadChecked = true
+                launchShadowCopy(onlyIfStale = true)
+            }
         }
 
     override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences {
-        val result = delegate.updateData(transform)
-        launchShadowCopy()
+        var before: Preferences? = null
+        val result = delegate.updateData { current ->
+            before = current
+            transform(current)
+        }
+        if (result !== before && result != before) launchShadowCopy()
         return result
     }
 
     // Each copy reads the newest data under the mutex, so a late copy never overwrites a newer one.
-    private fun launchShadowCopy() {
+    private fun launchShadowCopy(onlyIfStale: Boolean = false) {
         scope.launch(Dispatchers.IO) {
             try {
                 shadowMutex.withLock {
+                    if (onlyIfStale && (shadowWritten || factory.shadowCopyIsCurrent(fileName))) {
+                        shadowWritten = true
+                        return@withLock
+                    }
                     val generation = factory.currentShadowGeneration()
                     factory.writeShadowCopy(fileName, delegate.data.first(), generation)
                     shadowWritten = true

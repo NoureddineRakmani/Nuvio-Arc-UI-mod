@@ -6,6 +6,14 @@
     <string name="calendar_title">Lịch</string>
     <string name="calendar_view_list">Danh sách</string>
     <string name="calendar_view_month">Tháng</string>
+    <string name="calendar_view_week">Tuần</string>
+    <string name="calendar_filter_all">Tất cả</string>
+    <string name="calendar_filter_shows">Phim bộ</string>
+    <string name="calendar_filter_films">Phim lẻ</string>
+    <string name="calendar_week_empty">Tuần này không có gì</string>
+    <string name="calendar_cd_week_previous">Tuần trước</string>
+    <string name="calendar_cd_week_next">Tuần sau</string>
+    <string name="calendar_next_from">Tiếp theo của %1$s</string>
     <string name="calendar_times_in">Giờ theo %1$s</string>
     <string name="calendar_zone_with_city">%1$s (%2$s)</string>
     <string name="calendar_credit">Giờ phát sóng từ TVmaze</string>
@@ -18,6 +26,7 @@
     <string name="calendar_section_no_date">Chưa có ngày</string>
     <string name="calendar_section_no_date_hint">Sẽ trở lại hoặc đang sản xuất</string>
     <string name="calendar_episode_code">M%1$d T%2$d</string>
+    <string name="calendar_episode_range">M%1$d T%2$d–T%3$d</string>
     <string name="calendar_line_join">%1$s · %2$s</string>
     <string name="calendar_film_cinema">Ngoài rạp</string>
     <string name="calendar_film_digital">Phát trực tuyến và bản kỹ thuật số</string>
@@ -25,6 +34,8 @@
     <string name="calendar_show_in_production">Đang sản xuất</string>
     <string name="calendar_show_next_unknown">Tập tiếp theo chưa có ngày</string>
     <string name="calendar_time_not_announced">Chưa công bố giờ</string>
+    <string name="calendar_streaming">Phát trực tuyến</string>
+    <string name="calendar_time_about">Khoảng %1$s</string>
     <string name="calendar_unknown_title">Không có tiêu đề</string>
     <string name="calendar_label_new_show">Chương trình mới</string>
     <string name="calendar_label_season_premiere">Mở màn mùa</string>
@@ -80,6 +91,9 @@
     <string name="calendar_setting_corner_sub">Thông báo ngắn ở góc màn hình khi chương trình đã bật chuông có tập mới</string>
     <string name="calendar_setting_lists">Gồm danh sách của tôi</string>
     <string name="calendar_setting_lists_sub">Theo dõi cả nội dung trong danh sách Trakt và MDBList của bạn. Danh sách dài sẽ làm Lịch rối.</string>
+    <string name="calendar_setting_other_services">Theo dõi cả các dịch vụ khác của tôi</string>
+    <string name="calendar_setting_other_services_from">Thư viện của bạn lấy từ %1$s và thư viện Nuvio của bạn. Bật để theo dõi cả Trakt, Simkl và MDBList.</string>
+    <string name="calendar_setting_other_services_nuvio">Thư viện của bạn lấy từ thư viện Nuvio của bạn. Bật để theo dõi cả Trakt, Simkl và MDBList.</string>
     <string name="calendar_setting_hidden">Chương trình đã ẩn</string>
     <string name="calendar_setting_hidden_sub">Nội dung bạn đã ẩn khỏi Lịch. Chọn một mục để hiện lại.</string>
     <plurals name="calendar_setting_hidden_value">
@@ -91,9 +105,15 @@
     <string name="calendar_setting_coming_up">Hàng Mới và sắp tới</string>
     <string name="calendar_setting_coming_up_sub">Một hàng sau Tiếp tục xem với các tập và phim mới, sắp ra mắt từ Lịch của bạn</string>
     <string name="calendar_coming_up_title">Mới và sắp tới</string>
+    <string name="calendar_coming_up_takes_upcoming">Khi hàng Mới và sắp tới của Lịch đang bật, các tập này sẽ hiển thị ở Mới và sắp tới thay thế.</string>
     <string name="calendar_coming_up_new">Mới</string>
     <string name="calendar_coming_up_today_at">Hôm nay %1$s</string>
     <string name="calendar_coming_up_tonight_at">Tối nay %1$s</string>
+    <string name="calendar_coming_up_hide">Ẩn khỏi Mới và sắp tới</string>
+    <string name="calendar_coming_up_hidden">Đã ẩn khỏi Mới và sắp tới</string>
+    <string name="calendar_coming_up_hidden_sub">Chương trình bạn đã ẩn khỏi hàng Mới và sắp tới. Vẫn còn trong Lịch và Thư viện.</string>
+    <string name="calendar_coming_up_hidden_dialog_subtitle">Chọn một chương trình để hiện lại trong Mới và sắp tới</string>
+    <string name="calendar_coming_up_unhide_all">Hiện tất cả</string>
     <string name="calendar_reminder_title_one">Tập mới</string>
     <string name="calendar_reminder_title_one_film">Phim mới</string>
     <string name="calendar_reminder_title_one_release">Nội dung mới</string>

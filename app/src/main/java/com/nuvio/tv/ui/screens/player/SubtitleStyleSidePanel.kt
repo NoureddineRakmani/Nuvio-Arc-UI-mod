@@ -2,12 +2,13 @@
 
 package com.nuvio.tv.ui.screens.player
 
-import com.nuvio.tv.data.local.SubtitleEdgeStyle
+import com.nuvio.tv.data.local.SubtitleOutlineSize
+import com.nuvio.tv.data.local.next
 import com.nuvio.tv.ui.screens.settings.SubtitleFontDialog
-import com.nuvio.tv.ui.screens.settings.SubtitleEdgeDialog
-import com.nuvio.tv.ui.screens.settings.subtitleFontName
-import com.nuvio.tv.ui.screens.settings.subtitleEdgeName
+import com.nuvio.tv.ui.screens.settings.subtitleFontLabel
+import com.nuvio.tv.ui.screens.settings.subtitleOutlineSizeName
 import com.nuvio.tv.ui.theme.NuvioTheme
+import com.nuvio.tv.ui.util.keepLtr
 
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -48,6 +49,14 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
@@ -61,8 +70,6 @@ import com.nuvio.tv.data.local.SubtitleStyleSettings
 import androidx.compose.ui.res.stringResource
 import com.nuvio.tv.R
 
-
-
 private val StyleCardWidth = 220.dp
 private val StyleCardHeight = 102.dp
 private val StyleCardGap = NuvioTheme.spacing.md
@@ -75,22 +82,33 @@ internal fun SubtitleStyleSidePanel(
     modifier: Modifier = Modifier,
     isStyleDisabledByLibass: Boolean = false,
     bitmapTrack: Boolean = false,
-    bitmapScaleAvailable: Boolean = true
+    bitmapScaleAvailable: Boolean = true,
+    isEditingHdrStyle: Boolean = false
 ) {
     var showFontPicker by remember { mutableStateOf(false) }
-    var showEdgePicker by remember { mutableStateOf(false) }
-    val displayedSize = if (bitmapTrack) subtitleStyle.bitmapSize else subtitleStyle.size
-    fun sizeEvent(size: Int): PlayerEvent = if (bitmapTrack) PlayerEvent.OnSetSubtitleBitmapSize(size) else PlayerEvent.OnSetSubtitleSize(size)
+    // A styled track keeps its own font and colours; only its own size applies to it.
+    val assTrack = isStyleDisabledByLibass && !bitmapTrack
+    val displayedSize = when {
+        bitmapTrack -> subtitleStyle.bitmapSize
+        assTrack -> subtitleStyle.assSize
+        else -> subtitleStyle.size
+    }
+    fun sizeEvent(size: Int): PlayerEvent = when {
+        bitmapTrack -> PlayerEvent.OnSetSubtitleBitmapSize(size)
+        assTrack -> PlayerEvent.OnSetSubtitleAssSize(size)
+        else -> PlayerEvent.OnSetSubtitleSize(size)
+    }
     val firstItemFocusRequester = remember { FocusRequester() }
     val dispatchStyleEvent: (PlayerEvent) -> Unit = { event ->
         if (!isStyleDisabledByLibass) {
             onEvent(event)
         }
     }
-    val contentModifier = if (isStyleDisabledByLibass) Modifier.alpha(0.35f) else Modifier
+    val contentModifier = if (isStyleDisabledByLibass && !assTrack) Modifier.alpha(0.35f) else Modifier
+    val assDim = if (assTrack) Modifier.alpha(0.35f) else Modifier
 
     LaunchedEffect(Unit) {
-        if (!isStyleDisabledByLibass) {
+        if (!isStyleDisabledByLibass || assTrack) {
             kotlinx.coroutines.delay(100)
             try {
                 firstItemFocusRequester.requestFocus()
@@ -102,10 +120,10 @@ internal fun SubtitleStyleSidePanel(
     Column(
         modifier = modifier
             .width(760.dp)
-            .height(330.dp)
+            .height(if (isEditingHdrStyle && !bitmapTrack) 440.dp else 330.dp)
             .clip(RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp))
             .background(Color(0xFF101010))
-            .then(if (isStyleDisabledByLibass) Modifier.focusProperties { canFocus = false } else Modifier)
+            .then(if (isStyleDisabledByLibass && !assTrack) Modifier.focusProperties { canFocus = false } else Modifier)
             .padding(start = NuvioTheme.spacing.lg, end = NuvioTheme.spacing.lg, top = 22.dp, bottom = 10.dp)
     ) {
         Box(
@@ -122,6 +140,23 @@ internal fun SubtitleStyleSidePanel(
                     style = MaterialTheme.typography.titleMedium,
                     color = Color.White
                 )
+                Spacer(modifier = Modifier.weight(1f))
+                Card(
+                    onClick = { onEvent(PlayerEvent.OnResetSubtitleDefaults) },
+                    modifier = contentModifier.then(assDim),
+                    colors = CardDefaults.colors(
+                        containerColor = Color.White.copy(alpha = 0.1f),
+                        focusedContainerColor = Color.White.copy(alpha = 0.2f)
+                    ),
+                    shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
+                ) {
+                    Text(
+                        text = stringResource(R.string.subtitle_style_reset),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.8f),
+                        modifier = Modifier.padding(horizontal = NuvioTheme.spacing.md, vertical = 6.dp)
+                    )
+                }
             }
         }
 
@@ -129,6 +164,7 @@ internal fun SubtitleStyleSidePanel(
             stringResource(if (bitmapScaleAvailable) R.string.subtitle_bitmap_style_note else R.string.subtitle_bitmap_mpv_note),
             color = Color.White.copy(alpha = .7f)
         )
+        if (assTrack) Text(stringResource(R.string.subtitle_ass_style_note), color = Color.White.copy(alpha = .7f))
         Spacer(modifier = Modifier.height(6.dp))
 
         Row(
@@ -140,7 +176,13 @@ internal fun SubtitleStyleSidePanel(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)) {
                 SubtitleStyleSection(
-                    title = stringResource(if (bitmapTrack) R.string.subtitle_style_image_size else R.string.subtitle_style_font_size),
+                    title = stringResource(
+                        when {
+                            bitmapTrack -> R.string.subtitle_style_image_size
+                            assTrack -> R.string.subtitle_style_ass_size
+                            else -> R.string.subtitle_style_font_size
+                        }
+                    ),
                     modifier = Modifier
                         .width(StyleCardWidth)
                         .height(StyleCardHeight)
@@ -148,24 +190,26 @@ internal fun SubtitleStyleSidePanel(
                     SubtitleStyleSettingRow {
                         SubtitleStyleStepperButton(
                             icon = Icons.Default.Remove,
-                            onClick = { if (!bitmapTrack || bitmapScaleAvailable) onEvent(sizeEvent(displayedSize - 10)) },
+                            contentDescription = stringResource(R.string.cd_decrease),
+                            onClick = { if (!bitmapTrack || bitmapScaleAvailable) onEvent(sizeEvent(displayedSize - 5)) },
                             modifier = Modifier.focusRequester(firstItemFocusRequester)
                         )
                         SubtitleStyleValueDisplay(text = "${displayedSize}%")
                         SubtitleStyleStepperButton(
                             icon = Icons.Default.Add,
-                            onClick = { if (!bitmapTrack || bitmapScaleAvailable) onEvent(sizeEvent(displayedSize + 10)) }
+                            contentDescription = stringResource(R.string.cd_increase),
+                            onClick = { if (!bitmapTrack || bitmapScaleAvailable) onEvent(sizeEvent(displayedSize + 5)) }
                         )
                     }
                 }
                 if (!bitmapTrack) {
                     SubtitleStyleSection(
                         title = stringResource(R.string.subtitle_font_and_weight),
-                        modifier = Modifier
+                        modifier = assDim
                             .width(StyleCardWidth)
                             .height(StyleCardHeight + 32.dp)
                     ) {
-                        SubtitleAppearanceButton(subtitleFontName(subtitleStyle.font), { showFontPicker = true })
+                        SubtitleAppearanceButton(subtitleFontLabel(subtitleStyle), { showFontPicker = true })
                         SubtitleStyleSettingRow(label = stringResource(R.string.subtitle_style_weight)) {
                             SubtitleStyleToggleButton(
                                 isEnabled = subtitleStyle.bold,
@@ -179,9 +223,13 @@ internal fun SubtitleStyleSidePanel(
             if (!bitmapTrack) {
                 Column(verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)) {
                     SubtitleStyleSection(
-                        title = stringResource(R.string.subtitle_style_text_color),
+                        title = if (isEditingHdrStyle) {
+                            stringResource(R.string.subtitle_style_text_color_hdr)
+                        } else {
+                            stringResource(R.string.subtitle_style_text_color)
+                        },
                         centerContent = false,
-                        modifier = Modifier
+                        modifier = assDim
                             .width(StyleCardWidth)
                             .height(140.dp)
                     ) {
@@ -208,6 +256,7 @@ internal fun SubtitleStyleSidePanel(
                             ) {
                                 SubtitleStyleStepperButton(
                                     icon = Icons.Default.Remove,
+                                    contentDescription = stringResource(R.string.cd_decrease),
                                     onClick = {
                                         val newAlpha = (currentAlphaPercent - 10).coerceAtLeast(0) / 100f
                                         onEvent(PlayerEvent.OnSetSubtitleTextColor(Color(subtitleStyle.textColor).copy(alpha = newAlpha).toArgb()))
@@ -216,6 +265,7 @@ internal fun SubtitleStyleSidePanel(
                                 SubtitleStyleValueDisplay(text = "$currentAlphaPercent%")
                                 SubtitleStyleStepperButton(
                                     icon = Icons.Default.Add,
+                                    contentDescription = stringResource(R.string.cd_increase),
                                     onClick = {
                                         val newAlpha = (currentAlphaPercent + 10).coerceAtMost(100) / 100f
                                         onEvent(PlayerEvent.OnSetSubtitleTextColor(Color(subtitleStyle.textColor).copy(alpha = newAlpha).toArgb()))
@@ -224,29 +274,26 @@ internal fun SubtitleStyleSidePanel(
                             }
                         }
                     }
+                    val outlineSize = subtitleStyle.effectiveOutlineSize
                     SubtitleStyleSection(
-                        title = stringResource(R.string.subtitle_edge_style),
+                        title = stringResource(R.string.subtitle_style_outline),
                         centerContent = false,
-                        modifier = Modifier
+                        modifier = assDim
                             .width(StyleCardWidth)
                             .height(StyleCardHeight)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                SubtitleAppearanceButton(subtitleEdgeName(subtitleStyle.effectiveEdgeStyle), { showEdgePicker = true })
-
-                            }
-                            if (subtitleStyle.effectiveEdgeStyle == SubtitleEdgeStyle.OUTLINE) LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)) {
+                            SubtitleAppearanceButton(subtitleOutlineSizeName(outlineSize), {
+                                onEvent(PlayerEvent.OnSetSubtitleOutlineSize(outlineSize.next()))
+                            })
+                            LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)) {
                                 items(SubtitleOutlineColors) { color ->
                                     SubtitleStyleColorChip(
-                                        color = color.copy(alpha = if (subtitleStyle.outlineEnabled) 1f else 0.35f),
+                                        color = color.copy(alpha = if (outlineSize != SubtitleOutlineSize.OFF) 1f else 0.35f),
                                         isSelected = subtitleStyle.outlineColor == color.toArgb(),
                                         onClick = {
-                                            if (!subtitleStyle.outlineEnabled) {
-                                                onEvent(PlayerEvent.OnSetSubtitleOutlineEnabled(true))
+                                            if (outlineSize == SubtitleOutlineSize.OFF) {
+                                                onEvent(PlayerEvent.OnSetSubtitleOutlineSize(SubtitleOutlineSize.NORMAL))
                                             }
                                             onEvent(PlayerEvent.OnSetSubtitleOutlineColor(color.toArgb()))
                                         }
@@ -259,53 +306,113 @@ internal fun SubtitleStyleSidePanel(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)) {
+                if (!bitmapTrack) {
+                    val shadow = subtitleStyle.effectiveShadowEnabled
+                    SubtitleStyleSection(
+                        title = stringResource(R.string.subtitle_shadow),
+                        centerContent = false,
+                        modifier = assDim
+                            .width(StyleCardWidth)
+                            .height(196.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)) {
+                            SubtitleStyleToggleButton(
+                                isEnabled = shadow,
+                                onClick = { onEvent(PlayerEvent.OnSetSubtitleShadowEnabled(!shadow)) }
+                            )
+                            Row(
+                                modifier = if (shadow) Modifier else Modifier.alpha(0.35f),
+                                horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SubtitleStyleStepperButton(
+                                    icon = Icons.Default.Remove,
+                                    contentDescription = stringResource(R.string.cd_decrease),
+                                    onClick = { onEvent(PlayerEvent.OnSetSubtitleShadowOpacity(subtitleStyle.shadowOpacity - 10)) }
+                                )
+                                SubtitleStyleValueDisplay(text = "${subtitleStyle.shadowOpacity}%")
+                                SubtitleStyleStepperButton(
+                                    icon = Icons.Default.Add,
+                                    contentDescription = stringResource(R.string.cd_increase),
+                                    onClick = { onEvent(PlayerEvent.OnSetSubtitleShadowOpacity(subtitleStyle.shadowOpacity + 10)) }
+                                )
+                            }
+                            Row(
+                                modifier = if (shadow) Modifier else Modifier.alpha(0.35f),
+                                horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SubtitleStyleStepperButton(
+                                    icon = Icons.Default.Remove,
+                                    contentDescription = stringResource(R.string.cd_decrease),
+                                    onClick = { onEvent(PlayerEvent.OnSetSubtitleShadowSize(subtitleStyle.shadowSize - 1)) }
+                                )
+                                SubtitleStyleValueDisplay(text = subtitleStyle.shadowSize.toString())
+                                SubtitleStyleStepperButton(
+                                    icon = Icons.Default.Add,
+                                    contentDescription = stringResource(R.string.cd_increase),
+                                    onClick = { onEvent(PlayerEvent.OnSetSubtitleShadowSize(subtitleStyle.shadowSize + 1)) }
+                                )
+                            }
+                        }
+                    }
+                }
                 SubtitleStyleSection(
                     title = stringResource(R.string.subtitle_style_bottom_offset),
-                    modifier = Modifier
+                    modifier = assDim
                         .width(StyleCardWidth)
                         .height(StyleCardHeight)
                 ) {
                     SubtitleStyleSettingRow {
                         SubtitleStyleStepperButton(
                             icon = Icons.Default.Remove,
-                            onClick = { onEvent(PlayerEvent.OnSetSubtitleVerticalOffset(subtitleStyle.verticalOffset - 5)) }
+                            contentDescription = stringResource(R.string.cd_decrease),
+                            onClick = { onEvent(PlayerEvent.OnSetSubtitleVerticalOffset(subtitleStyle.verticalOffset - 1)) }
                         )
                         SubtitleStyleValueDisplay(text = subtitleStyle.verticalOffset.toString())
                         SubtitleStyleStepperButton(
                             icon = Icons.Default.Add,
-                            onClick = { onEvent(PlayerEvent.OnSetSubtitleVerticalOffset(subtitleStyle.verticalOffset + 5)) }
+                            contentDescription = stringResource(R.string.cd_increase),
+                            onClick = { onEvent(PlayerEvent.OnSetSubtitleVerticalOffset(subtitleStyle.verticalOffset + 1)) }
                         )
                     }
                 }
-                SubtitleStyleSection(
-                    title = stringResource(R.string.subtitle_style_defaults),
-                    modifier = Modifier
-                        .width(StyleCardWidth)
-                        .height(StyleCardHeight)
-                ) {
-                    Card(
-                        onClick = { onEvent(PlayerEvent.OnResetSubtitleDefaults) },
-                        colors = CardDefaults.colors(
-                            containerColor = Color.White.copy(alpha = 0.1f),
-                            focusedContainerColor = Color.White.copy(alpha = 0.2f)
-                        ),
-                        shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
+                if (isEditingHdrStyle && !bitmapTrack) {
+                    SubtitleStyleSection(
+                        title = stringResource(R.string.subtitle_style_brightness_hdr),
+                        modifier = assDim
+                            .width(StyleCardWidth)
+                            .height(StyleCardHeight)
                     ) {
-                        Text(
-                            text = stringResource(R.string.subtitle_style_reset),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.8f),
-                            modifier = Modifier.padding(horizontal = NuvioTheme.spacing.lg, vertical = 10.dp)
-                        )
+                        SubtitleStyleSettingRow {
+                            SubtitleStyleStepperButton(
+                                icon = Icons.Default.Remove,
+                                contentDescription = stringResource(R.string.cd_decrease),
+                                onClick = {
+                                    onEvent(PlayerEvent.OnSetSubtitleHdrBrightness(subtitleStyle.hdrBrightness - 10))
+                                }
+                            )
+                            SubtitleStyleValueDisplay(text = "${subtitleStyle.hdrBrightness}%")
+                            SubtitleStyleStepperButton(
+                                icon = Icons.Default.Add,
+                                contentDescription = stringResource(R.string.cd_increase),
+                                onClick = {
+                                    onEvent(PlayerEvent.OnSetSubtitleHdrBrightness(subtitleStyle.hdrBrightness + 10))
+                                }
+                            )
+                        }
                     }
                 }
             }
         }
     }
-    if (showFontPicker && !bitmapTrack && !isStyleDisabledByLibass) SubtitleFontDialog(subtitleStyle.font,
-        { dispatchStyleEvent(PlayerEvent.OnSetSubtitleFont(it)) }) { showFontPicker = false }
-    if (showEdgePicker && !bitmapTrack && !isStyleDisabledByLibass) SubtitleEdgeDialog(subtitleStyle.effectiveEdgeStyle,
-        { dispatchStyleEvent(PlayerEvent.OnSetSubtitleEdgeStyle(it)) }) { showEdgePicker = false }
+    if (showFontPicker && !bitmapTrack && !isStyleDisabledByLibass) SubtitleFontDialog(
+        selected = subtitleStyle.font,
+        selectedImportedId = subtitleStyle.importedFontId,
+        onSelected = { dispatchStyleEvent(PlayerEvent.OnSetSubtitleFont(it)) },
+        onSelectedImported = { dispatchStyleEvent(PlayerEvent.OnSetSubtitleImportedFont(it)) },
+        onDismiss = { showFontPicker = false }
+    )
 }
 
 @Composable
@@ -374,6 +481,7 @@ private fun SubtitleStyleSettingRow(
 @Composable
 private fun SubtitleStyleStepperButton(
     icon: ImageVector,
+    contentDescription: String? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -388,7 +496,7 @@ private fun SubtitleStyleStepperButton(
         ),
         shape = IconButtonDefaults.shape(shape = RoundedCornerShape(10.dp))
     ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(NuvioTheme.spacing.lg))
+        Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(NuvioTheme.spacing.lg))
     }
 }
 
@@ -403,7 +511,7 @@ private fun SubtitleStyleValueDisplay(text: String) {
         contentAlignment = Alignment.Center
     ) {
         Text(
-            text = text,
+            text = text.keepLtr(),
             style = MaterialTheme.typography.bodySmall,
             color = Color.White,
             maxLines = 1,
@@ -420,6 +528,7 @@ private fun SubtitleStyleColorChip(
 ) {
     val isLight = (color.red + color.green + color.blue) / 3f > 0.5f
     var isFocused by remember { mutableStateOf(false) }
+    val swatchLabel = stringResource(R.string.cd_color_swatch, panelSwatchColorLabel(color))
 
     val borderModifier = when {
         isFocused -> Modifier.border(NuvioTheme.spacing.xxs, Color.White, CircleShape)
@@ -432,6 +541,11 @@ private fun SubtitleStyleColorChip(
         modifier = Modifier
             .size(30.dp)
             .then(borderModifier)
+            .clearAndSetSemantics {
+                contentDescription = swatchLabel
+                role = Role.RadioButton
+                this.selected = isSelected
+            }
             .onFocusChanged { isFocused = it.isFocused },
         colors = IconButtonDefaults.colors(
             containerColor = color,
@@ -442,7 +556,7 @@ private fun SubtitleStyleColorChip(
         shape = IconButtonDefaults.shape(shape = CircleShape)
     ) {
         if (isSelected) {
-            Icon(Icons.Default.Check, contentDescription = stringResource(R.string.cd_selected), modifier = Modifier.size(15.dp))
+            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(15.dp))
         }
     }
 }
@@ -454,6 +568,10 @@ private fun SubtitleStyleToggleButton(
 ) {
     Card(
         onClick = onClick,
+        modifier = Modifier.semantics {
+            role = Role.Switch
+            toggleableState = if (isEnabled) ToggleableState.On else ToggleableState.Off
+        },
         colors = CardDefaults.colors(
             containerColor = if (isEnabled) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f),
             focusedContainerColor = Color.White.copy(alpha = 0.28f)
@@ -467,4 +585,11 @@ private fun SubtitleStyleToggleButton(
             modifier = Modifier.padding(horizontal = NuvioTheme.spacing.md, vertical = 6.dp)
         )
     }
+}
+
+/** Accessible name for a colour swatch: its own RGB value, as that is the only colour
+ *  description available on this panel (there are no per-colour name resources). */
+private fun panelSwatchColorLabel(color: Color): String {
+    val rgb = color.toArgb() and 0xFFFFFF
+    return "#" + rgb.toString(16).padStart(6, '0').uppercase()
 }

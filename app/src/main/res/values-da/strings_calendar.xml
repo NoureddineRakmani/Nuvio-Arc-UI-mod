@@ -6,6 +6,14 @@
     <string name="calendar_title">Kalender</string>
     <string name="calendar_view_list">Liste</string>
     <string name="calendar_view_month">Måned</string>
+    <string name="calendar_view_week">Uge</string>
+    <string name="calendar_filter_all">Alle</string>
+    <string name="calendar_filter_shows">Serier</string>
+    <string name="calendar_filter_films">Film</string>
+    <string name="calendar_week_empty">Intet denne uge</string>
+    <string name="calendar_cd_week_previous">Forrige uge</string>
+    <string name="calendar_cd_week_next">Næste uge</string>
+    <string name="calendar_next_from">Næste fra %1$s</string>
     <string name="calendar_times_in">Tider i %1$s</string>
     <string name="calendar_zone_with_city">%1$s (%2$s)</string>
     <string name="calendar_credit">Sendetider fra TVmaze</string>
@@ -18,6 +26,7 @@
     <string name="calendar_section_no_date">Ingen dato endnu</string>
     <string name="calendar_section_no_date_hint">Vender tilbage eller i produktion</string>
     <string name="calendar_episode_code">S%1$d E%2$d</string>
+    <string name="calendar_episode_range">S%1$d E%2$d–E%3$d</string>
     <string name="calendar_line_join">%1$s · %2$s</string>
     <string name="calendar_film_cinema">I biografen</string>
     <string name="calendar_film_digital">Streaming og digital udgivelse</string>
@@ -25,6 +34,8 @@
     <string name="calendar_show_in_production">I produktion</string>
     <string name="calendar_show_next_unknown">Næste episode har ingen dato endnu</string>
     <string name="calendar_time_not_announced">Tidspunkt ikke annonceret</string>
+    <string name="calendar_streaming">Streaming</string>
+    <string name="calendar_time_about">Omkring %1$s</string>
     <string name="calendar_unknown_title">Uden titel</string>
     <string name="calendar_label_new_show">Ny serie</string>
     <string name="calendar_label_season_premiere">Sæsonpremiere</string>
@@ -85,6 +96,9 @@
     <string name="calendar_setting_corner_sub">En kort besked i hjørnet, når en serie med påmindelse til får en ny episode</string>
     <string name="calendar_setting_lists">Medtag mine egne lister</string>
     <string name="calendar_setting_lists_sub">Følger også titler i dine egne Trakt- og MDBList-lister. Lange lister gør Kalenderen rodet.</string>
+    <string name="calendar_setting_other_services">Følg også mine andre tjenester</string>
+    <string name="calendar_setting_other_services_from">Dit bibliotek kommer fra %1$s og dit Nuvio-bibliotek. Slå til for også at følge Trakt, Simkl og MDBList.</string>
+    <string name="calendar_setting_other_services_nuvio">Dit bibliotek kommer fra dit Nuvio-bibliotek. Slå til for også at følge Trakt, Simkl og MDBList.</string>
     <string name="calendar_setting_hidden">Skjulte serier</string>
     <string name="calendar_setting_hidden_sub">Titler, du har skjult i Kalenderen. Vælg en for at vise den igen.</string>
     <plurals name="calendar_setting_hidden_value">
@@ -97,9 +111,15 @@
     <string name="calendar_setting_coming_up">Rækken Nyt og kommende</string>
     <string name="calendar_setting_coming_up_sub">En række efter Fortsæt med at se, med nye og kommende episoder og film fra din Kalender</string>
     <string name="calendar_coming_up_title">Nyt og kommende</string>
+    <string name="calendar_coming_up_takes_upcoming">Så længe rækken Nyt og kommende i Kalenderen er slået til, vises disse afsnit i stedet i Nyt og kommende.</string>
     <string name="calendar_coming_up_new">Ny</string>
     <string name="calendar_coming_up_today_at">I dag %1$s</string>
     <string name="calendar_coming_up_tonight_at">I aften %1$s</string>
+    <string name="calendar_coming_up_hide">Skjul i Nyt og kommende</string>
+    <string name="calendar_coming_up_hidden">Skjult i Nyt og kommende</string>
+    <string name="calendar_coming_up_hidden_sub">Serier, du har skjult i rækken Nyt og kommende. De bliver i Kalenderen og dit Bibliotek.</string>
+    <string name="calendar_coming_up_hidden_dialog_subtitle">Vælg en serie for at vise den i Nyt og kommende igen</string>
+    <string name="calendar_coming_up_unhide_all">Vis alle</string>
     <string name="calendar_reminder_title_one">Ny episode</string>
     <string name="calendar_reminder_title_one_film">Ny film</string>
     <string name="calendar_reminder_title_one_release">Ny udgivelse</string>

@@ -17,7 +17,11 @@ import kotlin.concurrent.withLock
 /** Which server or service counts a request's connections: TorBox counts per account, anything else per host. */
 internal object LedgerKey {
     const val TORBOX = "torbox"
-    private const val TORBOX_CONNECTIONS = 4
+    /** Requests one TorBox account carries at once, playback's and the thumbnails' together, without refusals. */
+    const val TORBOX_TOTAL = 8
+
+    /** The known total for [key]'s requests, null where it is learned from refusals. */
+    fun knownTotal(key: String?): Int? = if (key == TORBOX) TORBOX_TOTAL else null
 
     fun of(url: String?): String? {
         val host = url?.let { RateLimitedHosts.hostOf(it) } ?: return null
@@ -27,9 +31,6 @@ internal object LedgerKey {
     /** TorBox links, and add-on links that resolve through TorBox (only their path shows it before the redirect). */
     private fun isTorBox(host: String, lower: String): Boolean =
         host.startsWith("tb-cdn.") || ".tb-cdn." in host || host.contains("torbox") || "/torbox/" in lower
-
-    /** Connections a service allows one user at once, playback's included. */
-    fun knownTotal(key: String): Int? = if (key == TORBOX) TORBOX_CONNECTIONS else null
 }
 
 /** How a server turned a request away. Only [TOO_MANY], or [UNAVAILABLE] twice in a row, may change a kept level. */
@@ -39,7 +40,9 @@ internal enum class Refusal { TOO_MANY, UNAVAILABLE, CONNECTION }
  * Thumbnail connections one server allows on top of playback's, kept as a level ([extra]) relative to playback. One
  * more after a run of clean fetches that used what they had while playback could spare it. A refusal soon after a step
  * up goes back to the level before it; a clear one keeps that level as the server's [cap], tried once more after
- * [RETEST_AFTER_MS]. Anything else only slows this session. With a known total (TorBox) playback's count comes off it.
+ * [RETEST_AFTER_MS]. Anything else only slows this session. With a known total playback's count comes off it, and
+ * while playback runs its whole setting stays reserved: it never waits, so a thumbnail in a gap between its downloads
+ * would put the total over.
  */
 internal class ConnectionBudget(
     private val knownTotal: Int?,
@@ -100,7 +103,8 @@ internal class ConnectionBudget(
      * with one, never none while playback is [quiet] (paused or yielding), since it is not loading then.
      */
     fun thumbSlots(playback: Int, live: Int, quiet: Boolean, generating: Boolean): Int {
-        val room = playback.coerceAtLeast(1) + level(playback, generating) - live.coerceAtLeast(0)
+        val inUse = if (knownTotal != null && !quiet) maxOf(playback.coerceAtLeast(1), live) else live.coerceAtLeast(0)
+        val room = playback.coerceAtLeast(1) + level(playback, generating) - inUse
         return maxOf(room, if (knownTotal == null || quiet) 1 else 0)
     }
 
@@ -205,16 +209,26 @@ internal object ConnectionMemory {
 internal class ConnectionLedger(
     private val clock: () -> Long = { SystemClock.elapsedRealtime() },
     private val wallClock: () -> Long = { System.currentTimeMillis() },
+    private val budgetHolds: (String?) -> Boolean = RequestBudget.app::holdsThumbnails,
 ) {
     companion object {
         val app = ConnectionLedger()
+        /** TorBox thumbnail requests after the player closed: nobody is waiting for them. */
+        const val UNHURRIED_GAP_MS = 1_000L
+        private const val BUDGET_HOLD_RECENT_MS = 2_000L
         const val SLOT_WAIT_MS = 30_000L
         /** Header and index reads wait less, and the engine gives up after a few. */
         const val START_SLOT_WAIT_MS = 5_000L
         const val HEALTH_TTL_MS = 10_000L
+        /** How long the stream list's "nothing plays" holds without being renewed or ended. */
+        const val IDLE_LEASE_MS = CopyPrePick.HOLD_MAX_MS
         const val HEALTHY_AHEAD_MS = 30_000L
         /** A reset of an idle stream as playback resumes is not the server refusing. */
         const val AFTER_YIELD_QUIET_MS = 10_000L
+        /** After "too many requests" on a server, playback's or a thumbnail's, thumbnails leave it alone this long. */
+        const val REFUSAL_QUIET_MS = ThumbRateLimit.PLAYBACK_QUIET_MS
+        /** A server that said "too many requests" this long ago still counts as having refused. */
+        const val REFUSED_LATELY_MS = RateLimitedHosts.TTL_MS
         /** Answer for a request with no host: no limit from the ledger. */
         const val UNLIMITED = Int.MAX_VALUE
         private const val POLL_MS = 200L
@@ -266,8 +280,30 @@ internal class ConnectionLedger(
         var streams = 0
         var thumbs = 0
         var playbackPeak = 0
+        /** Playback's download count on this server as it plays, null until one is noted. */
+        var downloads: Int? = null
+        var tooManyAtMs = Long.MIN_VALUE
         var budget: ConnectionBudget? = null
+        /** Thumbnail requests at once at most, whatever the budget allows. */
+        var thumbCap = UNLIMITED
+        var lastThumbAtMs = Long.MIN_VALUE
     }
+
+    @Volatile private var unhurried = false
+    @Volatile private var budgetHeldAtMs = Long.MIN_VALUE
+
+    /** A thumbnail request, of any pass, was kept back by the request budget just now: nothing more will come for a while. */
+    fun budgetHolding(): Boolean =
+        budgetHeldAtMs != Long.MIN_VALUE && clock() - budgetHeldAtMs < BUDGET_HOLD_RECENT_MS
+
+    /** While on, TorBox thumbnail requests leave [UNHURRIED_GAP_MS] between them. */
+    fun setUnhurried(on: Boolean) {
+        unhurried = on
+    }
+
+    private fun tooSoon(key: String, e: Entry): Boolean =
+        unhurried && key == LedgerKey.TORBOX && e.lastThumbAtMs != Long.MIN_VALUE &&
+            clock() - e.lastThumbAtMs < UNHURRIED_GAP_MS
 
     private val lock = ReentrantLock()
     private val freed = lock.newCondition()
@@ -280,6 +316,7 @@ internal class ConnectionLedger(
     @Volatile private var quietUntilMs = Long.MIN_VALUE
     @Volatile private var yieldUntilMs = Long.MIN_VALUE
     @Volatile private var yieldEndAtMs = Long.MIN_VALUE
+    @Volatile private var idleUntilMs = Long.MIN_VALUE
 
     /** Once per app run; the learned levels then apply to every server first seen after it. */
     fun attach(m: Memory) {
@@ -299,7 +336,73 @@ internal class ConnectionLedger(
     /** A new playback: its connection setting (1 without parallel connections); what it used before no longer counts. */
     fun notePlaybackConnections(n: Int) {
         playbackConnections = n.coerceAtLeast(1)
-        lock.withLock { for (e in entries.values) e.playbackPeak = e.playback }
+        lock.withLock {
+            for (e in entries.values) {
+                e.playbackPeak = e.playback
+                e.downloads = null
+            }
+        }
+    }
+
+    /**
+     * Playback's download count on [url]'s server changed while it plays ([n] at once, e.g. after a speed-up step).
+     * The thumbnails' room on a server with a known total follows it at once; what playback used before no longer
+     * counts beyond [n].
+     */
+    fun notePlaybackDownloads(url: String?, n: Int) {
+        val key = LedgerKey.of(url) ?: return
+        val count = n.coerceAtLeast(1)
+        lock.withLock {
+            val e = entry(key)
+            if (e.downloads == count) return
+            e.downloads = count
+            e.playbackPeak = minOf(e.playback, count)
+            freed.signalAll()
+        }
+    }
+
+    /**
+     * How many of [wanted] playback downloads fit on [url]'s server next to the thumbnail requests in use now:
+     * [wanted] where the server has no known total, else what the total leaves, never below 1. Playback still never
+     * waits; this only lets it ask for fewer. [own] = the requests of the stream asking that run now: playback
+     * requests beyond them (a next episode starting early) count against the total too; -1 leaves them out.
+     */
+    fun playbackRoom(url: String?, wanted: Int, own: Int = -1): Int {
+        val want = wanted.coerceAtLeast(1)
+        val key = LedgerKey.of(url) ?: return want
+        val total = LedgerKey.knownTotal(key) ?: return want
+        return lock.withLock {
+            val e = entries[key]
+            val others = if (own >= 0 && e != null) (e.playback - e.streams - own).coerceAtLeast(0) else 0
+            minOf(want, total - (e?.thumbs ?: 0) - others).coerceAtLeast(1)
+        }
+    }
+
+    /** Playback requests on [url]'s server besides the [own] ones of the stream asking: a next episode starting early. */
+    fun otherPlayback(url: String?, own: Int): Int {
+        val key = LedgerKey.of(url) ?: return 0
+        return lock.withLock { entries[key]?.let { (it.playback - it.streams - own).coerceAtLeast(0) } ?: 0 }
+    }
+
+    /** Playback requests open on [url]'s server now. */
+    fun playbackInUse(url: String?): Int {
+        val key = LedgerKey.of(url) ?: return 0
+        return lock.withLock { entries[key]?.playback ?: 0 }
+    }
+
+    /** Ms left of [REFUSAL_QUIET_MS] after the last "too many requests" on [url]'s server, 0 when none. */
+    fun refusalQuietMs(url: String?): Long {
+        val key = LedgerKey.of(url) ?: return 0L
+        val at = lock.withLock { entries[key]?.tooManyAtMs } ?: return 0L
+        if (at == Long.MIN_VALUE) return 0L
+        return (at + REFUSAL_QUIET_MS - clock()).coerceAtLeast(0L)
+    }
+
+    /** [url]'s server said "too many requests", to playback or a thumbnail, within [REFUSED_LATELY_MS]. */
+    fun refusedLately(url: String?): Boolean {
+        val key = LedgerKey.of(url) ?: return false
+        val at = lock.withLock { entries[key]?.tooManyAtMs } ?: return false
+        return at != Long.MIN_VALUE && clock() - at < REFUSED_LATELY_MS
     }
 
     /** The stream playback is on; its troubles count against that server only. */
@@ -313,6 +416,18 @@ internal class ConnectionLedger(
         healthyUntilMs = if (healthy) now + HEALTH_TTL_MS else Long.MIN_VALUE
         quietUntilMs = if (quiet) now + HEALTH_TTL_MS else Long.MIN_VALUE
     }
+
+    /**
+     * Nothing plays: the stream list is up before a pick ([active]), for at most [IDLE_LEASE_MS]. A server counts as
+     * quiet then until playback opens a request on it.
+     */
+    fun noteNothingPlays(active: Boolean) {
+        idleUntilMs = if (active) clock() + IDLE_LEASE_MS else Long.MIN_VALUE
+        lock.withLock { freed.signalAll() }
+    }
+
+    private fun quiet(e: Entry, now: Long, yielding: Boolean): Boolean =
+        yielding || now < quietUntilMs || (now < idleUntilMs && e.playback == 0)
 
     /** The generating screen's yield, renewed while it is up (see [PlaybackYield]). */
     fun noteYield(active: Boolean) {
@@ -344,6 +459,48 @@ internal class ConnectionLedger(
         }
     }
 
+    /**
+     * Thumbnail requests to plan for on [url]'s server now: as [thumbnailCap] while playback is paused or yields,
+     * else with playback's whole setting counted as in use, so the number does not jump with gaps between its
+     * downloads. The ledger still holds each request until there is room.
+     */
+    fun thumbnailRoom(url: String?): Int {
+        val key = LedgerKey.of(url) ?: return UNLIMITED
+        return lock.withLock {
+            val e = entry(key)
+            val now = clock()
+            val b = budgetOf(key, e)
+            persist(key, b)
+            val yielding = yielding(now)
+            val quiet = quiet(e, now, yielding)
+            val live = e.playback - if (yielding) e.streams else 0
+            minOf(b.thumbSlots(playbackOf(e), if (quiet) live else maxOf(playbackOf(e), live), quiet, yielding), e.thumbCap)
+        }
+    }
+
+    /**
+     * Never more than [max] thumbnail requests at once on [url]'s server for the rest of the run, whichever pass asks:
+     * a media server away from the home network gets one, shared by its seek spots and a copy read from it.
+     */
+    fun capThumbnails(url: String?, max: Int) {
+        val key = LedgerKey.of(url) ?: return
+        lock.withLock {
+            val e = entry(key)
+            e.thumbCap = minOf(e.thumbCap, max.coerceAtLeast(1))
+        }
+    }
+
+    /** For the log: [url]'s server's total when known, playback's count and the requests in use. */
+    fun budgetNote(url: String?): String {
+        val key = LedgerKey.of(url) ?: return "not counted"
+        return lock.withLock {
+            val e = entries[key]
+            val playback = e?.let { playbackOf(it) } ?: playbackConnections
+            (LedgerKey.knownTotal(key)?.let { "budget=$it " } ?: "") + "playback=$playback " +
+                "in use ${e?.playback ?: 0}+${e?.thumbs ?: 0}"
+        }
+    }
+
     /** The most thumbnail requests [url]'s server may carry at once, with playback quiet. */
     fun thumbnailCap(url: String?): Int {
         val key = LedgerKey.of(url) ?: return UNLIMITED
@@ -351,13 +508,22 @@ internal class ConnectionLedger(
             val e = entry(key)
             val b = budgetOf(key, e)
             persist(key, b)
-            b.thumbSlots(playbackOf(e), 0, true, yielding(clock()))
+            minOf(b.thumbSlots(playbackOf(e), 0, true, yielding(clock())), e.thumbCap)
         }
     }
 
     fun inFlight(url: String?): Int {
         val key = LedgerKey.of(url) ?: return 0
         return lock.withLock { entries[key]?.let { it.playback + it.thumbs } ?: 0 }
+    }
+
+    /** For the log: requests open on [url]'s server now, playback's and the thumbnails'. */
+    fun inFlightNote(url: String?): String {
+        val key = LedgerKey.of(url) ?: return "not counted"
+        return lock.withLock {
+            val e = entries[key]
+            "in use playback ${e?.playback ?: 0}, thumbnails ${e?.thumbs ?: 0}"
+        }
     }
 
     /** Playback's request: counted at once, never waits. [stream]: a single open stream that may sit idle. */
@@ -369,19 +535,24 @@ internal class ConnectionLedger(
     }.getOrNull()
 
     /**
-     * A thumbnail request: waits while the server has no room. Throws [NoSlotException] after [maxWaitMs], or an
-     * IOException once [cancelled].
+     * A thumbnail request: waits while the server has no room, and for as long as [budgetHolds] or the unhurried pace
+     * keeps it back. Throws [NoSlotException] after [maxWaitMs] without room, or an IOException once [cancelled].
      */
     fun acquire(url: String?, maxWaitMs: Long = SLOT_WAIT_MS, cancelled: () -> Boolean = { false }): Slot {
         val key = LedgerKey.of(url) ?: return Slot(null, Kind.THUMBNAIL, clock(), busy = false)
-        val deadline = clock() + maxWaitMs
+        var deadline = clock() + maxWaitMs
         var busy: Boolean
         lock.withLock {
             val e = entry(key)
             var allowed = slotsLocked(key, e)
-            while (e.thumbs >= allowed) {
+            while (true) {
+                val budgetHeld = budgetHolds(url)
+                if (budgetHeld) budgetHeldAtMs = clock()
+                val held = budgetHeld || tooSoon(key, e)
+                if (!held && e.thumbs < allowed) break
                 if (cancelled()) throw IOException("closed")
-                val left = deadline - clock()
+                if (held) deadline = clock() + maxWaitMs
+                val left = if (held) POLL_MS else deadline - clock()
                 if (left <= 0L) throw NoSlotException()
                 try {
                     freed.await(minOf(left, POLL_MS), TimeUnit.MILLISECONDS)
@@ -392,6 +563,7 @@ internal class ConnectionLedger(
                 allowed = slotsLocked(key, e)
             }
             add(e, Kind.THUMBNAIL)
+            e.lastThumbAtMs = clock()
             busy = e.thumbs >= allowed - 1
         }
         return Slot(key, Kind.THUMBNAIL, clock(), busy)
@@ -399,11 +571,13 @@ internal class ConnectionLedger(
 
     private fun entry(key: String): Entry = entries.getOrPut(key) { Entry() }
 
-    private fun playbackOf(e: Entry): Int = maxOf(playbackConnections, e.playbackPeak)
+    private fun playbackOf(e: Entry): Int = maxOf(e.downloads ?: playbackConnections, e.playbackPeak)
 
+    /** A known total starts from it each run; only levels learned from refusals are kept between runs. */
     private fun budgetOf(key: String, e: Entry): ConnectionBudget = e.budget ?: run {
+        val total = LedgerKey.knownTotal(key)
         val wall = wallClock()
-        ConnectionBudget(LedgerKey.knownTotal(key), ConnectionMemory.decode(remembered[key], wall), wall)
+        ConnectionBudget(total, if (total != null) null else ConnectionMemory.decode(remembered[key], wall), wall)
     }.also { e.budget = it }
 
     private fun slotsLocked(key: String, e: Entry): Int {
@@ -411,8 +585,8 @@ internal class ConnectionLedger(
         val b = budgetOf(key, e)
         persist(key, b)
         val yielding = yielding(now)
-        val live = e.playback - if (yielding && key != LedgerKey.TORBOX) e.streams else 0
-        return b.thumbSlots(playbackOf(e), live, yielding || now < quietUntilMs, yielding)
+        val live = e.playback - if (yielding) e.streams else 0
+        return minOf(b.thumbSlots(playbackOf(e), live, quiet(e, now, yielding), yielding), e.thumbCap)
     }
 
     private fun add(e: Entry, kind: Kind) {
@@ -438,9 +612,19 @@ internal class ConnectionLedger(
     }
 
     private fun persist(key: String, b: ConnectionBudget) {
+        if (LedgerKey.knownTotal(key) != null) return
         val m = memory ?: return
         val r = b.toSave(clock(), wallClock()) ?: return
         runCatching { m.save(key, ConnectionMemory.encode(r)) }
+    }
+
+    private fun tooMany(key: String, e: Entry, now: Long, who: String) {
+        val quietBefore = e.tooManyAtMs != Long.MIN_VALUE && now - e.tooManyAtMs < REFUSAL_QUIET_MS
+        e.tooManyAtMs = now
+        if (quietBefore) return
+        val label = if (key == LedgerKey.TORBOX) "TorBox" else "server"
+        Log.i(TAG, "$label: too many requests ($who) - thumbnails wait ${REFUSAL_QUIET_MS / 1000} s " +
+            "(in use playback ${e.playback}, thumbnails ${e.thumbs})")
     }
 
     private fun stepped(key: String, e: Entry, b: ConnectionBudget, why: String) {
@@ -498,10 +682,19 @@ internal class ConnectionLedger(
                     val k = key ?: return
                     val e = entries[k] ?: return
                     val now = clock()
+                    if (refusal == Refusal.TOO_MANY) {
+                        tooMany(k, e, now, if (kind == Kind.THUMBNAIL) "a thumbnail" else "playback")
+                    }
                     if (kind == Kind.THUMBNAIL) {
                         val b = budgetOf(k, e)
                         if (b.refused(refusal, startedAtMs, now, playbackOf(e), yielding(now))) {
                             stepped(k, e, b, "thumbnail request turned away (${refusal.name.lowercase()})")
+                        }
+                    } else if (refusal == Refusal.TOO_MANY) {
+                        // Playback's and the thumbnails' requests count against the same limit.
+                        val b = budgetOf(k, e)
+                        if (b.refused(refusal, startedAtMs, now, playbackOf(e), yielding(now))) {
+                            stepped(k, e, b, "playback turned away (too_many)")
                         }
                     } else if (!troubleIgnored(now)) {
                         val b = e.budget ?: return

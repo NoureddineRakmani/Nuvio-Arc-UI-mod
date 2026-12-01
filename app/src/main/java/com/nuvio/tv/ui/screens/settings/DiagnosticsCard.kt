@@ -2,9 +2,13 @@
 
 package com.nuvio.tv.ui.screens.settings
 
+import com.nuvio.tv.ui.theme.NuvioPrimitives
 import com.nuvio.tv.ui.theme.NuvioTheme
+import com.nuvio.tv.ui.util.keepLtr
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -17,8 +21,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -299,7 +308,7 @@ internal fun LazyListScope.diagnosticsCardItems(
                 diagnostics.result,
                 valueColor = when {
                     diagnostics.result.startsWith("Error", ignoreCase = true) -> Color(0xFFF44336)
-                    diagnostics.result == "Played" -> Color(0xFF4CAF50)
+                    diagnostics.result == "Played" -> NuvioPrimitives.success
                     else -> NuvioTheme.colors.TextPrimary
                 }
             )
@@ -308,7 +317,7 @@ internal fun LazyListScope.diagnosticsCardItems(
 }
 
 @Composable
-private fun DiagnosticsSectionCard(
+internal fun DiagnosticsSectionCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     Card(
@@ -357,7 +366,7 @@ private fun SectionHeader(label: String, subtitle: String? = null) {
 }
 
 @Composable
-private fun DiagnosticRow(
+internal fun DiagnosticRow(
     label: String,
     value: String,
     valueColor: Color = NuvioTheme.colors.TextPrimary
@@ -374,7 +383,7 @@ private fun DiagnosticRow(
         )
         Spacer(modifier = Modifier.width(10.dp))
         Text(
-            text = value,
+            text = value.keepLtr(),
             style = MaterialTheme.typography.bodySmall,
             color = valueColor,
             modifier = Modifier.fillMaxWidth()
@@ -399,8 +408,15 @@ private fun deviceName(unknownLabel: String): String {
     }.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
 }
 
-private fun findAnyDvDecoderName(): String? {
-    return runCatching {
+private fun findAnyDvDecoderName(): String? = anyDvDecoderName
+
+internal fun warmDvDecoderLookup() {
+    anyDvDecoderName
+}
+
+// The codec list does not change while the app runs; walking it on every compose was a main-thread scan.
+private val anyDvDecoderName: String? by lazy {
+    runCatching {
         val list = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS)
         list.codecInfos
             .filter { !it.isEncoder }

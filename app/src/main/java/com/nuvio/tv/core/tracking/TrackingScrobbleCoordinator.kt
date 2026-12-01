@@ -6,6 +6,8 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.supervisorScope
 
 data class TrackingScrobbleFailure(
@@ -42,14 +44,36 @@ class TrackingScrobbleCoordinator @Inject constructor(
         }
     }
 
-    suspend fun scrobbleSeek(
-        action: TrackingScrobbleAction,
-        event: TrackingScrobbleEvent
-    ): List<TrackingScrobbleFailure> = dispatchSeek(
-        scrobblers = providerRegistry.connectedScrobblers(),
-        action = action,
-        event = event
-    )
+    /** [restart] runs per tracker after its own stop, so it is read again each time and may return null to skip the start. */
+    suspend fun scrobbleSeekRestart(
+        stop: TrackingScrobbleEvent,
+        restart: () -> TrackingScrobbleEvent?
+    ): List<TrackingScrobbleFailure> = dispatchTrackingSeekRestart(providerRegistry.connectedScrobblers(), stop, restart)
+        .also { failures -> failures.log(TrackingScrobbleAction.STOP, true) }
+
+    suspend fun scrobbleStopWhenLeftPaused(event: TrackingScrobbleEvent): List<TrackingScrobbleFailure> =
+        dispatchTrackingStopWhenLeftPaused(providerRegistry.connectedScrobblers(), event)
+            .also { failures -> failures.log(TrackingScrobbleAction.STOP, false) }
+
+    /**
+     * Gives the connected trackers a chance to prepare the user before the player starts. A tracker
+     * that fails here must not stop the playback, so each one is isolated.
+     */
+    suspend fun preparePlayback(media: TrackingMediaReference, progressPercent: Double = 0.0) {
+        for (scrobbler in providerRegistry.connectedScrobblers()) {
+            try {
+                scrobbler.preparePlayback(media, progressPercent)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                Log.w(
+                    "TrackingScrobble",
+                    "${scrobbler.providerId.storageId} preparePlayback failed",
+                    error
+                )
+            }
+        }
+    }
 
     private suspend fun dispatch(
         scrobblers: Collection<TrackingScrobbler>,
@@ -57,13 +81,6 @@ class TrackingScrobbleCoordinator @Inject constructor(
         event: TrackingScrobbleEvent
     ): List<TrackingScrobbleFailure> = dispatchTrackingScrobble(scrobblers, action, event)
         .also { failures -> failures.log(action, false) }
-
-    private suspend fun dispatchSeek(
-        scrobblers: Collection<TrackingScrobbler>,
-        action: TrackingScrobbleAction,
-        event: TrackingScrobbleEvent
-    ): List<TrackingScrobbleFailure> = dispatchTrackingSeekScrobble(scrobblers, action, event)
-        .also { failures -> failures.log(action, true) }
 
     private fun List<TrackingScrobbleFailure>.log(
         action: TrackingScrobbleAction,
@@ -84,26 +101,57 @@ suspend fun dispatchTrackingScrobble(
     action: TrackingScrobbleAction,
     event: TrackingScrobbleEvent
 ): List<TrackingScrobbleFailure> = supervisorScope {
-    scrobblers.filter { it.providerId !in event.skippedProviders }.map { scrobbler ->
-        async {
-            try {
-                scrobbler.scrobble(action, event)
-                null
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                TrackingScrobbleFailure(scrobbler.providerId, error)
+    scrobblers
+        .filter { it.providerId !in event.skippedProviders }
+        .filter { scrobbler ->
+            val accepts = !event.sessionless || scrobbler.acceptsSessionlessScrobbles
+            if (!accepts) {
+                Log.d(
+                    TRACKING_SCROBBLE_DIAGNOSTIC_TAG,
+                    "coordinator skipped action=${action.wireValue} " +
+                        "provider=${scrobbler.providerId.storageId} reason=sessionless"
+                )
             }
+            accepts
         }
-    }.awaitAll().filterNotNull()
+        .map { scrobbler -> async { scrobbleCatching(scrobbler, action, event) } }
+        .awaitAll()
+        .filterNotNull()
 }
 
-suspend fun dispatchTrackingSeekScrobble(
+suspend fun dispatchTrackingStopWhenLeftPaused(
     scrobblers: Collection<TrackingScrobbler>,
+    event: TrackingScrobbleEvent
+): List<TrackingScrobbleFailure> =
+    dispatchTrackingScrobble(scrobblers.filter { it.stopsWhenLeftPaused }, TrackingScrobbleAction.STOP, event)
+
+suspend fun dispatchTrackingSeekRestart(
+    scrobblers: Collection<TrackingScrobbler>,
+    stop: TrackingScrobbleEvent,
+    restart: () -> TrackingScrobbleEvent?
+): List<TrackingScrobbleFailure> = supervisorScope {
+    scrobblers
+        .filter { it.seekScrobblePolicy == TrackingSeekScrobblePolicy.STOP_AND_RESTART && it.providerId !in stop.skippedProviders }
+        .map { scrobbler ->
+            async {
+                val stopFailure = scrobbleCatching(scrobbler, TrackingScrobbleAction.STOP, stop)
+                val startFailure = restart()?.let { scrobbleCatching(scrobbler, TrackingScrobbleAction.START, it) }
+                listOfNotNull(stopFailure, startFailure)
+            }
+        }
+        .awaitAll()
+        .flatten()
+}
+
+/** A tracker's own cancellation (an account switched mid-call) is its failure; only a cancelled caller stops the rest. */
+private suspend fun scrobbleCatching(
+    scrobbler: TrackingScrobbler,
     action: TrackingScrobbleAction,
     event: TrackingScrobbleEvent
-): List<TrackingScrobbleFailure> = dispatchTrackingScrobble(
-    scrobblers = scrobblers.filter { it.seekScrobblePolicy == TrackingSeekScrobblePolicy.STOP_AND_RESTART },
-    action = action,
-    event = event
-)
+): TrackingScrobbleFailure? = try {
+    scrobbler.scrobble(action, event)
+    null
+} catch (error: Throwable) {
+    currentCoroutineContext().ensureActive()
+    TrackingScrobbleFailure(scrobbler.providerId, error)
+}

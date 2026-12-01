@@ -2,7 +2,7 @@ package com.nuvio.tv.core.player.thumbnail
 
 /**
  * How many keyframes are decoded at once, each lane with its own decoder. A lane is added while the median decode
- * time at the current count stays within [GAIN_RATIO] of the median at one lane fewer, and taken away when it does
+ * time at the current count stays within [allowedRatio] of the median at one lane fewer, and taken away when it does
  * not, when the box runs hot or when memory runs short. Worker thread only.
  */
 internal class ThumbDecodeLanes(
@@ -16,10 +16,21 @@ internal class ThumbDecodeLanes(
     companion object {
         const val MAX = 6
         const val MAX_4K = 4
+        const val SMALL_4K_STRIP_LANES = 2
         const val WINDOW = 6
         const val GAIN_RATIO = 1.25
+        /** A second lane stays while it delivers this many more pictures a second than one lane. */
+        const val MIN_THROUGHPUT_GAIN = 1.2
         /** Decodes before a lane count that brought no gain, or was given up for memory, is tried again. */
         const val RETRY_AFTER_DECODES = 60
+
+        /**
+         * How much slower each decode may be at [lanes] than at one lane fewer. Two lanes are judged on pictures a
+         * second (a strip decoder already uses more than one core, so the second lane always costs some per-decode
+         * time); from the third lane on the per-decode rule applies.
+         */
+        fun allowedRatio(lanes: Int): Double =
+            if (lanes < 2) GAIN_RATIO else maxOf(GAIN_RATIO, lanes / ((lanes - 1) * MIN_THROUGHPUT_GAIN))
 
         fun median(values: Collection<Long>): Long {
             if (values.isEmpty()) return 0L
@@ -31,6 +42,9 @@ internal class ThumbDecodeLanes(
 
     private val processors = processors.coerceAtLeast(1)
     var phase = phase
+        private set
+    /** The title's 4K keyframes decode in strips (a quarter of a whole decode's memory). */
+    var strips = false
         private set
     var lanes = startLanes().coerceAtMost(ceiling())
         private set
@@ -44,9 +58,19 @@ internal class ThumbDecodeLanes(
     fun ceiling(p: FetchPhase = phase): Int {
         val spare = (processors - 1).coerceAtLeast(1)
         return when (p) {
-            FetchPhase.PLAYBACK -> minOf(spare, if (strongBox || !fourK) 2 else 1)
-            else -> minOf(spare, if (!strongBox && fourK) 1 else if (fourK) MAX_4K else MAX)
+            // A 4K software decode while the film plays costs its frame timing on every box: one at a time.
+            FetchPhase.PLAYBACK -> minOf(spare, if (fourK) 1 else 2)
+            // With no film decoding, a small box has the memory for two strip decodes (2 x 25 MB) and the cores for
+            // their two strip decoders each; a whole 4K decode (80 MB) stays at one.
+            else -> minOf(spare, if (!strongBox && fourK) (if (strips) SMALL_4K_STRIP_LANES else 1) else if (fourK) MAX_4K else MAX)
         }
+    }
+
+    /** Strips known for the title: the ceiling may rise or fall with it. */
+    fun onStrips(on: Boolean): Change? {
+        if (on == strips) return null
+        strips = on
+        return if (lanes > ceiling()) set(ceiling(), "keyframes decode whole") else null
     }
 
     private fun startLanes(): Int = if (!strongBox && fourK) 1 else 2
@@ -78,7 +102,7 @@ internal class ThumbDecodeLanes(
         if (freshAtLanes < WINDOW) return null
         val now = median(w)
         val below = if (lanes > 1) windows[lanes - 1].takeIf { it.size >= WINDOW }?.let { median(it) } else null
-        if (below != null && now > below * GAIN_RATIO) {
+        if (below != null && now > below * allowedRatio(lanes)) {
             block(lanes)
             return set(lanes - 1, "no gain over ${lanes - 1} at ${below}ms")
         }

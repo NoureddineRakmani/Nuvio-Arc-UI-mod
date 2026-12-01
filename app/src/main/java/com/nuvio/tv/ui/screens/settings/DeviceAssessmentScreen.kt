@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +27,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -320,6 +324,7 @@ internal fun LazyListScope.deviceAssessmentItems(
     onApply: () -> Unit,
     onRevert: () -> Unit
 ) {
+    item(key = "format_check") { FormatCheckAssessmentRow() }
     item(key = "assessment_run") {
         val hasStream = !diagnostics.streamUrl.isNullOrBlank()
         SettingsGroupCard(modifier = Modifier.fillMaxWidth()) {
@@ -647,6 +652,11 @@ private fun LazyListScope.assessmentMutationItems(
 private fun AssessmentItemRow(item: AssessmentItem) {
     var isFocused by remember { mutableStateOf(false) }
     val zen = isFlatSettingsStyle()
+    val footer = assessmentRowFooter(
+        item,
+        stringResource(R.string.assessment_value_your_call),
+        stringResource(R.string.assessment_value_leave_as_is)
+    )
     val valueColor = when (item.memoryStatus) {
         com.nuvio.tv.ui.screens.settings.MemoryUsageStatus.DANGER -> NuvioTheme.colors.Error
         com.nuvio.tv.ui.screens.settings.MemoryUsageStatus.WARNING ->
@@ -697,8 +707,16 @@ private fun AssessmentItemRow(item: AssessmentItem) {
                 )
                 Spacer(modifier = Modifier.width(NuvioTheme.spacing.md))
                 Text(
-                    text = item.recommendedValue,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                    text = if (item.changeNeeded) {
+                        suggestedValueText(
+                            stringResource(R.string.assessment_suggested, item.recommendedValue),
+                            item.recommendedValue,
+                            NuvioTheme.colors.TextSecondary
+                        )
+                    } else {
+                        AnnotatedString(item.recommendedValue)
+                    },
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = valueColor
                 )
             }
@@ -710,17 +728,14 @@ private fun AssessmentItemRow(item: AssessmentItem) {
                 maxLines = 6,
                 overflow = TextOverflow.Ellipsis
             )
-            if (item.changeNeeded && !item.currentValue.isNullOrBlank()) {
+            if (footer == AssessmentRowFooter.CURRENTLY) {
                 Spacer(modifier = Modifier.height(NuvioTheme.spacing.xxs))
                 Text(
-                    text = stringResource(R.string.assessment_currently, item.currentValue),
+                    text = stringResource(R.string.assessment_currently, item.currentValue.orEmpty()),
                     style = MaterialTheme.typography.labelSmall,
                     color = NuvioTheme.colors.TextTertiary
                 )
-            } else if (!item.changeNeeded && !item.currentValue.isNullOrBlank() &&
-                item.recommendedValue != stringResource(R.string.assessment_value_your_call) &&
-                item.recommendedValue != stringResource(R.string.assessment_value_leave_as_is)
-            ) {
+            } else if (footer == AssessmentRowFooter.ALREADY_SET) {
                 // Endorsement marker: the row asserts a concrete value and the
                 // device already holds it. "No change" stays reserved for rows
                 // where the assessment declines to recommend at all.
@@ -732,6 +747,28 @@ private fun AssessmentItemRow(item: AssessmentItem) {
                 )
             }
         }
+    }
+}
+
+internal enum class AssessmentRowFooter { CURRENTLY, ALREADY_SET, NONE }
+
+/** "Currently" under a suggested change, a tick when the setting already matches, nothing for advice-only rows. */
+internal fun assessmentRowFooter(item: AssessmentItem, yourCall: String, leaveAsIs: String): AssessmentRowFooter = when {
+    item.currentValue.isNullOrBlank() -> AssessmentRowFooter.NONE
+    item.changeNeeded -> AssessmentRowFooter.CURRENTLY
+    item.recommendedValue != yourCall && item.recommendedValue != leaveAsIs -> AssessmentRowFooter.ALREADY_SET
+    else -> AssessmentRowFooter.NONE
+}
+
+/** The "Suggested:" wording in a quieter colour and regular weight, the value itself as before. */
+internal fun suggestedValueText(formatted: String, value: String, labelColor: Color): AnnotatedString {
+    val start = formatted.indexOf(value)
+    if (start < 0) return AnnotatedString(formatted)
+    val label = SpanStyle(color = labelColor, fontWeight = FontWeight.Normal)
+    return buildAnnotatedString {
+        append(formatted)
+        if (start > 0) addStyle(label, 0, start)
+        if (start + value.length < formatted.length) addStyle(label, start + value.length, formatted.length)
     }
 }
 
@@ -783,7 +820,7 @@ private fun AssessmentFactRow(label: String, value: String, valueMaxLines: Int =
         Spacer(modifier = Modifier.width(NuvioTheme.spacing.md))
         Text(
             text = value,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
             color = NuvioTheme.colors.TextPrimary,
             maxLines = valueMaxLines,
             overflow = TextOverflow.Ellipsis,
@@ -836,7 +873,7 @@ private fun AssessmentPassRow(
                 note != null -> note.state
                 else -> "---"
             },
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
             color = if (speed != null && !isRunning) {
                 NuvioTheme.colors.TextPrimary
             } else {
@@ -853,4 +890,26 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+@Composable
+private fun FormatCheckAssessmentRow() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val saved by remember { com.nuvio.tv.core.formatcheck.FormatCheckStore.results(context) }
+        .collectAsState(initial = null)
+    val verdicts = saved?.results?.map { it.verdict }.orEmpty()
+    SettingsGroupCard(modifier = Modifier.fillMaxWidth()) {
+        SettingsActionRow(
+            shape = assessmentCardShape(),
+            title = stringResource(R.string.format_check_title),
+            subtitle = stringResource(R.string.format_check_row_subtitle),
+            value = if (verdicts.isEmpty()) null else stringResource(
+                R.string.format_check_summary,
+                verdicts.count(com.nuvio.tv.core.formatcheck.FormatCheckVerdicts::isFine),
+                verdicts.count(com.nuvio.tv.core.formatcheck.FormatCheckVerdicts::isCatch),
+                verdicts.count { it == com.nuvio.tv.core.formatcheck.FormatVerdict.FAILED }
+            ),
+            onClick = { com.nuvio.tv.core.formatcheck.FormatCheckSession.requestOpen() }
+        )
+    }
 }

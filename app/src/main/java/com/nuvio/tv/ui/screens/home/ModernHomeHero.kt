@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +55,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.structuralEqualityPolicy
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,7 +81,7 @@ import com.nuvio.tv.R
 import kotlinx.coroutines.delay
 import com.nuvio.tv.ui.components.ImdbRatingSourceLabel
 import com.nuvio.tv.ui.components.TrailerPlayer
-import androidx.compose.ui.res.stringResource
+import com.nuvio.tv.ui.components.AutoScrollingText
 
 private data class ModernHeroSecondaryMeta(
     val highlightText: String?,
@@ -107,6 +110,7 @@ internal fun ModernHeroScene(
         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
         ModernHeroMediaLayer(
             artwork = state().artwork,
+            preparedImage = state().preparedImage,
             featheredTrailer = state().featheredTrailer,
             fullScreenBackdrop = state().fullScreenBackdrop,
             trailerBottomLimit = trailerBottomLimit,
@@ -138,6 +142,7 @@ internal fun ModernHeroScene(
 @Composable
 internal fun ModernHeroMediaLayer(
     artwork: HeroArtworkSelection,
+    preparedImage: coil3.Image?,
     featheredTrailer: Boolean = false,
     fullScreenBackdrop: Boolean = false,
     trailerBottomLimit: androidx.compose.ui.unit.Dp,
@@ -153,8 +158,10 @@ internal fun ModernHeroMediaLayer(
     requestWidthPx: Int,
     requestHeightPx: Int
 ) {
-    val shouldPlay by remember { derivedStateOf { shouldPlayHeroTrailer() } }
-    val trailerRendered by remember { derivedStateOf { heroTrailerFirstFrameRendered() } }
+    val latestShouldPlay = rememberUpdatedState(shouldPlayHeroTrailer)
+    val latestTrailerRendered = rememberUpdatedState(heroTrailerFirstFrameRendered)
+    val shouldPlay by remember { derivedStateOf { latestShouldPlay.value() } }
+    val trailerRendered by remember { derivedStateOf { latestTrailerRendered.value() } }
     val transitionProgressState = animateFloatAsState(
         targetValue = if (shouldPlay && trailerRendered) 1f else 0f,
         animationSpec = tween(durationMillis = 480),
@@ -163,65 +170,24 @@ internal fun ModernHeroMediaLayer(
     val localContext = LocalContext.current
     val artworkAccent = com.nuvio.tv.ui.v2.appearance.LocalArtworkAccent.current
 
-    var artworkState by remember { mutableStateOf(HeroArtworkLoadState<Painter>(artwork)) }
-    if (artworkState.selection != artwork) artworkState = artworkState.select(artwork)
-    val ticket = artworkState.ticket
-    // Only until this hero has shown anything, so it covers a return to Home and leaves focus
-    // changes on Home with their usual fade.
-    var shownOnce by remember { mutableStateOf(false) }
-    var recalledTicket by remember { mutableStateOf<HeroArtworkTicket?>(null) }
-    if (!shownOnce && artworkState.ready == null && ticket != null) {
-        shownHeroImage.recall(ticket.url, requestWidthPx, requestHeightPx)?.let { image ->
-            artworkState = artworkState.loaded(ticket, image.asPainter(localContext))
-            recalledTicket = ticket
-            shownOnce = true
-        }
-    }
     val menuBackdrop = com.nuvio.tv.ui.v2.components.LocalMainMenuBackdrop.current
-    // Another page's hero can publish while this one fades out: clear only what this one wrote.
+    val displayedUrl = artwork.urls.firstOrNull()
     val publishedMenuUrl = remember { arrayOfNulls<String>(1) }
-    fun publishMenuUrl(url: String?) {
-        val backdrop = menuBackdrop ?: return
-        if (url != null) backdrop.artworkUrl = url
-        else if (backdrop.artworkUrl == publishedMenuUrl[0]) backdrop.artworkUrl = null
-        publishedMenuUrl[0] = url
-    }
     androidx.compose.runtime.DisposableEffect(menuBackdrop) {
-        onDispose { publishMenuUrl(null) }
-    }
-    // Start from the focused title's available artwork, without the metadata gate.
-    // Render the decoded result directly: no second image request/cache lookup.
-    LaunchedEffect(ticket, artwork.ownerKey, requestWidthPx, requestHeightPx, fullScreenBackdrop) {
-        val pageSelection = HeroBackdropState.selectPageArtwork(artwork.ownerKey, ticket?.url)
-        if (ticket == null || !fullScreenBackdrop) publishMenuUrl(null)
-        if (ticket != null && ticket == recalledTicket) {
-            if (fullScreenBackdrop) publishMenuUrl(ticket.url)
-            HeroBackdropState.recordDisplayedArtwork(pageSelection, ticket.url)
-            artworkAccent?.imageLoaded(ticket.url)
-        } else if (ticket != null) {
-            val cached = localContext.imageLoader.memoryCache?.get(coil3.memory.MemoryCache.Key(ticket.url))?.image
-            // Back and warmed A-B-A should display ready artwork without a focus
-            // debounce. Coil still validates the actual request/cache compatibility.
-            if (cached == null || cached.width < requestWidthPx || cached.height < requestHeightPx) delay(250)
-            val request = ImageRequest.Builder(localContext)
-                .data(ticket.url)
-                .size(requestWidthPx, requestHeightPx)
-                .scale(Scale.FILL)
-                .build()
-            val result = localContext.imageLoader.execute(request)
-            coroutineContext.ensureActive()
-            if (result is SuccessResult) {
-                artworkState = artworkState.loaded(ticket, result.image.asPainter(localContext))
-                shownOnce = true
-                shownHeroImage.keep(ticket.url, requestWidthPx, requestHeightPx, result.image)
-                if (fullScreenBackdrop) publishMenuUrl(ticket.url)
-                HeroBackdropState.recordDisplayedArtwork(pageSelection, ticket.url)
-                artworkAccent?.imageLoaded(ticket.url)
-            } else {
-                // A broken/missing backdrop advances to this title's next candidate.
-                artworkState = artworkState.failed(ticket)
-            }
+        onDispose {
+            if (menuBackdrop?.artworkUrl == publishedMenuUrl[0]) menuBackdrop?.artworkUrl = null
         }
+    }
+    LaunchedEffect(artwork.ownerKey, displayedUrl, preparedImage, fullScreenBackdrop) {
+        val page = HeroBackdropState.selectPageArtwork(artwork.ownerKey, displayedUrl)
+        if (preparedImage != null && displayedUrl != null) {
+            shownHeroImage.keep(displayedUrl, requestWidthPx, requestHeightPx, preparedImage)
+            HeroBackdropState.recordDisplayedArtwork(page, displayedUrl)
+            artworkAccent?.imageLoaded(displayedUrl)
+        }
+        if (fullScreenBackdrop) menuBackdrop?.artworkUrl = displayedUrl
+        else if (menuBackdrop?.artworkUrl == publishedMenuUrl[0]) menuBackdrop?.artworkUrl = null
+        publishedMenuUrl[0] = if (fullScreenBackdrop) displayedUrl else null
     }
     val cinematic = com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current?.visualStyle ==
         com.nuvio.tv.domain.model.VisualStyle.CINEMATIC_GLASS
@@ -250,34 +216,12 @@ internal fun ModernHeroMediaLayer(
         drawContent()
     } else modifier) {
       BoxWithConstraints(Modifier.fillMaxSize()) {
-        // A crossfade may retain an outgoing painter only within the SAME title.
-        key(artwork.ownerKey) {
-        androidx.compose.animation.Crossfade(
-            targetState = artworkState.ready,
-            animationSpec = tween(durationMillis = NuvioMotion.tokens.durations.overlay),
-            label = "heroBackdropCrossfade"
-        ) { painter ->
-            if (painter != null) Image(
-                painter = painter,
-                contentDescription = null,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        // Auto, not Offscreen: this layer holds a single
-                        // full-screen image (no overlapping content), so
-                        // Auto composites the transition alpha correctly while
-                        // avoiding a redundant offscreen buffer at rest. Inside a
-                        // Crossfade, Offscreen meant two buffered full-screen
-                        // backdrops alive at once during a hero swap. The hero
-                        // scrim layer keeps Offscreen (overlapping gradients).
-                        compositingStrategy = CompositingStrategy.Auto
-                        alpha = if (featheredTrailer) 1f else 1f - transitionProgressState.value
-                    }.then(if (liveTrailerGlass) Modifier else Modifier.v2GlassSource()),
-                contentScale = ContentScale.Crop,
-                alignment = Alignment.TopEnd
-            )
-        }
-        }
+        HeroBackdropImages(
+            image = preparedImage,
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                alpha = if (featheredTrailer) 1f else 1f - transitionProgressState.value
+            }.then(if (liveTrailerGlass) Modifier else Modifier.v2GlassSource())
+        )
         if (shouldPlay) {
             val trailerUrlVal = heroTrailerUrl()
             val playbackKeyVal = heroTrailerPlaybackKey()
@@ -444,21 +388,37 @@ internal fun ModernHeroGradientLayer(
 internal fun HeroTitleBlock(
     previewProvider: () -> HeroPreview?,
     enrichmentActive: () -> Boolean = { false },
+    preparedLogo: () -> coil3.Image? = { null },
+    logoPending: () -> Boolean = { false },
     portraitMode: Boolean,
     descriptionMaxLines: Int,
     showImdbRatings: Boolean,
     mdbListShowOnHero: Boolean = false,
     mdbListRatingOrder: List<String> = com.nuvio.tv.domain.model.MDBListSettings.DEFAULT_RATING_ORDER,
     trailerPlaying: () -> Boolean = { false },
+    descriptionAutoScrollEnabled: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val currentPreview = previewProvider()
-    val isEnriching = enrichmentActive()
-    
+    // The providers read hero state that is rewritten on every focus move, often with an equal
+    // value. Deriving the pair recomposes this block only when what it shows actually changes.
+    // An equal result keeps the instance the content already has, so the content can skip.
+    val latestPreviewProvider = rememberUpdatedState(previewProvider)
+    val latestEnrichmentActive = rememberUpdatedState(enrichmentActive)
+    val displayInputs by remember {
+        derivedStateOf(structuralEqualityPolicy()) { latestPreviewProvider.value() to latestEnrichmentActive.value() }
+    }
+    val latestPreparedLogo = rememberUpdatedState(preparedLogo)
+    val latestLogoPending = rememberUpdatedState(logoPending)
+    val logo by remember {
+        derivedStateOf(structuralEqualityPolicy()) { latestPreparedLogo.value() to latestLogoPending.value() }
+    }
+    val currentPreview = displayInputs.first
+    val isEnriching = displayInputs.second
+
     var stablePreview by remember { mutableStateOf<HeroPreview?>(null) }
 
     LaunchedEffect(Unit) {
-        snapshotFlow { Pair(previewProvider(), enrichmentActive()) }.collect { (p, e) ->
+        snapshotFlow { Pair(latestPreviewProvider.value(), latestEnrichmentActive.value()) }.collect { (p, e) ->
             if (!e && p != null) {
                 if (stablePreview != p) stablePreview = p
             } else if (e) {
@@ -476,28 +436,33 @@ internal fun HeroTitleBlock(
         contentAlignment = Alignment.BottomStart
     ) {
         HeroTitleContent(
-            previewProvider = { displayPreview },
+            preview = displayPreview,
+            preparedLogo = logo.first,
+            logoPending = logo.second,
             portraitMode = portraitMode,
             descriptionMaxLines = descriptionMaxLines,
             showImdbRatings = showImdbRatings,
             mdbListShowOnHero = mdbListShowOnHero,
             mdbListRatingOrder = mdbListRatingOrder,
-            trailerPlaying = trailerPlaying
+            trailerPlaying = trailerPlaying,
+            descriptionAutoScrollEnabled = descriptionAutoScrollEnabled
         )
     }
 }
 
 @Composable
 private fun HeroTitleContent(
-    previewProvider: () -> HeroPreview?,
+    preview: HeroPreview,
+    preparedLogo: coil3.Image?,
+    logoPending: Boolean,
     portraitMode: Boolean,
     descriptionMaxLines: Int,
     showImdbRatings: Boolean,
     mdbListShowOnHero: Boolean = false,
     mdbListRatingOrder: List<String> = com.nuvio.tv.domain.model.MDBListSettings.DEFAULT_RATING_ORDER,
-    trailerPlaying: () -> Boolean = { false }
+    trailerPlaying: () -> Boolean = { false },
+    descriptionAutoScrollEnabled: Boolean = false
 ) {
-    val preview = previewProvider() ?: return
     val highlighterEnabled = LocalRecompositionHighlighterEnabled.current
     val descriptionScale = if (portraitMode) 0.90f else 1f
     val titleScale = if (portraitMode) 0.92f else 1f
@@ -513,17 +478,9 @@ private fun HeroTitleContent(
     val logoMaxWidthPx = remember(density) { with(density) { 220.dp.roundToPx() } }
     val logoHeightPx = remember(density) { with(density) { 100.dp.roundToPx() } }
 
-    val logoModel = remember(context, preview.logo, logoMaxWidthPx, logoHeightPx) {
-        preview.logo?.let {
-            ImageRequest.Builder(context)
-                .data(it)
-                .memoryCacheKey(com.nuvio.tv.core.image.titleLogoCacheKey(it))
-                .crossfade(true)
-                .size(width = logoMaxWidthPx, height = logoHeightPx)
-                .build()
-        }
-    }
-    val trailerPlayingValue = trailerPlaying()
+    // Same idea as in HeroTitleBlock: only a flip of the result should recompose this content.
+    val latestTrailerPlaying = rememberUpdatedState(trailerPlaying)
+    val trailerPlayingValue by remember { derivedStateOf { latestTrailerPlaying.value() } }
     val metaAlpha by animateFloatAsState(
         targetValue = if (trailerPlayingValue) 0f else 1f,
         animationSpec = tween(durationMillis = 480),
@@ -562,62 +519,39 @@ private fun HeroTitleContent(
             .clearAndSetSemantics { contentDescription = heroDescription },
         verticalArrangement = Arrangement.spacedBy(titleSpacing)
     ) {
-        var logoLoadFailed by remember(preview.logo) { mutableStateOf(false) }
-        val showLogo = !preview.logo.isNullOrBlank() && !logoLoadFailed
-        if (showLogo) {
-            AsyncImage(
-                model = logoModel,
-                contentDescription = preview.title,
-                onError = { logoLoadFailed = true },
-                modifier = Modifier
-                    .height(100.dp)
-                    .widthIn(min = 100.dp, max = 220.dp)
-                    .fillMaxWidth()
-                    .graphicsLayer { alpha = metaAlpha },
-                contentScale = ContentScale.Fit,
-                alignment = Alignment.CenterStart
-            )
-        } else if (preview.title.isNotBlank()) {
-            Text(
-                text = preview.title,
-                style = scaledTitleStyle,
-                color = NuvioTheme.colors.TextPrimary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.graphicsLayer { alpha = metaAlpha }
-            )
+        com.nuvio.tv.ui.v2.atmosphere.AtmosphereGreeting(Modifier.graphicsLayer { alpha = metaAlpha })
+        // Text remains readable on logo failure/timeout; both choices occupy the same slot.
+        Box(Modifier.height(100.dp).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+            if (preparedLogo != null) {
+                Image(
+                    painter = preparedLogo.asPainter(context), contentDescription = preview.title,
+                    modifier = Modifier.widthIn(max = 220.dp).fillMaxSize().graphicsLayer { alpha = metaAlpha },
+                    contentScale = ContentScale.Fit, alignment = Alignment.CenterStart
+                )
+            } else if (!logoPending) {
+                Text(text = preview.title, style = scaledTitleStyle,
+                    color = NuvioTheme.colors.TextPrimary, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.graphicsLayer { alpha = metaAlpha })
+            }
         }
 
-        val strStatusEnded = stringResource(if (preview.isSeries) R.string.series_status_ended else R.string.movie_status_ended)
-        val strStatusContinuing = stringResource(if (preview.isSeries) R.string.series_status_continuing else R.string.movie_status_continuing)
-        val strStatusCurrent = stringResource(if (preview.isSeries) R.string.series_status_current else R.string.movie_status_current)
-        val strStatusCancelled = stringResource(if (preview.isSeries) R.string.series_status_cancelled else R.string.movie_status_cancelled)
-        val strStatusReleased = stringResource(if (preview.isSeries) R.string.series_status_released else R.string.movie_status_released)
-        val strStatusPlanned = stringResource(if (preview.isSeries) R.string.series_status_planned else R.string.movie_status_planned)
-        val strStatusRumored = stringResource(if (preview.isSeries) R.string.series_status_rumored else R.string.movie_status_rumored)
-        val strStatusInProduction = stringResource(if (preview.isSeries) R.string.series_status_in_production else R.string.movie_status_in_production)
-        val strStatusPostProduction = stringResource(if (preview.isSeries) R.string.series_status_post_production else R.string.movie_status_post_production)
+        Column(verticalArrangement = Arrangement.spacedBy(titleSpacing)) {
+        // Read with the configuration as a key, so a language change still shows the new words.
+        val configuration = LocalConfiguration.current
         val secondaryMeta = remember(
             preview.secondaryHighlightText,
             preview.ageRatingText,
             preview.statusText,
-            preview.languageText
+            preview.languageText,
+            preview.isSeries,
+            configuration,
+            context
         ) {
             ModernHeroSecondaryMeta(
                 highlightText = preview.secondaryHighlightText?.trim()?.takeIf { it.isNotBlank() },
                 ageRating = preview.ageRatingText?.trim()?.takeIf { it.isNotBlank() },
-                status = when (preview.statusText?.trim()?.lowercase()) {
-                    "ended" -> strStatusEnded.uppercase()
-                    "continuing", "returning series" -> strStatusContinuing.uppercase()
-                    "current" -> strStatusCurrent.uppercase()
-                    "cancelled", "canceled" -> strStatusCancelled.uppercase()
-                    "released" -> strStatusReleased.uppercase()
-                    "planned" -> strStatusPlanned.uppercase()
-                    "rumored" -> strStatusRumored.uppercase()
-                    "in production" -> strStatusInProduction.uppercase()
-                    "post production" -> strStatusPostProduction.uppercase()
-                    else -> preview.statusText?.trim()?.takeIf { it.isNotBlank() }?.uppercase()
-                },
+                status = heroStatusLabel(preview.statusText, preview.isSeries) { context.resources.getString(it) },
                 details = buildList {
                     preview.languageText?.trim()?.takeIf { it.isNotBlank() }?.let(::add)
                 }
@@ -730,6 +664,7 @@ private fun HeroTitleContent(
         secondaryHighlightText?.let { text ->
                     Text(
                         text = text,
+                        modifier = Modifier.weight(1f, fill = false),
                         style = semiBoldLabelMedium,
                         color = NuvioTheme.colors.TextPrimary,
                         maxLines = 1,
@@ -816,14 +751,62 @@ private fun HeroTitleContent(
             }
         }
 
+        }
+
+        if (preview.logos.isNotEmpty()) {
+            HeroLogoRow(logos = preview.logos, scale = metaScale, modifier = Modifier.graphicsLayer { alpha = metaAlpha })
+        }
+
+        // The block sits on the rows and grows upwards, so a short description leaves no gap above them.
+        // Weighted, the description is measured last and gives up lines first when the hero is short.
         preview.description?.takeIf { it.isNotBlank() }?.let { description ->
-            Text(
+            AutoScrollingText(
                 text = description,
                 style = scaledDescriptionStyle.copy(textDirection = description.contentTextDirection()),
                 color = NuvioTheme.colors.TextPrimary,
                 maxLines = descriptionMaxLines,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.graphicsLayer { alpha = metaAlpha }
+                autoScrollEnabled = descriptionAutoScrollEnabled,
+                paused = trailerPlaying,
+                modifier = Modifier.weight(1f, fill = false).graphicsLayer { alpha = metaAlpha }
+            )
+        }
+    }
+}
+
+/** The hero's status badge: a known status in the app's words for a series or a film, anything else as given. */
+internal fun heroStatusLabel(statusText: String?, isSeries: Boolean, string: (Int) -> String): String? {
+    val id = when (statusText?.trim()?.lowercase()) {
+        "ended" -> if (isSeries) R.string.series_status_ended else R.string.movie_status_ended
+        "continuing", "returning series" -> if (isSeries) R.string.series_status_continuing else R.string.movie_status_continuing
+        "current" -> if (isSeries) R.string.series_status_current else R.string.movie_status_current
+        "cancelled", "canceled" -> if (isSeries) R.string.series_status_cancelled else R.string.movie_status_cancelled
+        "released" -> if (isSeries) R.string.series_status_released else R.string.movie_status_released
+        "planned" -> if (isSeries) R.string.series_status_planned else R.string.movie_status_planned
+        "rumored" -> if (isSeries) R.string.series_status_rumored else R.string.movie_status_rumored
+        "in production" -> if (isSeries) R.string.series_status_in_production else R.string.movie_status_in_production
+        "post production" -> if (isSeries) R.string.series_status_post_production else R.string.movie_status_post_production
+        else -> return statusText?.trim()?.takeIf { it.isNotBlank() }?.uppercase()
+    }
+    return string(id).uppercase()
+}
+
+/** The shows behind a hero that stands for several, by their own logos. */
+@Composable
+private fun HeroLogoRow(logos: List<String>, scale: Float, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val height = NuvioTheme.spacing.xl * scale
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        logos.forEach { logo ->
+            AsyncImage(
+                model = remember(context, logo) { HeroImageRequests.logo(context, logo).build() },
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                alignment = Alignment.CenterStart,
+                modifier = Modifier.height(height).widthIn(max = height * 3.2f)
             )
         }
     }
@@ -935,4 +918,34 @@ private fun HeroMetaDivider(
             .graphicsLayer { alpha = if (visible) 1f else 0f }
             .background(NuvioTheme.colors.TextTertiary.copy(alpha = 0.78f))
     )
+}
+
+/** Explicit two-layer handoff: rapid input cannot accumulate Crossfade target layers. */
+@Composable
+private fun HeroBackdropImages(image: coil3.Image?, modifier: Modifier) {
+    val context = LocalContext.current
+    var current by remember { mutableStateOf(image) }
+    var outgoing by remember { mutableStateOf<coil3.Image?>(null) }
+    val alpha = remember { androidx.compose.animation.core.Animatable(1f) }
+    val grade = com.nuvio.tv.ui.v2.atmosphere.rememberAtmosphereGrade()
+    LaunchedEffect(image) {
+        if (image !== current) {
+            outgoing = current
+            current = image
+            alpha.snapTo(0f)
+            alpha.animateTo(1f, tween(350))
+            outgoing = null
+        }
+    }
+    Box(modifier) {
+        outgoing?.let {
+            Image(it.asPainter(context), null, Modifier.fillMaxSize().graphicsLayer {
+                this.alpha = if (current == null) 1f - alpha.value else 1f
+            }, contentScale = ContentScale.Crop, alignment = Alignment.TopEnd, colorFilter = grade)
+        }
+        current?.let {
+            Image(it.asPainter(context), null, Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha.value },
+                contentScale = ContentScale.Crop, alignment = Alignment.TopEnd, colorFilter = grade)
+        }
+    }
 }

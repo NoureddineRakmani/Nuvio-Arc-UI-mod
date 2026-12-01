@@ -2,6 +2,7 @@ package com.nuvio.tv.core.calendar
 
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -93,6 +94,10 @@ enum class CalendarOrigin(val started: Boolean = false, val personalList: Boolea
     MDBLIST_PLAYBACK(started = true),
     MDBLIST_WATCHLIST(savesFilms = true),
     MDBLIST_LIST(personalList = true, savesFilms = true),
+    WETRAKR_WATCHING(started = true),
+    WETRAKR_WATCHED(started = true),
+    WETRAKR_PLAYBACK(started = true),
+    WETRAKR_PLANNING(savesFilms = true),
     DROPPED,
     BELL(savesFilms = true)
 }
@@ -116,8 +121,9 @@ enum class CalendarSource(val priority: Int) {
     TRAKT(0),
     TRAKT_NEXT(1),
     TVMAZE(2),
-    TMDB(3),
-    ADDON(4);
+    TVDB(3),
+    TMDB(4),
+    ADDON(5);
 
     val isTrakt: Boolean get() = this == TRAKT || this == TRAKT_NEXT
 }
@@ -147,7 +153,8 @@ data class CalendarEntry(
     @SerialName("at") val airInstantMs: Long? = null,
     @SerialName("d") val airDate: String? = null,
     @SerialName("l") val label: CalendarEpisodeLabel = CalendarEpisodeLabel.NONE,
-    @SerialName("src") val source: CalendarSource = CalendarSource.TVMAZE
+    @SerialName("src") val source: CalendarSource = CalendarSource.TVMAZE,
+    @SerialName("pa") val placeAtMs: Long? = null
 ) {
     val timeKnown: Boolean get() = airInstantMs != null
 
@@ -155,7 +162,7 @@ data class CalendarEntry(
         get() = if (kind == CalendarEntryKind.EPISODE) "S${season ?: 0}E${episode ?: 0}" else kind.name
 
     fun localDate(zone: ZoneId): LocalDate? =
-        airInstantMs?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+        (airInstantMs ?: placeAtMs)?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
             ?: airDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
 
     /** An exact time is out when it airs; a plain date once that date has begun everywhere (next day 00:00 UTC). */
@@ -165,14 +172,26 @@ data class CalendarEntry(
         return !date.plusDays(1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().isAfter(now)
     }
 
+    /**
+     * An add-on's plain date read as an evening release in the show's own time zone, so a US Sunday night episode falls
+     * on Monday in Sydney. Without the show's zone the date stays as given.
+     */
+    fun placedFor(showZone: ZoneId?): CalendarEntry {
+        if (source != CalendarSource.ADDON || airInstantMs != null || placeAtMs != null || showZone == null) return this
+        val date = airDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return this
+        return copy(placeAtMs = date.atTime(ADDON_EVENING).atZone(showZone).toInstant().toEpochMilli())
+    }
+
     /** The episode name, without placeholders such as "TBA". */
     val shownTitle: String?
         get() = title?.trim()?.takeIf { it.isNotEmpty() && it.uppercase() !in PLACEHOLDER_TITLES }
 
-    /** A plain date counts from UTC midnight. */
-    fun sortInstant(): Instant? = airInstantMs?.let(Instant::ofEpochMilli)
-        ?: airDate?.let { runCatching { LocalDate.parse(it).atStartOfDay(java.time.ZoneOffset.UTC).toInstant() }.getOrNull() }
+    /** A plain date counts from midnight on the box's clock, so it sorts with the day it is shown under. */
+    fun sortInstant(zone: ZoneId = ZoneId.systemDefault()): Instant? = (airInstantMs ?: placeAtMs)?.let(Instant::ofEpochMilli)
+        ?: airDate?.let { runCatching { LocalDate.parse(it).atStartOfDay(zone).toInstant() }.getOrNull() }
 }
+
+private val ADDON_EVENING: LocalTime = LocalTime.of(20, 0)
 
 private val PLACEHOLDER_TITLES = setOf("TBA", "TBD", "TBC", "TBA.", "TBD.", "TO BE ANNOUNCED", "TO BE DETERMINED")
 
@@ -189,14 +208,29 @@ data class CalendarTitleRecord(
     val tvmazeId: Int? = null,
     val status: CalendarShowStatus = CalendarShowStatus.UNKNOWN,
     val network: String? = null,
+    val networkZone: String? = null,
+    @SerialName("tvs") val tvmazeStreaming: Boolean = false,
+    @SerialName("tva") val tvmazeAnime: Boolean = false,
+    /** When Trakt was last asked for streaming times, also when it had none. */
+    @SerialName("tta") val traktTimesAskedAtMs: Long? = null,
     val sources: Map<CalendarSource, List<CalendarEntry>> = emptyMap(),
     val sourceFetchedAtMs: Map<CalendarSource, Long> = emptyMap(),
     val fetchedAtMs: Long = 0L,
     val nextRefreshAtMs: Long = 0L,
     val failures: Int = 0,
-    val posterCheckedAtMs: Long = 0L
+    /** When the show was first seen as not yet begun; cleared once it has begun. */
+    @SerialName("ips") val inProductionSinceMs: Long? = null,
+    val posterCheckedAtMs: Long = 0L,
+    val backdrop: String? = null,
+    val logo: String? = null,
+    val backdropCheckedAtMs: Long = 0L,
+    val rating: Double? = null,
+    val genre: String? = null
 ) {
-    val entries: List<CalendarEntry> by lazy { mergeCalendarEntries(sources.values.flatten(), sourceFetchedAtMs) }
+    val entries: List<CalendarEntry> by lazy {
+        val showZone = networkZone?.let { runCatching { ZoneId.of(it) }.getOrNull() }
+        mergeCalendarEntries(calendarEntriesToMerge(this).map { it.placedFor(showZone) }, sourceFetchedAtMs)
+    }
 
     fun episodeKey(entry: CalendarEntry): String = "$key|${entry.slot}"
 
@@ -206,11 +240,16 @@ data class CalendarTitleRecord(
 @Serializable
 data class CalendarTvMazeId(val id: Int? = null, val checkedAtMs: Long = 0L)
 
+/** The ids found for a content id the Calendar cannot read (such as kitsu:); empty when its details had none. */
+@Serializable
+data class CalendarResolvedIds(val ids: CalendarIds = CalendarIds(), val checkedAtMs: Long = 0L)
+
 @Serializable
 data class CalendarSnapshot(
     val version: Int = CURRENT_VERSION,
     val titles: List<CalendarTitleRecord> = emptyList(),
     val tvmazeIds: Map<String, CalendarTvMazeId> = emptyMap(),
+    val resolvedIds: Map<String, CalendarResolvedIds> = emptyMap(),
     val traktCalendarFetchedAtMs: Long = 0L,
     val seenReminders: Map<String, Long> = emptyMap(),
     val updatedAtMs: Long = 0L

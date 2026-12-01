@@ -6,6 +6,14 @@
     <string name="calendar_title">Takvim</string>
     <string name="calendar_view_list">Liste</string>
     <string name="calendar_view_month">Ay</string>
+    <string name="calendar_view_week">Hafta</string>
+    <string name="calendar_filter_all">Tümü</string>
+    <string name="calendar_filter_shows">Diziler</string>
+    <string name="calendar_filter_films">Filmler</string>
+    <string name="calendar_week_empty">Bu hafta bir şey yok</string>
+    <string name="calendar_cd_week_previous">Önceki hafta</string>
+    <string name="calendar_cd_week_next">Sonraki hafta</string>
+    <string name="calendar_next_from">%1$s için sıradakiler</string>
     <string name="calendar_times_in">Saatler: %1$s</string>
     <string name="calendar_zone_with_city">%1$s (%2$s)</string>
     <string name="calendar_credit">Bölüm saatleri TVmaze\'den</string>
@@ -18,6 +26,7 @@
     <string name="calendar_section_no_date">Henüz tarih yok</string>
     <string name="calendar_section_no_date_hint">Geri dönüyor veya yapım aşamasında</string>
     <string name="calendar_episode_code">S%1$d B%2$d</string>
+    <string name="calendar_episode_range">S%1$d B%2$d–B%3$d</string>
     <string name="calendar_line_join">%1$s · %2$s</string>
     <string name="calendar_film_cinema">Sinemalarda</string>
     <string name="calendar_film_digital">Platform ve dijital çıkış</string>
@@ -25,6 +34,8 @@
     <string name="calendar_show_in_production">Yapım aşamasında</string>
     <string name="calendar_show_next_unknown">Sonraki bölümün tarihi belli değil</string>
     <string name="calendar_time_not_announced">Saat açıklanmadı</string>
+    <string name="calendar_streaming">Dijital yayın</string>
+    <string name="calendar_time_about">Yaklaşık %1$s</string>
     <string name="calendar_unknown_title">İsimsiz</string>
     <string name="calendar_label_new_show">Yeni dizi</string>
     <string name="calendar_label_season_premiere">Sezon prömiyeri</string>
@@ -85,6 +96,9 @@
     <string name="calendar_setting_corner_sub">Zili açık bir dizinin yeni bölümü çıkınca köşede kısa bir mesaj</string>
     <string name="calendar_setting_lists">Kendi listelerimi dahil et</string>
     <string name="calendar_setting_lists_sub">Kendi Trakt ve MDBList listelerinizdeki içerikleri de takip eder. Uzun listeler Takvimi kalabalıklaştırır.</string>
+    <string name="calendar_setting_other_services">Diğer hizmetlerimi de takip et</string>
+    <string name="calendar_setting_other_services_from">Kütüphaneniz %1$s ve Nuvio kütüphanenizden gelir. Trakt, Simkl ve MDBList takibi için açın.</string>
+    <string name="calendar_setting_other_services_nuvio">Kütüphaneniz Nuvio kütüphanenizden gelir. Trakt, Simkl ve MDBList takibi için açın.</string>
     <string name="calendar_setting_hidden">Gizlenen diziler</string>
     <string name="calendar_setting_hidden_sub">Takvimden gizlediğiniz içerikler. Tekrar göstermek için birini seçin.</string>
     <plurals name="calendar_setting_hidden_value">
@@ -97,9 +111,15 @@
     <string name="calendar_setting_coming_up">Yakında satırı</string>
     <string name="calendar_setting_coming_up_sub">İzlemeye Devam Et\'ten sonra, Takviminizdeki yeni ve yaklaşan bölüm ve filmleri gösteren satır</string>
     <string name="calendar_coming_up_title">Yakında</string>
+    <string name="calendar_coming_up_takes_upcoming">Takvim\'deki Yakında satırı açıkken bu bölümler bunun yerine Yakında içinde gösterilir.</string>
     <string name="calendar_coming_up_new">Yeni</string>
     <string name="calendar_coming_up_today_at">Bugün %1$s</string>
     <string name="calendar_coming_up_tonight_at">Bu akşam %1$s</string>
+    <string name="calendar_coming_up_hide">Yakında satırından gizle</string>
+    <string name="calendar_coming_up_hidden">Yakında satırından gizlenenler</string>
+    <string name="calendar_coming_up_hidden_sub">Yakında satırından gizlediğiniz diziler. Takvimde ve kütüphanede kalırlar.</string>
+    <string name="calendar_coming_up_hidden_dialog_subtitle">Yakında satırına geri getirmek için bir dizi seçin</string>
+    <string name="calendar_coming_up_unhide_all">Tümünü göster</string>
     <string name="calendar_reminder_title_one">Yeni bölüm</string>
     <string name="calendar_reminder_title_one_film">Yeni film</string>
     <string name="calendar_reminder_title_one_release">Yeni çıkış</string>

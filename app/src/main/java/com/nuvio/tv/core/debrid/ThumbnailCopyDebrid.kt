@@ -3,6 +3,7 @@ package com.nuvio.tv.core.debrid
 import android.os.SystemClock
 import android.util.Log
 import com.nuvio.tv.core.player.thumbnail.ConnectionLedger
+import com.nuvio.tv.core.player.thumbnail.CopyChoice
 import com.nuvio.tv.data.local.DebridSettingsDataStore
 import com.nuvio.tv.data.remote.api.PremiumizeApi
 import com.nuvio.tv.data.remote.api.TorboxApi
@@ -43,8 +44,8 @@ internal class DebridCopy(val url: String, val torrentId: Int?)
  * Debrid links for 4K thumbnails made from a smaller copy. TorBox: a copy already in the user's list is read from
  * there and never removed; otherwise a cached copy is added (never one that is not cached), recorded on disk at once,
  * and removed again when the copy pass is done with it, only when TorBox confirms it created that item during the add
- * and playback did not claim it. Premiumize: a direct download link, nothing is added to the account. Real-Debrid is
- * not used.
+ * and playback did not claim it. Premiumize: a direct download link, nothing is added to the account. Other services
+ * are reached through their resolve links.
  */
 @Singleton
 class ThumbnailCopyDebrid @Inject constructor(
@@ -94,14 +95,26 @@ class ThumbnailCopyDebrid @Inject constructor(
     /** Whether [stream]'s torrent is in the user's TorBox list; null when the list cannot be read. */
     internal suspend fun inTorboxList(stream: Stream): Boolean? {
         val hash = hashOf(stream) ?: return false
-        val apiKey = torboxKey() ?: return null
+        return torboxListHashes(dataStore.settings.first())?.contains(hash)
+    }
+
+    /** The torrents in the user's TorBox list, read once for a whole source list; null when it cannot be read. */
+    internal suspend fun torboxListHashes(settings: DebridSettings): Set<String>? {
+        if (!settings.canResolvePlayableLinks) return null
+        val apiKey = settings.torboxApiKey.trim().takeIf { it.isNotBlank() } ?: return null
         return try {
-            torboxList("Bearer $apiKey", fresh = false)?.items?.any { AddedCopyRecords.normal(it.hash) == hash }
+            torboxList("Bearer $apiKey", fresh = false)?.items?.mapNotNullTo(HashSet()) { AddedCopyRecords.normal(it.hash) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             null
         }
+    }
+
+    /** Whether [stream]'s torrent is among [listed] ([torboxListHashes]); null when the list could not be read. */
+    internal fun inTorboxList(stream: Stream, listed: Set<String>?): Boolean? {
+        val hash = hashOf(stream) ?: return false
+        return listed?.contains(hash)
     }
 
     /** Playback is on [hash]: a thumbnail copy of it stays in the user's list. */
@@ -187,7 +200,10 @@ class ThumbnailCopyDebrid @Inject constructor(
         Log.i(TAG, "TorBox: thumbnail copy kept, playback moved to a source that does not name its torrent (id $id)")
     }
 
-    /** Items left from an earlier pass or run: removed, at most once every [SWEEP_EVERY_MS]. */
+    /**
+     * Items left from an earlier pass or run: removed, at most once every [SWEEP_EVERY_MS]. One that is old and still
+     * could not be removed is given up after the try.
+     */
     internal fun sweepLeftovers(): Job? {
         val now = SystemClock.elapsedRealtime()
         synchronized(this) {
@@ -196,10 +212,10 @@ class ThumbnailCopyDebrid @Inject constructor(
         }
         return scope.launch {
             val wall = System.currentTimeMillis()
-            giveUpOld(wall)
             val left = runCatching { records.leftovers(wall, busy()) }.getOrDefault(emptyList())
             if (left.isNotEmpty()) Log.i(TAG, "TorBox: ${left.size} thumbnail copies left from before, removing them")
             for (r in left) remove(r.torrentId)
+            giveUpOld(wall)
         }
     }
 
@@ -528,16 +544,19 @@ class ThumbnailCopyDebrid @Inject constructor(
 
     /** A TorBox request, counted in the connection ledger like the copy's own reads. */
     private suspend fun <T> counted(waitMs: Long = ConnectionLedger.START_SLOT_WAIT_MS, block: suspend () -> T): T {
-        val slot = withContext(Dispatchers.IO) { ConnectionLedger.app.acquire(TORBOX_API, waitMs) }
+        // Set inside the block: a caller cancelled while it waits never gets the block's result.
+        var slot: ConnectionLedger.Slot? = null
         try {
+            withContext(Dispatchers.IO) { slot = ConnectionLedger.app.acquire(TORBOX_API, waitMs) }
             return block()
         } finally {
-            slot.close()
+            slot?.close()
         }
     }
 
     private fun hashOf(stream: Stream): String? =
         AddedCopyRecords.normal(stream.clientResolve?.infoHash ?: stream.getEffectiveInfoHash())
+            ?: AddedCopyRecords.normal(CopyChoice.linkHash(stream.getStreamUrl(), streamText(stream)))
 
     private fun resolveOf(stream: Stream, season: Int?, episode: Int?, service: String): StreamClientResolve =
         stream.clientResolve?.takeIf { stream.isDirectDebrid() } ?: StreamClientResolve(
@@ -582,4 +601,8 @@ class ThumbnailCopyDebrid @Inject constructor(
 @InstallIn(SingletonComponent::class)
 internal interface ThumbnailCopyDebridEntryPoint {
     fun thumbnailCopyDebrid(): ThumbnailCopyDebrid
+    fun thumbnailCopyAdded(): ThumbnailCopyAdded
 }
+
+internal fun streamText(stream: Stream): String =
+    listOfNotNull(stream.name, stream.title, stream.description).joinToString(" ")

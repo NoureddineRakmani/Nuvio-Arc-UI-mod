@@ -72,6 +72,7 @@ class ProfileSettingsCredentialPolicyTest {
     @Test
     fun `system passthrough stays device local like the other audio chain switches`() {
         assertTrue(shouldExcludePreferenceFromProfileSettingsSync("player_settings", "use_system_passthrough"))
+        assertTrue(shouldExcludePreferenceFromProfileSettingsSync("player_settings", "dts_hd_tv_passthrough"))
         assertTrue(shouldExcludePreferenceFromProfileSettingsSync("player_settings", "tunneling_enabled"))
         assertTrue(shouldExcludePreferenceFromProfileSettingsSync("player_settings", "force_optical_passthrough"))
         assertFalse(shouldExcludePreferenceFromProfileSettingsSync("debrid_settings", "use_system_passthrough"))
@@ -90,5 +91,23 @@ class ProfileSettingsCredentialPolicyTest {
         assertTrue(shouldExcludePreferenceFromProfileSettingsSync("player_settings", "tunnel_dead_audio_saved_at_ms"))
         assertTrue(shouldExcludePreferenceFromProfileSettingsSync("player_settings", "tunnel_dead_audio_app_version"))
         assertTrue(shouldExcludePreferenceFromProfileSettingsSync("player_settings", "audio_rejection_reset_token"))
+    }
+
+    @Test
+    fun `show chapters syncs while device specific player settings stay local`() {
+        assertFalse(shouldExcludePreferenceFromProfileSettingsSync("player_settings", "player_chapters_enabled"))
+        assertTrue(shouldExcludePreferenceFromProfileSettingsSync("player_settings", "tunneling_enabled"))
+    }
+
+    @Test
+    fun `4k trailers stay on the device while other trailer settings sync`() {
+        assertTrue(shouldExcludePreferenceFromProfileSettingsSync("trailer_settings", "trailer_allow_4k"))
+        assertFalse(shouldExcludePreferenceFromProfileSettingsSync("trailer_settings", "trailer_enabled"))
+    }
+
+    @Test
+    fun `an imported subtitle font stays on the TV that has the file`() {
+        assertTrue(shouldExcludePreferenceFromProfileSettingsSync("player_settings", "subtitle_font_id"))
+        assertFalse(shouldExcludePreferenceFromProfileSettingsSync("player_settings", "subtitle_shadow_size"))
     }
 }

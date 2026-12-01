@@ -18,6 +18,10 @@ internal object PrepareHandover {
     const val HOLD_RETRY_MAX_PLAYED_MS = 3_000L
     const val HOLD_RETRY_POLL_MS = 200L
 
+    /** A session that finds no player at its start waits this long for a rebuilt one before it ends. */
+    const val PLAYER_BACK_WAIT_MS = 15_000L
+    const val PLAYER_BACK_POLL_MS = 250L
+
     fun retriesHold(sinceRefusedMs: Long, playedMs: Long): Boolean =
         sinceRefusedMs < HOLD_RETRY_WAIT_MS && playedMs <= HOLD_RETRY_MAX_PLAYED_MS
 
@@ -29,6 +33,13 @@ internal object PrepareHandover {
         buffering && (!screenUp || playWhenReady || small4K)
 
     /**
+     * Small boxes, 4K: before the screen's first decode the player it holds lets go of its decoders and buffer, and
+     * loads again when the screen ends. Never a player the user paused, and only once.
+     */
+    fun letsPlayerGo(smallBox4K: Boolean, screenUp: Boolean, heldByScreen: Boolean, letGo: Boolean): Boolean =
+        smallBox4K && screenUp && heldByScreen && !letGo
+
+    /**
      * Thumbnails still to make before every slot on the screen's grid ([stride]) is done, in the pass's own [order]: the
      * pass also makes the finer slots it meets on the way, so those count as work too.
      */
@@ -38,6 +49,12 @@ internal object PrepareHandover {
         var left = 0
         for (i in 0..last) if (needs(order[i])) left++
         return left
+    }
+
+    /** Every slot the screen makes before its grid ([stride]) is complete: what its count and percentage show. */
+    fun screenSet(order: List<Int>, stride: Int): List<Int> {
+        val last = order.indexOfLast { it % stride == 0 }
+        return if (last < 0) emptyList() else order.subList(0, last + 1)
     }
 
     /** Null while the screen should keep waiting. A rate-limited source fetches one at a time: it never keeps up. */
@@ -59,4 +76,15 @@ internal object PrepareHandover {
             else -> null
         }
     }
+
+    /**
+     * Whether the copy's pictures go into the count. Only a confirmed copy counts: one still on trial can be
+     * turned down, and the count would then fall back to the title's own.
+     */
+    fun copyCounts(copyEnded: Boolean, confirmed: Boolean, failed: Boolean): Boolean =
+        !copyEnded && confirmed && !failed
+
+    /** The count on the screen: a confirmed copy's pictures count, and never read as finished. */
+    fun shownDone(done: Int, total: Int, copyMade: Int): Int =
+        if (done >= total) done else maxOf(done, minOf(copyMade, total - 1)).coerceAtLeast(0)
 }

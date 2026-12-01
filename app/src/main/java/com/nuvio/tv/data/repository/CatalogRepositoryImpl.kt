@@ -11,6 +11,7 @@ import com.nuvio.tv.core.util.canonicalizeAddonUrl
 import com.nuvio.tv.core.poster.withCustomPosterUrls
 import com.nuvio.tv.data.mapper.toDomainOrNull
 import com.nuvio.tv.data.local.LayoutPreferenceDataStore
+import com.nuvio.tv.data.mediaserver.ArtworkOnDemand
 import com.nuvio.tv.data.mediaserver.ServerCatalog
 import com.nuvio.tv.data.mediaserver.messageRes
 import com.nuvio.tv.data.mediaserver.serverFailure
@@ -26,9 +27,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import java.io.File
 import java.net.URLEncoder
@@ -42,7 +45,8 @@ class CatalogRepositoryImpl @Inject constructor(
     private val api: AddonApi,
     private val layoutPreferenceDataStore: LayoutPreferenceDataStore,
     private val healthStore: AddonHealthStore,
-    private val serverCatalog: ServerCatalog
+    private val serverCatalog: ServerCatalog,
+    private val builtInCatalogs: com.nuvio.tv.core.catalog.BuiltInCatalogs = com.nuvio.tv.core.catalog.BuiltInCatalogs.None
 ) : CatalogRepository {
     companion object {
         private const val TAG = "CatalogRepository"
@@ -104,6 +108,8 @@ class CatalogRepositoryImpl @Inject constructor(
         ioScope.launch { runCatching { diskStore?.warm() } }
     }
 
+    // Mapping, merging and comparing up to a hundred items per row stays off the main thread,
+    // which has the Home to draw while the rows arrive. A caller's ArtworkOnDemand still applies.
     override fun getCatalog(
         addonBaseUrl: String,
         addonId: String,
@@ -125,6 +131,19 @@ class CatalogRepositoryImpl @Inject constructor(
             layoutPreferenceDataStore.customPosterEnabledScreens.first()
         )
 
+        builtInCatalogs.provider(addonBaseUrl)?.let { provider ->
+            val row = try {
+                provider.catalog(addonBaseUrl, addonId, addonName, catalogId, catalogName, type, skip, extraArgs, posterPattern)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                emit(NetworkResult.Error(error.message.orEmpty()))
+                return@flow
+            }
+            emit(NetworkResult.Success(row))
+            return@flow
+        }
+
         if (ServerCatalog.isServerAddon(addonBaseUrl)) {
             val row = try {
                 serverCatalog.catalog(addonBaseUrl, addonId, addonName, catalogId, catalogName, type, skip, extraArgs, posterPattern)
@@ -137,7 +156,7 @@ class CatalogRepositoryImpl @Inject constructor(
             emit(NetworkResult.Success(row))
             // Same first-page condition as the disk cache below, whose callers already take a
             // second row for the same request.
-            if (skip == 0 && extraArgs.isEmpty()) {
+            if (skip == 0 && extraArgs.isEmpty() && currentCoroutineContext()[ArtworkOnDemand.Key] == null) {
                 serverCatalog.settledArtwork(row, posterPattern)?.let { emit(NetworkResult.Success(it)) }
             }
             return@flow
@@ -251,7 +270,7 @@ class CatalogRepositoryImpl @Inject constructor(
             }
             NetworkResult.Loading -> { /* Already emitted */ }
         }
-    }
+    }.flowOn(Dispatchers.Default)
 
     private fun recordAddonHealth(baseUrl: String, outcome: HealthOutcome, latencyMs: Long) {
         ioScope.launch {
@@ -278,9 +297,12 @@ class CatalogRepositoryImpl @Inject constructor(
         // Metas may contain null elements and entries with
         // blank id/name (malformed-entry guard). Skip those; toDomainOrNull
         // returns null for a blank id or name.
-        val rawItemCount = data.metas.size
+        val rawItemCount = catalogPageTake(data.metas.size)
+        if (rawItemCount < data.metas.size) {
+            Log.i(TAG, "CATALOG_PAGE_CAP catalogId=$catalogId items=${data.metas.size} kept=$rawItemCount")
+        }
         val merged = LinkedHashMap<String, MetaPreview>(rawItemCount)
-        data.metas.forEach { dto ->
+        data.metas.subList(0, rawItemCount).forEach { dto ->
             val item = dto?.toDomainOrNull(type, addonBaseUrl) ?: return@forEach
             val prior = merged[item.id]
             merged[item.id] = if (prior == null) {
@@ -398,3 +420,11 @@ class CatalogRepositoryImpl @Inject constructor(
         return URLEncoder.encode(value, "UTF-8").replace("+", "%20")
     }
 }
+
+/**
+ * A single catalogue answer of many thousands of entries (whole channel lists sent as one page) is taken in slices:
+ * the rest is asked for from this position when the row is scrolled, where the addon supports that.
+ */
+internal const val MAX_CATALOG_PAGE_ITEMS = 2_000
+
+internal fun catalogPageTake(received: Int, limit: Int = MAX_CATALOG_PAGE_ITEMS): Int = minOf(received, limit)

@@ -1,22 +1,34 @@
 package com.nuvio.tv.ui.screens.settings
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.nuvio.tv.R
 import com.nuvio.tv.data.local.AutoSkipSegmentType
 import com.nuvio.tv.data.local.InternalPlayerEngine
+import com.nuvio.tv.data.local.PlayerControlsHide
 import com.nuvio.tv.data.local.PlayerPreference
 import com.nuvio.tv.data.local.PlayerSettings
 
 @Composable
 internal fun PlaybackPlayerSection(
     settings: PlayerSettings,
+    releaseDecoderOnBackground: Boolean,
     onUpdate: PlaybackSettingsUpdate,
     onOpenDialog: (PlaybackDialog) -> Unit
 ) {
     val usesExternalPlayer = settings.playerPreference == PlayerPreference.EXTERNAL
 
+    SettingsActionRow(
+        title = stringResource(R.string.playback_default_player),
+        subtitle = null,
+        value = playerPreferenceLabel(settings.playerPreference),
+        onClick = { onOpenDialog(PlaybackDialog.PLAYER_PREFERENCE) }
+    )
     SettingsActionRow(
         title = stringResource(R.string.playback_internal_player_engine),
         subtitle = null,
@@ -24,13 +36,30 @@ internal fun PlaybackPlayerSection(
         enabled = !usesExternalPlayer,
         onClick = { onOpenDialog(PlaybackDialog.INTERNAL_ENGINE) }
     )
+    // Excludes falling back to the next source: both react to the same failure. Only the switch
+    // that is off is locked, so both stay reachable if both ended up on.
+    val blockedBySourceFallback = settings.streamAutoPlayFallbackActive && !settings.autoSwitchInternalPlayerOnError
     SettingsToggleRow(
         title = stringResource(R.string.playback_auto_switch_internal_player_on_error),
-        subtitle = stringResource(R.string.playback_auto_switch_internal_player_on_error_sub),
+        subtitle = stringResource(
+            if (blockedBySourceFallback) {
+                R.string.playback_auto_switch_internal_player_blocked_by_fallback
+            } else {
+                R.string.playback_auto_switch_internal_player_on_error_sub
+            }
+        ),
         checked = settings.autoSwitchInternalPlayerOnError,
         onToggle = { onUpdate { setAutoSwitchInternalPlayerOnError(!settings.autoSwitchInternalPlayerOnError) } },
-        enabled = !usesExternalPlayer
+        enabled = !usesExternalPlayer && !blockedBySourceFallback
     )
+    if (!usesExternalPlayer) {
+        SettingsToggleRow(
+            title = stringResource(R.string.playback_release_decoder_on_background),
+            subtitle = stringResource(R.string.playback_release_decoder_on_background_sub),
+            checked = releaseDecoderOnBackground,
+            onToggle = { onUpdate { setReleaseDecoderOnBackground(!releaseDecoderOnBackground) } }
+        )
+    }
 
     if (settings.playerPreference != PlayerPreference.INTERNAL) {
         SettingsSectionLabel(text = stringResource(R.string.playback_external_player_label))
@@ -130,6 +159,13 @@ internal fun PlaybackPlayerInterfaceSection(
     val internalPlayer = settings.playerPreference != PlayerPreference.EXTERNAL
 
     SettingsToggleRow(
+        title = stringResource(R.string.playback_chapters),
+        subtitle = stringResource(R.string.playback_chapters_sub),
+        checked = settings.chaptersEnabled,
+        onToggle = { onUpdate { setChaptersEnabled(!settings.chaptersEnabled) } },
+        enabled = internalPlayer
+    )
+    SettingsToggleRow(
         title = stringResource(R.string.playback_loading_overlay),
         subtitle = stringResource(R.string.playback_loading_overlay_sub),
         checked = settings.loadingOverlayEnabled,
@@ -162,6 +198,33 @@ internal fun PlaybackPlayerInterfaceSection(
         onToggle = { onUpdate { setOsdClockEnabled(!settings.osdClockEnabled) } },
         enabled = internalPlayer
     )
+    var showControlsHidePicker by remember { mutableStateOf(false) }
+    SettingsActionRow(
+        title = stringResource(R.string.playback_controls_hide),
+        subtitle = stringResource(R.string.playback_controls_hide_sub),
+        value = controlsHideLabel(settings.controlsHideSeconds),
+        onClick = { showControlsHidePicker = true },
+        enabled = internalPlayer
+    )
+    if (showControlsHidePicker && internalPlayer) {
+        SettingsSingleChoiceDialog(
+            title = stringResource(R.string.playback_controls_hide),
+            options = PlayerControlsHide.choicesSeconds.map { SettingsPickerOption(it, controlsHideLabel(it)) },
+            selectedValue = PlayerControlsHide.sanitize(settings.controlsHideSeconds),
+            onOptionSelected = { seconds ->
+                onUpdate { setControlsHideSeconds(seconds) }
+                showControlsHidePicker = false
+            },
+            onDismiss = { showControlsHidePicker = false }
+        )
+    }
+    SettingsToggleRow(
+        title = stringResource(R.string.playback_skip_bar),
+        subtitle = stringResource(R.string.playback_skip_bar_sub),
+        checked = settings.skipBarEnabled,
+        onToggle = { onUpdate { setSkipBarEnabled(!settings.skipBarEnabled) } },
+        enabled = internalPlayer
+    )
     SettingsToggleRow(
         title = stringResource(R.string.playback_parental_guide),
         subtitle = stringResource(R.string.playback_parental_guide_sub),
@@ -169,6 +232,17 @@ internal fun PlaybackPlayerInterfaceSection(
         onToggle = { onUpdate { setParentalGuideEnabled(!settings.parentalGuideEnabled) } },
         enabled = internalPlayer
     )
+}
+
+@Composable
+private fun controlsHideLabel(seconds: Int): String =
+    stringResource(R.string.playback_controls_hide_seconds, PlayerControlsHide.sanitize(seconds))
+
+@Composable
+private fun playerPreferenceLabel(preference: PlayerPreference): String = when (preference) {
+    PlayerPreference.INTERNAL -> stringResource(R.string.playback_player_internal)
+    PlayerPreference.EXTERNAL -> stringResource(R.string.playback_player_external)
+    PlayerPreference.ASK_EVERY_TIME -> stringResource(R.string.playback_player_ask)
 }
 
 @Composable

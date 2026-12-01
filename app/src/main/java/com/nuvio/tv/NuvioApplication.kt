@@ -16,14 +16,18 @@ import coil3.gif.AnimatedImageDecoder
 import coil3.svg.SvgDecoder
 import coil3.request.crossfade
 import coil3.request.allowHardware
+import coil3.request.maxBitmapSize
 import coil3.bitmapFactoryMaxParallelism
 
 import okio.Path.Companion.toOkioPath
+import com.nuvio.tv.core.runtime.GuardedLifecycleCallbacks
 import com.nuvio.tv.core.runtime.PluginRuntimeHooks
 import com.nuvio.tv.core.sync.StartupSyncService
+import com.nuvio.tv.core.sync.androidtv.AndroidTvChannelSyncService
 import com.nuvio.tv.core.network.IPv4FirstDns
 import com.nuvio.tv.core.network.NoDelaySocketFactory
 import com.nuvio.tv.core.network.ServerTrust
+import com.nuvio.tv.core.network.imageNetworkFetcherFactory
 import com.nuvio.tv.core.network.withServerTrust
 import com.nuvio.tv.data.mediaserver.ServerUserStateProjection
 import com.nuvio.tv.data.simkl.SimklAnimeIdPreferenceHolder
@@ -35,7 +39,9 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import com.nuvio.tv.data.local.PlayerSettingsDataStore
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -44,16 +50,26 @@ import javax.inject.Inject
 class NuvioApplication : Application(), SingletonImageLoader.Factory {
 
     @Inject lateinit var startupSyncService: StartupSyncService
+    @Inject lateinit var androidTvChannelSyncService: AndroidTvChannelSyncService
     @Inject lateinit var playerSettingsDataStore: PlayerSettingsDataStore
     @Inject lateinit var simklAnimeIdPreferenceHolder: SimklAnimeIdPreferenceHolder
     @Inject lateinit var serverUserStateProjection: ServerUserStateProjection
     @Inject lateinit var siloArtworkRefresher: com.nuvio.tv.data.mediaserver.silo.SiloArtworkRefresher
+    @Inject lateinit var plexArtworkSigner: com.nuvio.tv.data.mediaserver.plex.PlexArtworkSigner
+    @Inject lateinit var reportOutbox: com.nuvio.tv.data.repository.ReportOutbox
+    @Inject lateinit var reportStatusChecker: com.nuvio.tv.data.repository.ReportStatusChecker
+    @Inject lateinit var screensaverController: com.nuvio.tv.core.player.ScreensaverController
 
     companion object {
         private const val CACHE_TAG = "NuvioCache"
         private const val IMAGE_CACHE_DIR = "image_cache"
         private const val HTTP_CACHE_DIR = "http_cache"
         private const val HTTP_CACHE_VALIDATED_DIR = "http_cache_validated"
+
+        private val START_PREFERENCES = listOf(
+            "server_configuration", "floppy_auth", "mdblist_auth", "wetrakr_auth", "media_servers",
+            "member_access_snapshot", "member_catalogs", "backup_restore", "app_locale", "image_performance"
+        )
 
         /** Long enough that the walk cannot contend with cold start. */
         private const val CACHE_READOUT_DELAY_MS = 15_000L
@@ -87,13 +103,62 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
         }
     }
 
+    private val guardedLifecycleCallbacks =
+        ConcurrentHashMap<ActivityLifecycleCallbacks, GuardedLifecycleCallbacks>()
+
+    override fun registerActivityLifecycleCallbacks(callback: ActivityLifecycleCallbacks) {
+        if (!GuardedLifecycleCallbacks.isFromLoadedCode(callback, javaClass.classLoader)) {
+            super.registerActivityLifecycleCallbacks(callback)
+            return
+        }
+        val guarded = GuardedLifecycleCallbacks(callback)
+        guardedLifecycleCallbacks[callback] = guarded
+        super.registerActivityLifecycleCallbacks(guarded)
+    }
+
+    override fun unregisterActivityLifecycleCallbacks(callback: ActivityLifecycleCallbacks) {
+        super.unregisterActivityLifecycleCallbacks(guardedLifecycleCallbacks.remove(callback) ?: callback)
+    }
+
+    override fun attachBaseContext(base: Context) {
+        com.nuvio.tv.core.util.ArcDispatchers.configure(base)
+        super.attachBaseContext(base)
+    }
+
+    // Files read on the screen thread while the app is set up: opened here first so they load in parallel.
+    private fun warmStartPreferences() {
+        Thread({
+            START_PREFERENCES.forEach { name -> runCatching { getSharedPreferences(name, Context.MODE_PRIVATE) } }
+        }, "arc-prefs-warm").start()
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun onCreate() {
+        com.nuvio.tv.core.util.StartupLatencyTrace.coldOnce("app_create")
+        com.nuvio.tv.core.image.PosterUpdates.started(System.currentTimeMillis(), android.os.SystemClock.elapsedRealtime())
+        warmStartPreferences()
+        com.nuvio.tv.core.network.ArcDns.init(this)
+        (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).let { am ->
+            val info = ActivityManager.MemoryInfo().also(am::getMemoryInfo)
+            com.nuvio.tv.core.image.HomeLoadLevel.init(info.totalMem, am.isLowRamDevice, Runtime.getRuntime().availableProcessors())
+        }
         super.onCreate()
+        com.nuvio.tv.core.util.StartupLatencyTrace.coldOnce("app_injected")
+        com.nuvio.tv.data.repository.ArcCrashFile.install(this) { screensaverController.playbackActive.value }
+        com.nuvio.tv.data.repository.ArcBuildLog.start(this)
+        com.nuvio.tv.data.repository.ArcMainWatchdog.start(this)
+        com.nuvio.tv.data.repository.ArcHeartbeat.start(this) { screensaverController.playbackActive.value }
+        if (com.nuvio.tv.core.usenet.BuiltInUsenet.available) {
+            registerActivityLifecycleCallbacks(com.nuvio.tv.core.usenet.UsenetAppLifecycle())
+        }
         PluginRuntimeHooks.onApplicationCreate(this)
+        androidTvChannelSyncService.start()
         // Hydrate the AFR fps cache from disk (background load) so cold
         // rewatches take the preflight hit path (switch before prepare).
         com.nuvio.tv.core.player.FrameRateUtils.initFrameRateCachePersistence(this)
         serverUserStateProjection.start()
+        reportOutbox.start()
+        reportStatusChecker.start()
         // Load locale synchronously so it's available before Activity.attachBaseContext.
         // SharedPreferences reads are fast (cached in memory after first access).
         val tag = getSharedPreferences("app_locale", Context.MODE_PRIVATE)
@@ -107,6 +172,20 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             delay(CACHE_READOUT_DELAY_MS)
             logCacheSizes()
+        }
+
+        // The playback window follows the Automatic speed-up switch from the first connection on, prewarm included.
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            playerSettingsDataStore.playerSettings
+                .map { it.autoSpeedupEnabled }
+                .distinctUntilChanged()
+                .collect { com.nuvio.tv.core.network.PlaybackSocketFactory.windowEnabled = it }
+        }
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            playerSettingsDataStore.playerSettings
+                .map { it.afrAllowLowRates }
+                .distinctUntilChanged()
+                .collect { com.nuvio.tv.core.player.FrameRateUtils.allowLowRates = it }
         }
 
         // Expire stored seek thumbnails even when nothing is played.
@@ -155,12 +234,17 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
         }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun newImageLoader(context: android.content.Context): ImageLoader {
+        runCatching {
+            com.nuvio.tv.core.image.PosterUpdates.interval =
+                com.nuvio.tv.data.local.ImagePerformancePreferences(this).posterUpdateInterval
+        }
         val imageOkHttpClient by lazy {
-            val imageDispatcher = okhttp3.Dispatcher().apply {
-                maxRequests = 32
+            val imageDispatcher = com.nuvio.tv.core.network.ArcHttpDispatchers.image(
+                normalMaxRequests = 32,
                 maxRequestsPerHost = 16
-            }
+            )
             OkHttpClient.Builder()
                 .eventListenerFactory(com.nuvio.tv.core.image.ArtworkDiagnostics.networkEvents)
                 .withServerTrust()
@@ -174,6 +258,16 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
                     com.nuvio.tv.data.mediaserver.silo.SiloArtworkInterceptor({
                         if (::siloArtworkRefresher.isInitialized) siloArtworkRefresher else null
                     })
+                )
+                .addInterceptor(
+                    com.nuvio.tv.data.mediaserver.plex.PlexArtworkInterceptor({
+                        if (::plexArtworkSigner.isInitialized) plexArtworkSigner else null
+                    })
+                )
+                .addNetworkInterceptor(
+                    com.nuvio.tv.data.mediaserver.plex.PlexArtworkInterceptor.Token {
+                        if (::plexArtworkSigner.isInitialized) plexArtworkSigner else null
+                    }
                 )
                 .addInterceptor { chain ->
                     try {
@@ -203,7 +297,10 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
                     }
                 }
                 .build()
-                .also { ServerTrust.closeConnectionsOnWithdrawal(it.connectionPool) }
+                .also {
+                    ServerTrust.closeConnectionsOnWithdrawal(it.connectionPool)
+                    com.nuvio.tv.core.network.ArcDns.onChange(it.connectionPool::evictAll)
+                }
         }
 
         val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -218,6 +315,7 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
         return ImageLoader.Builder(this)
             .eventListenerFactory(com.nuvio.tv.core.image.ArtworkDiagnostics.imageEvents)
             .components {
+                add(com.nuvio.tv.core.image.ScoutMixArt.Factory())
                 add(CustomPosterFallbackInterceptor())
                 add(com.nuvio.tv.core.image.HomePosterLoadingInterceptor(diskDecodeSlots))
                 // Size-aware TMDB downscaler: the Bingecat catalogue serves original-size
@@ -237,15 +335,16 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
                 }
                 add(SvgDecoder.Factory())
                 add(
-                    com.nuvio.tv.core.image.SavedCopyOnErrorFetcher.Factory(coil3.network.okhttp.OkHttpNetworkFetcherFactory(
+                    com.nuvio.tv.core.image.SavedCopyOnErrorFetcher.Factory(imageNetworkFetcherFactory(
                         callFactory = { imageOkHttpClient },
                         // Upstream's StaleWhileRevalidateCacheStrategy is deliberately not used:
                         // its background revalidation client has no cache, so a
                         // 200 downloads the new body and discards it; the card's reload then hits the
                         // unchanged disk entry and the strategy serves the stale copy again (and
-                        // re-fetches the body every 10-minute cooldown). Server cache rules plus the
-                        // interceptor above keep the foreground conditional-GET path that does update
-                        // the disk entry; saved copies count as fresh for at least a week.
+                        // re-fetches the body every 10-minute cooldown). SavedCopyOnErrorFetcher shows a
+                        // saved copy that is due and checks it with this fetcher in the background, so a
+                        // new picture is written to the disk cache. How long a copy counts as fresh
+                        // follows the Poster updates setting (ImageFreshness.kt).
                         cacheStrategy = { com.nuvio.tv.core.image.imageCacheStrategy },
                     ))
                 )
@@ -265,19 +364,24 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
                     .maxSizePercent(context, cachePercent)
                     .build().maxSize
                 com.nuvio.tv.core.image.ArtworkMemoryCache(
-                    com.nuvio.tv.core.image.homeArtworkMemoryCacheBytes(heapBudget, memoryInfo.totalMem)
-                )
+                    com.nuvio.tv.core.image.pictureMemoryCacheBytes(heapBudget, memoryInfo.totalMem)
+                ).also { com.nuvio.tv.data.repository.MemoryHolders.trackImages(it) }
             }
             .diskCache {
+                val freeStorage = runCatching { cacheDir.usableSpace }.getOrDefault(0L)
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("image_cache").toOkioPath())
-                    // Fixed size like the official app; boxes under ~3.3 GB of RAM get 200 MB.
-                    .maxSizeBytes(if (memoryInfo.totalMem >= 3_300L * 1024 * 1024) 300L * 1024 * 1024 else 200L * 1024 * 1024)
+                    .maxSizeBytes(com.nuvio.tv.core.image.imageDiskCacheBytes(memoryInfo.totalMem, freeStorage))
                     .build()
             }
             .crossfade(false)
             .precision(coil3.size.Precision.INEXACT)
             .allowHardware(true)
+            .maxBitmapSize(
+                com.nuvio.tv.core.image.pictureMaxBitmapSide(
+                    resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels
+                ).let { coil3.size.Size(it, it) }
+            )
             // No allowRgb565: inert on the hardware decode path (API 26+), and
             // actively harmful on the software paths (blur inputs decode at 16-bit
             // before processing, baking in quantisation).

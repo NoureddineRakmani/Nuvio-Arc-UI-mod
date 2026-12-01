@@ -5,6 +5,9 @@ package com.nuvio.tv.ui.screens.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
@@ -97,14 +100,16 @@ internal fun ServerSignInDialog(
         }
     ) {
         SignInField(label = stringResource(R.string.servers_address)) {
-            InputField(
-                value = address,
-                onValueChange = { address = it },
-                placeholder = stringResource(R.string.servers_address_hint),
-                keyboardType = KeyboardType.Uri,
-                imeAction = ImeAction.Next,
-                modifier = Modifier.fillMaxWidth()
-            )
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                InputField(
+                    value = address,
+                    onValueChange = { address = it },
+                    placeholder = stringResource(R.string.servers_address_hint),
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Next,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
         if (provider.id == SiloProvider.ID) {
             Text(
@@ -347,6 +352,7 @@ private fun ServerSignInIssue.message(): String = stringResource(
         ServerSignInIssue.PASSWORD_SIGN_IN_OFF -> R.string.servers_error_password_sign_in_off
         ServerSignInIssue.TOO_MANY_TRIES -> R.string.servers_error_too_many_tries
         ServerSignInIssue.SILO_NOT_NATIVE -> R.string.servers_error_silo_not_native
+        ServerSignInIssue.PLEX_REMOTE_PASS -> R.string.plex_remote_pass_needed
         ServerSignInIssue.SERVER_MESSAGE -> R.string.servers_error_failed
     }
 )
@@ -363,6 +369,7 @@ private fun ServerFailure.signInMessage(provider: ServerProvider): String = when
     }
     ServerFailure.FORBIDDEN -> stringResource(R.string.servers_error_forbidden)
     ServerFailure.CERTIFICATE -> stringResource(R.string.servers_certificate_unavailable)
+    ServerFailure.STREAM_LIMIT,
     ServerFailure.INCOMPLETE,
     ServerFailure.FAILED -> stringResource(R.string.servers_error_failed)
 }

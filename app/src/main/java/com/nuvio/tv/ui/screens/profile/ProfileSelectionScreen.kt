@@ -1,8 +1,13 @@
 package com.nuvio.tv.ui.screens.profile
 
 import com.nuvio.tv.core.profile.LocalProfileAvatars
+import com.nuvio.tv.core.atmosphere.AtmosphereClock
+import com.nuvio.tv.core.atmosphere.motion.AtmosMotions
+import com.nuvio.tv.domain.model.AtmosphereTheme
+import com.nuvio.tv.ui.v2.atmosphere.AvatarDecorations
 import com.nuvio.tv.ui.v2.components.v2GlassSource
 import androidx.tv.material3.MaterialTheme
+import com.nuvio.tv.ui.theme.NuvioPrimitives
 import com.nuvio.tv.ui.util.contentTextDirection
 
 import com.nuvio.tv.ui.theme.NuvioMotion
@@ -21,10 +26,14 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.core.infiniteRepeatable
@@ -39,6 +48,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -60,13 +71,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -76,6 +91,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -86,7 +102,6 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -180,7 +195,7 @@ enum class ProfileSelectionMode {
     Management
 }
 
-private sealed interface ProfilePinOverlayState {
+internal sealed interface ProfilePinOverlayState {
     val profile: UserProfile
 
     data class Unlock(override val profile: UserProfile) : ProfilePinOverlayState
@@ -188,6 +203,7 @@ private sealed interface ProfilePinOverlayState {
     data class VerifyCurrentForChange(override val profile: UserProfile) : ProfilePinOverlayState
     data class VerifyCurrentForRemove(override val profile: UserProfile) : ProfilePinOverlayState
     data class VerifyCurrentForDelete(override val profile: UserProfile) : ProfilePinOverlayState
+    data class Ask(override val profile: UserProfile, val heading: String, val support: String) : ProfilePinOverlayState
 }
 
 private enum class ProfilePinEntryStage {
@@ -211,7 +227,6 @@ fun ProfileSelectionScreen(
     var v2Management by remember { mutableStateOf(false) }
     val profiles by viewModel.profiles.collectAsState()
     val localAvatarIds by viewModel.localAvatarIds.collectAsState()
-    val posterPreviewPinStates by viewModel.posterPreviewPinStates.collectAsState()
     val activeProfileId by viewModel.activeProfileId.collectAsState()
     val avatarCatalog by viewModel.avatarCatalog.collectAsState()
     val profileBackgroundCatalog by viewModel.profileBackgroundCatalog.collectAsState()
@@ -233,13 +248,21 @@ fun ProfileSelectionScreen(
         profileBackgroundCatalog.associateBy { it.id }
     }
     val memberAccess = Membership.access
-    var focusedAvatarColor by remember { mutableStateOf(Color(0xFF1E88E5)) }
+    var focusedAvatarColor by remember { mutableStateOf(NuvioPrimitives.blue500) }
     var focusedProfileId by remember { mutableStateOf<Int?>(null) }
     var showCreateProfile by remember { mutableStateOf(false) }
+    val createOverlayVisibility = remember { MutableTransitionState(false) }
+    createOverlayVisibility.targetState = showCreateProfile
     var longPressedProfile by remember { mutableStateOf<UserProfile?>(null) }
     var suppressOptionsDialogFirstKeyUp by remember { mutableStateOf(true) }
     var profileToDelete by remember { mutableStateOf<UserProfile?>(null) }
     var profileToEdit by remember { mutableStateOf<UserProfile?>(null) }
+    val ratingLimits by viewModel.profileRatingLimits.collectAsState()
+    var pendingRatingLimit by remember { mutableStateOf<Triple<UserProfile, UserProfile, com.nuvio.tv.core.ratinglimit.RatingLimit?>?>(null) }
+    var pendingAddProfile by remember { mutableStateOf(false) }
+    val pinAsks by viewModel.pinAsks.collectAsState()
+    var pendingPinAsk by remember { mutableStateOf(false) }
+    var pinAskFor by remember { mutableStateOf<UserProfile?>(null) }
     var settingsCopyTarget by remember { mutableStateOf<UserProfile?>(null) }
     var settingsCopyError by remember { mutableStateOf<String?>(null) }
     var pinOverlayState by remember { mutableStateOf<ProfilePinOverlayState?>(null) }
@@ -317,13 +340,29 @@ fun ProfileSelectionScreen(
             is ProfileBackgroundSelection.Custom -> ProfileBackgroundArtwork.Custom(backgroundSelection.url)
             null -> null
         }
+        val pickerRowScrolling = remember { mutableStateOf(false) }
+        val pickerEffectsOn = LocalV2Appearance.current != null &&
+            com.nuvio.tv.ui.v2.profile.pickerAtmosphere()?.moving == true
+        val pickerHatThemes = if (LocalV2Appearance.current != null && AtmosMotions.decorationsReady()) {
+            val ids = profiles.map { it.id }
+            produceState(emptyMap<Int, AtmosphereTheme>(), ids) {
+                value = AvatarDecorations.hatThemes(viewModel.atmosphereSettingsFor(ids), AtmosphereClock.now())
+            }.value
+        } else emptyMap()
         ProfileSelectionBackground(
             focusedAvatarColor = overlayProfileColor ?: focusedAvatarColor,
             profileBackground = profileBackground,
-            posterProfileId = backgroundProfile?.id?.takeIf { posterPreviewPinStates != null && posterPreviewPinStates?.get(it) != true },
-            posterSnapshotVersion = profiles.hashCode() * 31 + posterPreviewPinStates.hashCode()
+            posterProfileId = backgroundProfile?.id,
+            posterSnapshotVersion = profiles.hashCode(),
+            atmosphereStopped = {
+                pinOverlayState != null || pinAskFor != null || showCreateProfile || profileToEdit != null ||
+                    longPressedProfile != null || profileToDelete != null || settingsCopyTarget != null
+            },
+            rowScrolling = { pickerRowScrolling.value }
         )
 
+        val mainContentInteractive = !showCreateProfile && profileToEdit == null && longPressedProfile == null &&
+            profileToDelete == null && settingsCopyTarget == null
         AnimatedContent(
             targetState = pinOverlayState,
             transitionSpec = {
@@ -341,7 +380,12 @@ fun ProfileSelectionScreen(
                 )
                 entering togetherWith exiting
             },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .focusGroup()
+                .focusProperties {
+                    onEnter = { if (!mainContentInteractive) cancelFocusChange() }
+                },
             label = "profilePinTransition"
         ) { activePinOverlay ->
             if (activePinOverlay == null) {
@@ -350,6 +394,8 @@ fun ProfileSelectionScreen(
                     screenSubtitle = screenSubtitle,
                     screenHint = screenHint,
                     isManagementMode = isManagementMode,
+                    enabled = !createOverlayVisibility.currentState &&
+                        !createOverlayVisibility.targetState && profileToEdit == null,
                     profiles = profiles,
                     activeProfileId = activeProfileId,
                     initialFocusId = focusedProfileId ?: activeProfileId,
@@ -362,7 +408,7 @@ fun ProfileSelectionScreen(
                             suppressOptionsDialogFirstKeyUp = false
                             longPressedProfile = profile
                         } else {
-                            if (profilePinEnabled[profile.id] == true) {
+                            if ((pinAsks[profile.id] ?: com.nuvio.tv.core.profile.PinAsk.EVERY_TIME).toOpen(profilePinEnabled[profile.id] == true)) {
                                 pinOverlayError = null
                                 pinOverlayState = ProfilePinOverlayState.Unlock(profile)
                             } else {
@@ -375,13 +421,27 @@ fun ProfileSelectionScreen(
                         suppressOptionsDialogFirstKeyUp = true
                         longPressedProfile = profile
                     },
-                    onAddProfileClick = { showCreateProfile = true },
+                    onAddProfileClick = {
+                        val owner = profiles.firstOrNull { it.isPrimary }
+                        if (owner != null && ratingLimits.isNotEmpty() && profilePinEnabled[owner.id] == true) {
+                            pendingAddProfile = true
+                            pinOverlayError = null
+                            pinOverlayState = ProfilePinOverlayState.Ask(
+                                profile = owner,
+                                heading = context.getString(R.string.rating_limit_add_heading, owner.name),
+                                support = context.getString(R.string.rating_limit_add_support)
+                            )
+                        } else {
+                            showCreateProfile = true
+                        }
+                    },
                     onManage = {
                         if (screenMode == ProfileSelectionMode.Management) onBackPress?.invoke()
                         else v2Management = !v2Management
                     },
-                    interactive = !showCreateProfile && profileToEdit == null && longPressedProfile == null &&
-                        profileToDelete == null && settingsCopyTarget == null
+                    interactive = mainContentInteractive,
+                    rowScrolling = pickerRowScrolling.takeIf { pickerEffectsOn },
+                    hatThemes = pickerHatThemes
                 )
             } else {
                 ProfilePinOverlay(
@@ -392,9 +452,51 @@ fun ProfileSelectionScreen(
                     onDismiss = {
                         pinOverlayState = null
                         pinOverlayError = null
+                        pendingRatingLimit?.let { profileToEdit = it.first }
+                        pendingRatingLimit = null
+                        pendingAddProfile = false
+                        pendingPinAsk = false
                     },
                     onSubmit = { pin ->
                         when (activePinOverlay) {
+                            is ProfilePinOverlayState.Ask -> {
+                                viewModel.verifyProfilePin(activePinOverlay.profile.id, pin) { result ->
+                                    result.onSuccess { verify ->
+                                        val pending = pendingRatingLimit
+                                        if (verify.unlocked && pendingPinAsk) {
+                                            pinOverlayError = null
+                                            pinOverlayState = null
+                                            pendingPinAsk = false
+                                            pinAskFor = activePinOverlay.profile
+                                        } else if (verify.unlocked && pendingAddProfile) {
+                                            pinOverlayError = null
+                                            pinOverlayState = null
+                                            pendingAddProfile = false
+                                            showCreateProfile = true
+                                        } else if (verify.unlocked && pending != null) {
+                                            pinOverlayError = null
+                                            pinOverlayState = null
+                                            pendingRatingLimit = null
+                                            viewModel.setRatingLimit(pending.first.id, pending.third)
+                                            viewModel.updateProfile(pending.second)
+                                            profileActionMessage = context.getString(
+                                                R.string.rating_limit_saved,
+                                                pending.first.name,
+                                                pending.third?.label ?: context.getString(R.string.rating_limit_none)
+                                            )
+                                        } else {
+                                            pinOverlayError = if (verify.retryAfterSeconds > 0) {
+                                                context.getString(R.string.profile_pin_locked, verify.retryAfterSeconds)
+                                            } else {
+                                                context.getString(R.string.profile_pin_incorrect)
+                                            }
+                                        }
+                                    }.onFailure {
+                                        pinOverlayError = context.getString(R.string.profile_pin_verify_error)
+                                    }
+                                }
+                            }
+
                             is ProfilePinOverlayState.Set -> {
                                 viewModel.setProfilePin(
                                     activePinOverlay.profile.id,
@@ -403,6 +505,7 @@ fun ProfileSelectionScreen(
                                 ) { result ->
                                     when (result) {
                                         is SetProfilePinResult.Success -> {
+                                            if (activePinOverlay.currentPin == null) viewModel.forgetPinAsk(activePinOverlay.profile.id)
                                             pinOverlayState = null
                                             pinOverlayError = null
                                             profileActionMessage = context.getString(R.string.profile_pin_saved_for_profile, activePinOverlay.profile.name)
@@ -474,6 +577,7 @@ fun ProfileSelectionScreen(
                                     if (success) {
                                         pinOverlayError = null
                                         pinOverlayState = null
+                                        viewModel.forgetPinAsk(activePinOverlay.profile.id)
                                         profileActionMessage = context.getString(R.string.profile_pin_lock_removed_for_profile, activePinOverlay.profile.name)
                                     } else {
                                         pinOverlayError = context.getString(R.string.profile_pin_incorrect)
@@ -508,7 +612,7 @@ fun ProfileSelectionScreen(
 
         // Create Profile Overlay
         AnimatedVisibility(
-            visible = showCreateProfile,
+            visibleState = createOverlayVisibility,
             enter = fadeIn(tween(200)),
             exit = fadeOut(tween(150))
         ) {
@@ -560,9 +664,41 @@ fun ProfileSelectionScreen(
                 isSaving = isSaving,
                 avatarUrlResolver = { avatarId -> viewModel.getAvatarImageUrl(avatarId) },
                 onDismiss = { profileToEdit = null },
-                onSaveProfile = { updated ->
-                    viewModel.updateProfile(updated)
-                    profileToEdit = null
+                ratingLimit = ratingLimits[profile.id],
+                ratingLimitOwner = profiles.firstOrNull { it.isPrimary }?.name?.takeIf { !profile.isPrimary },
+                onSaveProfile = { updated, limit ->
+                    val owner = profiles.firstOrNull { it.isPrimary }
+                    when {
+                        limit == ratingLimits[profile.id] || owner == null -> {
+                            viewModel.updateProfile(updated)
+                            profileToEdit = null
+                        }
+                        profilePinEnabled[owner.id] != true && limit == null -> {
+                            viewModel.setRatingLimit(profile.id, null)
+                            viewModel.updateProfile(updated)
+                            profileToEdit = null
+                            profileActionMessage = context.getString(
+                                R.string.rating_limit_saved, profile.name, context.getString(R.string.rating_limit_none)
+                            )
+                        }
+                        profilePinEnabled[owner.id] != true -> {
+                            profileActionMessage = context.getString(R.string.rating_limit_needs_pin, owner.name)
+                        }
+                        else -> {
+                            pendingRatingLimit = Triple(profile, updated, limit)
+                            profileToEdit = null
+                            pinOverlayError = null
+                            pinOverlayState = ProfilePinOverlayState.Ask(
+                                profile = owner,
+                                heading = context.getString(R.string.rating_limit_change_heading, owner.name),
+                                support = context.getString(
+                                    R.string.rating_limit_change_support,
+                                    profile.name,
+                                    limit?.label ?: context.getString(R.string.rating_limit_none)
+                                )
+                            )
+                        }
+                    }
                 }
             )
         }
@@ -614,7 +750,8 @@ fun ProfileSelectionScreen(
                 onDismiss = { longPressedProfile = null },
                 title = stringResource(R.string.profile_selection_options_title),
                 width = 360.dp,
-                suppressFirstKeyUp = suppressOptionsDialogFirstKeyUp
+                suppressFirstKeyUp = suppressOptionsDialogFirstKeyUp,
+                solidWithoutBlur = true
             ) {
                 ProfileDialogButton(
                     label = stringResource(R.string.profile_edit_label),
@@ -679,6 +816,27 @@ fun ProfileSelectionScreen(
                             contentColor = NuvioTheme.colors.TextPrimary
                         )
                     )
+                    ProfileDialogButton(
+                        label = stringResource(
+                            R.string.profile_pin_ask_label,
+                            pinAskName(pinAsks[profile.id] ?: com.nuvio.tv.core.profile.PinAsk.EVERY_TIME)
+                        ),
+                        onClick = {
+                            longPressedProfile = null
+                            pinOverlayError = null
+                            pendingPinAsk = true
+                            pinOverlayState = ProfilePinOverlayState.Ask(
+                                profile = profile,
+                                heading = context.getString(R.string.profile_pin_ask_verify, profile.name),
+                                support = context.getString(R.string.profile_pin_overlay_unlock_support)
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.colors(
+                            containerColor = NuvioTheme.colors.BackgroundCard,
+                            contentColor = NuvioTheme.colors.TextPrimary
+                        )
+                    )
                 }
 
                 if (!profile.isPrimary) {
@@ -701,6 +859,19 @@ fun ProfileSelectionScreen(
                     )
                 }
             }
+        }
+
+        pinAskFor?.let { profile ->
+            PinAskDialog(
+                profile = profile,
+                selected = pinAsks[profile.id] ?: com.nuvio.tv.core.profile.PinAsk.EVERY_TIME,
+                onDismiss = { pinAskFor = null },
+                onSelected = { ask ->
+                    pinAskFor = null
+                    viewModel.setPinAsk(profile.id, ask)
+                    profileActionMessage = context.getString(R.string.profile_pin_ask_saved, profile.name, context.getString(pinAskNameRes(ask)))
+                }
+            )
         }
 
         settingsCopyTarget?.let { targetProfile ->
@@ -748,7 +919,8 @@ fun ProfileSelectionScreen(
                 title = stringResource(R.string.profile_delete_confirm_title),
                 subtitle = stringResource(R.string.profile_delete_confirm_subtitle),
                 width = 420.dp,
-                suppressFirstKeyUp = false
+                suppressFirstKeyUp = false,
+                solidWithoutBlur = true
             ) {
                 ProfileDialogButton(
                     label = stringResource(R.string.profile_delete_btn),
@@ -765,6 +937,50 @@ fun ProfileSelectionScreen(
                     )
                 )
             }
+        }
+    }
+}
+
+private fun pinAskNameRes(ask: com.nuvio.tv.core.profile.PinAsk): Int = when (ask) {
+    com.nuvio.tv.core.profile.PinAsk.EVERY_TIME -> R.string.profile_pin_ask_every
+    com.nuvio.tv.core.profile.PinAsk.NOT_AT_START -> R.string.profile_pin_ask_not_start
+    com.nuvio.tv.core.profile.PinAsk.LIMITS_ONLY -> R.string.profile_pin_ask_limits
+}
+
+@Composable
+private fun pinAskName(ask: com.nuvio.tv.core.profile.PinAsk): String = stringResource(pinAskNameRes(ask))
+
+@Composable
+private fun PinAskDialog(
+    profile: UserProfile,
+    selected: com.nuvio.tv.core.profile.PinAsk,
+    onDismiss: () -> Unit,
+    onSelected: (com.nuvio.tv.core.profile.PinAsk) -> Unit
+) {
+    val firstFocus = remember(profile.id) { FocusRequester() }
+    LaunchedEffect(profile.id) {
+        repeat(2) { withFrameNanos { } }
+        runCatching { firstFocus.requestFocus() }
+    }
+    NuvioDialog(
+        onDismiss = onDismiss,
+        title = stringResource(R.string.profile_pin_ask_heading, profile.name),
+        width = 560.dp,
+        solidWithoutBlur = true
+    ) {
+        com.nuvio.tv.core.profile.PinAsk.choicesFor(profile.isPrimary).forEach { ask ->
+            com.nuvio.tv.ui.components.ChoiceOption(
+                title = pinAskName(ask),
+                subtitle = when (ask) {
+                    com.nuvio.tv.core.profile.PinAsk.EVERY_TIME -> stringResource(R.string.profile_pin_ask_every_sub)
+                    com.nuvio.tv.core.profile.PinAsk.NOT_AT_START -> stringResource(R.string.profile_pin_ask_not_start_sub, profile.name)
+                    com.nuvio.tv.core.profile.PinAsk.LIMITS_ONLY -> stringResource(R.string.profile_pin_ask_limits_sub, profile.name)
+                },
+                note = if (ask == com.nuvio.tv.core.profile.PinAsk.LIMITS_ONLY) stringResource(R.string.profile_pin_ask_limits_warn, profile.name) else null,
+                isSelected = ask == selected,
+                onClick = { onSelected(ask) },
+                modifier = if (ask == selected) Modifier.focusRequester(firstFocus) else Modifier
+            )
         }
     }
 }
@@ -788,12 +1004,32 @@ private fun ProfileSelectionBackground(
     focusedAvatarColor: Color,
     profileBackground: ProfileBackgroundArtwork?,
     posterProfileId: Int?,
-    posterSnapshotVersion: Int
+    posterSnapshotVersion: Int,
+    atmosphereStopped: () -> Boolean,
+    rowScrolling: () -> Boolean
 ) {
-    if (LocalV2Appearance.current != null && profileBackground == null) {
-        com.nuvio.tv.ui.v2.profile.V2ProfileBackdrop(focusedAvatarColor, posterProfileId, posterSnapshotVersion)
-        return
+    val v2 = LocalV2Appearance.current != null
+    val wallSwapping = if (v2 && com.nuvio.tv.ui.v2.profile.pickerAtmosphere()?.moving == true) {
+        remember { mutableStateOf(false) }
+    } else null
+    val memberBackground by rememberUpdatedState(profileBackground != null)
+    if (v2 && profileBackground == null) {
+        com.nuvio.tv.ui.v2.profile.V2ProfileBackdrop(focusedAvatarColor, posterProfileId, posterSnapshotVersion, wallSwapping)
+    } else {
+        ProfileSelectionArtworkBackground(focusedAvatarColor, profileBackground)
     }
+    if (v2) com.nuvio.tv.ui.v2.profile.V2ProfileAtmosphere(
+        stopped = { atmosphereStopped() || memberBackground },
+        rowScrolling = rowScrolling,
+        wallSwapping = { wallSwapping?.value == true }
+    )
+}
+
+@Composable
+private fun ProfileSelectionArtworkBackground(
+    focusedAvatarColor: Color,
+    profileBackground: ProfileBackgroundArtwork?
+) {
     val animatedAvatarColor by animateColorAsState(
         targetValue = focusedAvatarColor,
         animationSpec = tween(durationMillis = 520),
@@ -866,6 +1102,7 @@ private fun ProfileSelectionMainContent(
     screenSubtitle: String,
     screenHint: String,
     isManagementMode: Boolean,
+    enabled: Boolean,
     profiles: List<UserProfile>,
     activeProfileId: Int,
     initialFocusId: Int,
@@ -877,7 +1114,9 @@ private fun ProfileSelectionMainContent(
     onProfileLongPress: (UserProfile) -> Unit,
     onAddProfileClick: () -> Unit,
     onManage: () -> Unit,
-    interactive: Boolean
+    interactive: Boolean,
+    rowScrolling: MutableState<Boolean>?,
+    hatThemes: Map<Int, AtmosphereTheme>
 ) {
     if (LocalV2Appearance.current != null) {
         V2ProfileLanding(
@@ -885,7 +1124,8 @@ private fun ProfileSelectionMainContent(
             initialFocusId = initialFocusId,
             avatarUrls = avatarImageUrlsById, canAdd = canAddProfile, management = isManagementMode,
             onFocused = onProfileFocused, onSelect = onProfileSelected, onLongPress = onProfileLongPress,
-            onAdd = onAddProfileClick, onManage = onManage, interactive = interactive
+            onAdd = onAddProfileClick, onManage = onManage, interactive = interactive,
+            rowScrolling = rowScrolling, hatThemes = hatThemes
         )
         return
     }
@@ -928,6 +1168,7 @@ private fun ProfileSelectionMainContent(
             profiles = profiles,
             activeProfileId = activeProfileId,
             isManagementMode = isManagementMode,
+            enabled = enabled,
             canAddProfile = canAddProfile,
             profilePinEnabled = profilePinEnabled,
             avatarImageUrlsById = avatarImageUrlsById,
@@ -949,10 +1190,11 @@ private fun ProfileSelectionMainContent(
 }
 
 @Composable
-private fun ProfileGrid(
+internal fun ProfileGrid(
     profiles: List<UserProfile>,
     activeProfileId: Int,
     isManagementMode: Boolean,
+    enabled: Boolean,
     canAddProfile: Boolean,
     profilePinEnabled: Map<Int, Boolean>,
     avatarImageUrlsById: Map<String, String>,
@@ -970,11 +1212,13 @@ private fun ProfileGrid(
     val focusRequesters = remember(totalItems) {
         List(totalItems) { FocusRequester() }
     }
+    var lastFocusedIndex by remember { mutableStateOf<Int?>(null) }
 
-    LaunchedEffect(totalItems, initialFocusIndex, isManagementMode) {
+    LaunchedEffect(totalItems, initialFocusIndex, isManagementMode, enabled) {
         repeat(2) { withFrameNanos { } }
-        if (focusRequesters.isNotEmpty() && initialFocusIndex in focusRequesters.indices) {
-            runCatching { focusRequesters[initialFocusIndex].requestFocus() }
+        val focusIndex = lastFocusedIndex?.takeIf { it in focusRequesters.indices } ?: initialFocusIndex
+        if (enabled && focusIndex in focusRequesters.indices) {
+            runCatching { focusRequesters[focusIndex].requestFocus() }
         }
     }
 
@@ -1017,8 +1261,12 @@ private fun ProfileGrid(
                         avatarImageUrl = profile.avatarUrl?.takeIf { it.isNotBlank() }
                             ?: profile.avatarId?.let(avatarImageUrlsById::get),
                         focusRequester = focusRequesters[index],
+                        enabled = enabled,
                         compact = useCompactCards,
-                        onFocused = { onProfileFocused(profile) },
+                        onFocused = {
+                            lastFocusedIndex = index
+                            onProfileFocused(profile)
+                        },
                         onClick = { onProfileSelected(profile) },
                         onLongPress = { onProfileLongPress(profile) }
                     )
@@ -1026,8 +1274,12 @@ private fun ProfileGrid(
                 if (canAddProfile) {
                     AddProfileCard(
                         focusRequester = focusRequesters[profiles.size],
+                        enabled = enabled,
                         compact = useCompactCards,
-                        onFocused = { onProfileFocused(null) },
+                        onFocused = {
+                            lastFocusedIndex = profiles.size
+                            onProfileFocused(null)
+                        },
                         onClick = onAddProfileClick
                     )
                 }
@@ -1051,6 +1303,7 @@ private fun ProfileCard(
     profile: UserProfile,
     avatarImageUrl: String?,
     focusRequester: FocusRequester,
+    enabled: Boolean,
     compact: Boolean,
     onFocused: () -> Unit,
     onClick: () -> Unit,
@@ -1095,6 +1348,7 @@ private fun ProfileCard(
                 scaleY = itemScale
             }
             .focusRequester(focusRequester)
+            .focusProperties { canFocus = enabled }
             .onFocusChanged {
                 isFocused = it.isFocused
                 if (it.isFocused) onFocused()
@@ -1130,6 +1384,7 @@ private fun ProfileCard(
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
+                enabled = enabled,
                 onClick = onClick
             )
             .semantics { role = Role.Button }
@@ -1236,12 +1491,13 @@ private fun ProfileCard(
 
 private fun parseProfileColor(colorHex: String): Color {
     return runCatching { Color(android.graphics.Color.parseColor(colorHex)) }
-        .getOrDefault(Color(0xFF1E88E5))
+        .getOrDefault(NuvioPrimitives.blue500)
 }
 
 @Composable
 private fun AddProfileCard(
     focusRequester: FocusRequester,
+    enabled: Boolean,
     compact: Boolean,
     onFocused: () -> Unit,
     onClick: () -> Unit
@@ -1287,6 +1543,7 @@ private fun AddProfileCard(
                 scaleY = itemScale
             }
             .focusRequester(focusRequester)
+            .focusProperties { canFocus = enabled }
             .onFocusChanged {
                 isFocused = it.isFocused
                 if (it.isFocused) onFocused()
@@ -1294,6 +1551,7 @@ private fun AddProfileCard(
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
+                enabled = enabled,
                 onClick = onClick
             )
             .semantics { role = Role.Button }
@@ -1371,7 +1629,7 @@ private fun AddProfileCard(
 }
 
 @Composable
-private fun CreateProfileOverlay(
+internal fun CreateProfileOverlay(
     profiles: List<UserProfile>,
     avatarCatalog: List<AvatarCatalogItem>,
     isCreating: Boolean,
@@ -1397,6 +1655,9 @@ private fun CreateProfileOverlay(
         avatarCatalog.find { it.id == selectedAvatarId }
     }
     val nameFocusRequester = remember { FocusRequester() }
+    val settingsFocusRequester = remember { FocusRequester() }
+    val avatarFocusRequester = remember { FocusRequester() }
+    var leftPanelFocusRequester by remember { mutableStateOf(nameFocusRequester) }
 
     LaunchedEffect(Unit) {
         repeat(2) { withFrameNanos { } }
@@ -1418,11 +1679,9 @@ private fun CreateProfileOverlay(
                     false
                 }
             }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss
-            ),
+            .pointerInput(Unit) {
+                detectTapGestures { onDismiss() }
+            },
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -1432,11 +1691,7 @@ private fun CreateProfileOverlay(
                 .clip(RoundedCornerShape(20.dp))
                 .then(if (LocalV2Appearance.current != null) Modifier.nuvioGlass(GlassRole.MODAL) else Modifier.background(NuvioTheme.colors.BackgroundElevated))
                 .border(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border, RoundedCornerShape(20.dp))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {} // prevent dismiss when clicking the panel
-                )
+                .pointerInput(Unit) { detectTapGestures { } }
                 .padding(NuvioTheme.spacing.xxl),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -1522,7 +1777,9 @@ private fun CreateProfileOverlay(
                     ProfileNameField(
                         value = profileName,
                         onValueChange = { if (it.length <= 20) profileName = it },
-                        focusRequester = nameFocusRequester
+                        focusRequester = nameFocusRequester,
+                        rightFocusRequester = avatarFocusRequester.takeIf { avatarCatalog.isNotEmpty() },
+                        onFocused = { leftPanelFocusRequester = nameFocusRequester }
                     )
 
                     val selectedCopySource = profiles.firstOrNull { it.id == selectedCopySourceId }
@@ -1536,7 +1793,15 @@ private fun CreateProfileOverlay(
                             )
                         },
                         isPrimary = false,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(settingsFocusRequester)
+                            .focusProperties {
+                                if (avatarCatalog.isNotEmpty()) end = avatarFocusRequester
+                            }
+                            .onFocusChanged {
+                                if (it.isFocused) leftPanelFocusRequester = settingsFocusRequester
+                            },
                         enabled = !isCreating,
                         onClick = { showSettingsSourceDialog = true }
                     )
@@ -1585,6 +1850,8 @@ private fun CreateProfileOverlay(
                             onAvatarFocused = { avatar ->
                                 focusedAvatarName = avatar?.displayName
                             },
+                            entryFocusRequester = avatarFocusRequester,
+                            leftFocusRequester = if (isCreating) nameFocusRequester else leftPanelFocusRequester,
                             modifier = Modifier.heightIn(max = 320.dp)
                         )
 
@@ -1705,7 +1972,7 @@ private fun rememberKeyboardVisibilityState(): KeyboardVisibilityState {
 }
 
 @Composable
-private fun EditProfileOverlay(
+internal fun EditProfileOverlay(
     profile: UserProfile,
     localAvatarId: String?,
     avatarCatalog: List<AvatarCatalogItem>,
@@ -1714,9 +1981,12 @@ private fun EditProfileOverlay(
     isSaving: Boolean,
     avatarUrlResolver: (String?) -> String?,
     onDismiss: () -> Unit,
-    onSaveProfile: (UserProfile) -> Unit
+    ratingLimit: com.nuvio.tv.core.ratinglimit.RatingLimit?,
+    ratingLimitOwner: String?,
+    onSaveProfile: (UserProfile, com.nuvio.tv.core.ratinglimit.RatingLimit?) -> Unit
 ) {
     BackHandler(onBack = onDismiss)
+    var selectedRatingLimit by remember(profile.id, ratingLimit) { mutableStateOf(ratingLimit) }
 
     var profileName by remember { mutableStateOf(profile.name) }
     var selectedColorHex by remember { mutableStateOf(profile.avatarColorHex) }
@@ -1743,6 +2013,9 @@ private fun EditProfileOverlay(
         else -> null
     }
     val nameFocusRequester = remember { FocusRequester() }
+    val cancelFocusRequester = remember { FocusRequester() }
+    val avatarFocusRequester = remember { FocusRequester() }
+    var leftPanelFocusRequester by remember { mutableStateOf(nameFocusRequester) }
 
     LaunchedEffect(Unit) {
         repeat(2) { withFrameNanos { } }
@@ -1768,11 +2041,9 @@ private fun EditProfileOverlay(
                     false
                 }
             }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss
-            ),
+            .pointerInput(Unit) {
+                detectTapGestures { onDismiss() }
+            },
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -1782,11 +2053,7 @@ private fun EditProfileOverlay(
                 .clip(RoundedCornerShape(20.dp))
                 .then(if (LocalV2Appearance.current != null) Modifier.nuvioGlass(GlassRole.MODAL) else Modifier.background(NuvioTheme.colors.BackgroundElevated))
                 .border(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border, RoundedCornerShape(20.dp))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {}
-                )
+                .pointerInput(Unit) { detectTapGestures { } }
                 .padding(NuvioTheme.spacing.xxl),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -1829,7 +2096,8 @@ private fun EditProfileOverlay(
                                 avatarUrl = if (hasChangedAvatarSelection) null else profile.avatarUrl,
                                 profileBackgroundId = selectedBackgroundId,
                                 profileBackgroundUrl = selectedBackgroundUrl
-                            )
+                            ),
+                            selectedRatingLimit
                         )
                     }
                 )
@@ -1882,13 +2150,27 @@ private fun EditProfileOverlay(
                     ProfileNameField(
                         value = profileName,
                         onValueChange = { if (it.length <= 20) profileName = it },
-                        focusRequester = nameFocusRequester
+                        focusRequester = nameFocusRequester,
+                        rightFocusRequester = avatarFocusRequester.takeIf {
+                            selectedEditorTab == ProfileEditorTab.Avatar && avatarCatalog.isNotEmpty()
+                        },
+                        onFocused = { leftPanelFocusRequester = nameFocusRequester }
                     )
 
                     OverlayButton(
                         text = stringResource(R.string.profile_cancel),
                         isPrimary = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(cancelFocusRequester)
+                            .focusProperties {
+                                if (selectedEditorTab == ProfileEditorTab.Avatar && avatarCatalog.isNotEmpty()) {
+                                    end = avatarFocusRequester
+                                }
+                            }
+                            .onFocusChanged {
+                                if (it.isFocused) leftPanelFocusRequester = cancelFocusRequester
+                            },
                         onClick = onDismiss
                     )
                 }
@@ -1905,7 +2187,8 @@ private fun EditProfileOverlay(
                         selectedTab = selectedEditorTab,
                         showBackgroundTab = hasProfileBackgroundAccess,
                         onTabSelected = { selectedEditorTab = it },
-                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                        showRatingLimitTab = ratingLimitOwner != null
                     )
 
                     when (selectedEditorTab) {
@@ -1944,6 +2227,8 @@ private fun EditProfileOverlay(
                                     onAvatarFocused = { avatar ->
                                         focusedAvatarName = avatar?.displayName
                                     },
+                                    entryFocusRequester = avatarFocusRequester,
+                                    leftFocusRequester = leftPanelFocusRequester,
                                     modifier = Modifier.heightIn(max = 280.dp)
                                 )
 
@@ -2033,6 +2318,14 @@ private fun EditProfileOverlay(
                                 }
                             )
                         }
+
+                        ProfileEditorTab.RatingLimit -> {
+                            com.nuvio.tv.ui.components.RatingLimitPicker(
+                                selected = selectedRatingLimit,
+                                ownerName = ratingLimitOwner.orEmpty(),
+                                onSelected = { selectedRatingLimit = it }
+                            )
+                        }
                     }
                 }
             }
@@ -2043,7 +2336,7 @@ private fun EditProfileOverlay(
 }
 
 @Composable
-private fun ProfilePinOverlay(
+internal fun ProfilePinOverlay(
     state: ProfilePinOverlayState,
     isWorking: Boolean,
     errorMessage: String?,
@@ -2051,17 +2344,13 @@ private fun ProfilePinOverlay(
     onDismiss: () -> Unit,
     onSubmit: (String) -> Unit
 ) {
-    val density = LocalDensity.current
     val keyboardState = rememberKeyboardVisibilityState()
-    val focusManager = LocalFocusManager.current
     val focusRequester = remember(state) { FocusRequester() }
     val isSingleEntryMode = state !is ProfilePinOverlayState.Set
     var pin by remember(state) { mutableStateOf("") }
     var draftPin by remember(state) { mutableStateOf<String?>(null) }
     var entryStage by remember(state) { mutableStateOf(ProfilePinEntryStage.Create) }
     var internalErrorMessage by remember(state) { mutableStateOf<String?>(null) }
-    var isInputFocused by remember(state) { mutableStateOf(false) }
-    var keyboardWasVisible by remember(state) { mutableStateOf(false) }
     val shakeOffset = remember(state) { androidx.compose.animation.core.Animatable(0f) }
     val cursorAlpha by rememberInfiniteTransition(label = "pinCursor").animateFloat(
         initialValue = 0.25f,
@@ -2116,15 +2405,6 @@ private fun ProfilePinOverlay(
         animationSpec = tween(NuvioMotion.tokens.durations.fast),
         label = "pinBackHintGap"
     )
-    val contentBottomPadding = if (keyboardState.isVisible) {
-        with(density) { keyboardState.bottomPx.toDp() } + 28.dp
-    } else {
-        28.dp
-    }
-
-    BackHandler(enabled = isInputFocused && keyboardState.isVisible) {
-        focusManager.clearFocus(force = true)
-    }
 
     BackHandler(onBack = onDismiss)
 
@@ -2138,15 +2418,6 @@ private fun ProfilePinOverlay(
     LaunchedEffect(state) {
         repeat(2) { withFrameNanos { } }
         runCatching { focusRequester.requestFocus() }
-    }
-
-    LaunchedEffect(keyboardState.isVisible, isInputFocused) {
-        if (keyboardState.isVisible) {
-            keyboardWasVisible = true
-        } else if (keyboardWasVisible && isInputFocused) {
-            keyboardWasVisible = false
-            focusManager.clearFocus(force = true)
-        }
     }
 
     LaunchedEffect(errorMessage) {
@@ -2187,11 +2458,9 @@ private fun ProfilePinOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = { runCatching { focusRequester.requestFocus() } }
-            )
+            .pointerInput(Unit) {
+                detectTapGestures { runCatching { focusRequester.requestFocus() } }
+            }
             .onPreviewKeyEvent { event ->
                 val native = event.nativeKeyEvent
                 if (native.action != AndroidKeyEvent.ACTION_DOWN) {
@@ -2200,11 +2469,7 @@ private fun ProfilePinOverlay(
                 when (native.keyCode) {
                     AndroidKeyEvent.KEYCODE_BACK,
                     AndroidKeyEvent.KEYCODE_ESCAPE -> {
-                        if (isInputFocused) {
-                            focusManager.clearFocus(force = true)
-                        } else {
-                            onDismiss()
-                        }
+                        onDismiss()
                         true
                     }
 
@@ -2234,6 +2499,7 @@ private fun ProfilePinOverlay(
         contentAlignment = Alignment.Center
     ) {
         val headingText = when {
+            state is ProfilePinOverlayState.Ask -> state.heading
             state is ProfilePinOverlayState.Unlock -> stringResource(R.string.profile_pin_overlay_unlock_heading, state.profile.name)
             state is ProfilePinOverlayState.VerifyCurrentForChange -> stringResource(R.string.profile_pin_overlay_change_verify_heading, state.profile.name)
             state is ProfilePinOverlayState.VerifyCurrentForRemove -> stringResource(R.string.profile_pin_overlay_remove_verify_heading, state.profile.name)
@@ -2245,6 +2511,7 @@ private fun ProfilePinOverlay(
             !resolvedErrorMessage.isNullOrEmpty() -> resolvedErrorMessage
             isWorking && isSingleEntryMode -> stringResource(R.string.profile_pin_verifying)
             isWorking -> stringResource(R.string.action_saving)
+            state is ProfilePinOverlayState.Ask -> state.support
             state is ProfilePinOverlayState.Unlock -> stringResource(R.string.profile_pin_overlay_unlock_support)
             state is ProfilePinOverlayState.VerifyCurrentForChange -> stringResource(R.string.profile_pin_overlay_change_verify_support)
             state is ProfilePinOverlayState.VerifyCurrentForRemove -> stringResource(R.string.profile_pin_overlay_remove_verify_support)
@@ -2258,10 +2525,15 @@ private fun ProfilePinOverlay(
             NuvioTheme.colors.TextSecondary
         }
 
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = ProfileSelectionSpacing.ScreenPaddingHorizontal),
+            horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xl),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+        Column(
+            modifier = Modifier.weight(1f),
             verticalArrangement = if (shouldUseCompactLayout) Arrangement.Top else Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -2284,7 +2556,7 @@ private fun ProfilePinOverlay(
                 value = pin,
                 isWorking = isWorking,
                 isErrorState = isErrorState,
-                isInputFocused = isInputFocused,
+                isInputFocused = true,
                 cursorAlpha = cursorAlpha,
                 compactMode = shouldUseCompactLayout,
                 modifier = Modifier.graphicsLayer {
@@ -2296,7 +2568,9 @@ private fun ProfilePinOverlay(
 
             Text(
                 text = supportText,
-                modifier = Modifier.widthIn(max = ProfileSelectionSpacing.PinSupportMaxWidth),
+                modifier = Modifier
+                    .widthIn(max = ProfileSelectionSpacing.PinSupportMaxWidth)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
                 color = supportTextColor,
                 fontSize = supportFontSize.sp,
                 fontWeight = FontWeight.Medium,
@@ -2305,6 +2579,7 @@ private fun ProfilePinOverlay(
             )
 
             if (state is ProfilePinOverlayState.Unlock ||
+                state is ProfilePinOverlayState.Ask ||
                 state is ProfilePinOverlayState.VerifyCurrentForChange ||
                 state is ProfilePinOverlayState.VerifyCurrentForRemove ||
                 state is ProfilePinOverlayState.VerifyCurrentForDelete
@@ -2330,48 +2605,34 @@ private fun ProfilePinOverlay(
                 fontWeight = FontWeight.Medium
             )
 
-            Spacer(modifier = Modifier.height(contentBottomPadding))
         }
-
-        BasicTextField(
-            value = pin,
-            onValueChange = { value ->
-                if (!isWorking) {
-                    pin = value.filter(Char::isDigit).take(ProfilePinLength)
-                    if (!errorMessage.isNullOrEmpty()) onClearError()
-                    if (!isSingleEntryMode) internalErrorMessage = null
-                }
+        com.nuvio.tv.ui.components.PinPad(
+            enabled = !isWorking,
+            onKey = { key ->
+                pin = com.nuvio.tv.ui.components.pinAfterKey(pin, key, ProfilePinLength)
+                if (!errorMessage.isNullOrEmpty()) onClearError()
+                if (!isSingleEntryMode) internalErrorMessage = null
             },
-            modifier = Modifier
-                .size(NuvioTheme.spacing.hairline)
-                .graphicsLayer { alpha = 0f }
-                .focusRequester(focusRequester)
-                .onFocusChanged { state ->
-                    isInputFocused = state.isFocused
-                },
-            singleLine = true,
-            textStyle = TextStyle(color = Color.Transparent),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.NumberPassword,
-                imeAction = ImeAction.Done
-            ),
-            cursorBrush = SolidColor(Color.Transparent)
+            startFocus = focusRequester
         )
+        }
     }
 }
 
 @Composable
-private fun ProfilePinBoxes(
+internal fun ProfilePinBoxes(
     value: String,
     isWorking: Boolean,
     isErrorState: Boolean,
     isInputFocused: Boolean,
     cursorAlpha: Float,
     compactMode: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    length: Int = ProfilePinLength,
+    boxSizeOverride: Dp? = null
 ) {
     val boxSize by animateDpAsState(
-        targetValue = if (compactMode) 90.dp else ProfileSelectionSpacing.PinBoxSize,
+        targetValue = boxSizeOverride ?: if (compactMode) 90.dp else ProfileSelectionSpacing.PinBoxSize,
         animationSpec = tween(NuvioMotion.tokens.durations.fast),
         label = "pinBoxSize"
     )
@@ -2397,10 +2658,10 @@ private fun ProfilePinBoxes(
         horizontalArrangement = Arrangement.spacedBy(boxGap),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        repeat(ProfilePinLength) { index ->
+        repeat(length) { index ->
             val isFilled = index < value.length
-            val isActive = index == value.length.coerceAtMost(ProfilePinLength - 1) &&
-                value.length < ProfilePinLength &&
+            val isActive = index == value.length.coerceAtMost(length - 1) &&
+                value.length < length &&
                 isInputFocused &&
                 !isWorking
             val borderColor by animateColorAsState(
@@ -2485,11 +2746,15 @@ private fun ProfileNameField(
     value: String,
     onValueChange: (String) -> Unit,
     focusRequester: FocusRequester,
+    rightFocusRequester: FocusRequester? = null,
+    onFocused: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isV2 = LocalV2Appearance.current != null
     var isFocused by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val moveToAvatarsKey = if (isRtl) AndroidKeyEvent.KEYCODE_DPAD_LEFT else AndroidKeyEvent.KEYCODE_DPAD_RIGHT
     val backgroundColor by animateColorAsState(
         targetValue = if (isFocused) NuvioTheme.colors.FocusBackground else Color.White.copy(alpha = 0.05f),
         animationSpec = tween(120),
@@ -2528,6 +2793,17 @@ private fun ProfileNameField(
             onValueChange = onValueChange,
             modifier = Modifier
                 .fillMaxWidth()
+                .onPreviewKeyEvent { event ->
+                    val native = event.nativeKeyEvent
+                    if (rightFocusRequester != null &&
+                        native.action == AndroidKeyEvent.ACTION_DOWN &&
+                        native.keyCode == moveToAvatarsKey
+                    ) {
+                        rightFocusRequester.requestFocus()
+                    } else {
+                        false
+                    }
+                }
                 .focusRequester(focusRequester)
                 .onPreviewKeyEvent { event ->
                     if (!isV2 || event.nativeKeyEvent.action != AndroidKeyEvent.ACTION_DOWN) false
@@ -2537,10 +2813,15 @@ private fun ProfileNameField(
                         else -> false
                     }
                 }
-                .onFocusChanged { isFocused = it.isFocused },
-            textStyle = TextStyle(
+                .focusProperties {
+                    if (rightFocusRequester != null) end = rightFocusRequester
+                }
+                .onFocusChanged {
+                    isFocused = it.isFocused
+                    if (it.isFocused) onFocused()
+                },
+            textStyle = MaterialTheme.typography.bodyLarge.copy(
                 color = Color.White,
-                fontSize = 16.sp,
                 textDirection = TextDirection.Content
             ),
             singleLine = true,

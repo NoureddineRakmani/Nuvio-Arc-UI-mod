@@ -122,6 +122,14 @@ internal fun LayoutHomeContentSection(
     uiState: LayoutSettingsUiState,
     onEvent: (LayoutSettingsEvent) -> Unit
 ) {
+    if (uiState.selectedLayout == HomeLayout.MODERN) {
+        SettingsToggleRow(
+            title = stringResource(R.string.layout_poster_labels),
+            subtitle = stringResource(R.string.layout_modern_poster_labels_sub),
+            checked = uiState.modernPosterLabelsEnabled,
+            onToggle = { onEvent(LayoutSettingsEvent.SetModernPosterLabelsEnabled(!uiState.modernPosterLabelsEnabled)) }
+        )
+    }
     if (uiState.selectedLayout != HomeLayout.MODERN) {
         SettingsToggleRow(
             title = stringResource(R.string.layout_poster_labels),
@@ -152,6 +160,18 @@ internal fun LayoutHomeContentSection(
         selectedMode = uiState.watchedTitlesMode,
         onModeSelected = { mode -> onEvent(LayoutSettingsEvent.SetWatchedTitlesMode(mode)) }
     )
+    SettingsToggleRow(
+        title = stringResource(R.string.layout_hide_plan_to_watch),
+        subtitle = stringResource(R.string.layout_hide_plan_to_watch_sub),
+        checked = uiState.hidePlanToWatch,
+        onToggle = { onEvent(LayoutSettingsEvent.SetHidePlanToWatch(!uiState.hidePlanToWatch)) }
+    )
+    SettingsToggleRow(
+        title = stringResource(R.string.layout_hide_watching),
+        subtitle = stringResource(R.string.layout_hide_watching_sub),
+        checked = uiState.hideWatching,
+        onToggle = { onEvent(LayoutSettingsEvent.SetHideWatching(!uiState.hideWatching)) }
+    )
     CalendarComingUpRowSetting()
     SettingsToggleRow(
         title = stringResource(R.string.layout_overall_ratings),
@@ -172,6 +192,17 @@ internal fun LayoutHomeContentSection(
             onEvent(LayoutSettingsEvent.SetHomeImdbRatingsVisibility(visibility))
         }
     )
+    // Classic and Grid only show descriptions in the hero carousel.
+    if (uiState.selectedLayout == HomeLayout.MODERN || uiState.heroSectionEnabled) {
+        SettingsToggleRow(
+            title = stringResource(R.string.layout_hero_description_auto_scroll),
+            subtitle = stringResource(R.string.layout_hero_description_auto_scroll_sub),
+            checked = uiState.heroDescriptionAutoScrollEnabled,
+            onToggle = {
+                onEvent(LayoutSettingsEvent.SetHeroDescriptionAutoScrollEnabled(!uiState.heroDescriptionAutoScrollEnabled))
+            }
+        )
+    }
 }
 
 @Composable
@@ -276,7 +307,8 @@ private fun CatalogChip(
         modifier = modifier,
         label = catalogInfo.name,
         selected = isSelected,
-        onClick = onClick
+        onClick = onClick,
+        multiSelect = true
     )
 }
 

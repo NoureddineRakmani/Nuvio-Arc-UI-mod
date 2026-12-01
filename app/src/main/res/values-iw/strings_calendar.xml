@@ -6,6 +6,14 @@
     <string name="calendar_title">לוח שנה</string>
     <string name="calendar_view_list">רשימה</string>
     <string name="calendar_view_month">חודש</string>
+    <string name="calendar_view_week">שבוע</string>
+    <string name="calendar_filter_all">הכול</string>
+    <string name="calendar_filter_shows">סדרות</string>
+    <string name="calendar_filter_films">סרטים</string>
+    <string name="calendar_week_empty">אין כלום השבוע</string>
+    <string name="calendar_cd_week_previous">השבוע הקודם</string>
+    <string name="calendar_cd_week_next">השבוע הבא</string>
+    <string name="calendar_next_from">הבאים מתוך %1$s</string>
     <string name="calendar_times_in">השעות לפי %1$s</string>
     <string name="calendar_zone_with_city">%1$s (%2$s)</string>
     <string name="calendar_credit">זמני הפרקים מ-TVmaze</string>
@@ -18,6 +26,7 @@
     <string name="calendar_section_no_date">אין תאריך עדיין</string>
     <string name="calendar_section_no_date_hint">חוזרת או בהפקה</string>
     <string name="calendar_episode_code">S%1$d E%2$d</string>
+    <string name="calendar_episode_range">S%1$d E%2$d–E%3$d</string>
     <string name="calendar_line_join">%1$s · %2$s</string>
     <string name="calendar_film_cinema">בבתי הקולנוע</string>
     <string name="calendar_film_digital">בסטרימינג ובהפצה דיגיטלית</string>
@@ -25,6 +34,8 @@
     <string name="calendar_show_in_production">בהפקה</string>
     <string name="calendar_show_next_unknown">לפרק הבא אין תאריך עדיין</string>
     <string name="calendar_time_not_announced">השעה לא פורסמה</string>
+    <string name="calendar_streaming">סטרימינג</string>
+    <string name="calendar_time_about">בסביבות %1$s</string>
     <string name="calendar_unknown_title">ללא שם</string>
     <string name="calendar_label_new_show">סדרה חדשה</string>
     <string name="calendar_label_season_premiere">פתיחת עונה</string>
@@ -95,6 +106,9 @@
     <string name="calendar_setting_corner_sub">הודעה קצרה בפינת המסך כשיוצא פרק חדש בסדרה שהפעמון שלה פעיל</string>
     <string name="calendar_setting_lists">הכללת הרשימות שלי</string>
     <string name="calendar_setting_lists_sub">מעקב גם אחרי כותרים ברשימות שלך ב-Trakt וב-MDBList. רשימות ארוכות מעמיסות על לוח השנה.</string>
+    <string name="calendar_setting_other_services">מעקב גם אחרי השירותים האחרים שלי</string>
+    <string name="calendar_setting_other_services_from">הספרייה שלך מגיעה מ-%1$s ומהספרייה שלך ב-Nuvio. יש להפעיל כדי לעקוב גם אחרי Trakt, Simkl ו-MDBList.</string>
+    <string name="calendar_setting_other_services_nuvio">הספרייה שלך מגיעה מהספרייה שלך ב-Nuvio. יש להפעיל כדי לעקוב גם אחרי Trakt, Simkl ו-MDBList.</string>
     <string name="calendar_setting_hidden">סדרות מוסתרות</string>
     <string name="calendar_setting_hidden_sub">כותרים שהסתרת מלוח השנה. יש לבחור אחד כדי להציג אותו שוב.</string>
     <plurals name="calendar_setting_hidden_value">
@@ -109,9 +123,15 @@
     <string name="calendar_setting_coming_up">שורת \"חדש ובקרוב\"</string>
     <string name="calendar_setting_coming_up_sub">שורה אחרי המשך בצפייה עם פרקים וסרטים חדשים ועתידיים מלוח השנה שלך</string>
     <string name="calendar_coming_up_title">חדש ובקרוב</string>
+    <string name="calendar_coming_up_takes_upcoming">כשהשורה \"חדש ובקרוב\" של לוח השנה פועלת, הפרקים האלה מוצגים בה במקום.</string>
     <string name="calendar_coming_up_new">חדש</string>
     <string name="calendar_coming_up_today_at">היום %1$s</string>
     <string name="calendar_coming_up_tonight_at">הערב %1$s</string>
+    <string name="calendar_coming_up_hide">הסתרה מהשורה \"חדש ובקרוב\"</string>
+    <string name="calendar_coming_up_hidden">מוסתרות מהשורה \"חדש ובקרוב\"</string>
+    <string name="calendar_coming_up_hidden_sub">סדרות שהסתרת מהשורה \"חדש ובקרוב\". הן נשארות בלוח השנה ובספרייה.</string>
+    <string name="calendar_coming_up_hidden_dialog_subtitle">יש לבחור סדרה כדי להחזיר אותה לשורה \"חדש ובקרוב\"</string>
+    <string name="calendar_coming_up_unhide_all">הצגת הכול</string>
     <string name="calendar_reminder_title_one">פרק חדש</string>
     <string name="calendar_reminder_title_one_film">סרט חדש</string>
     <string name="calendar_reminder_title_one_release">יציאה חדשה</string>

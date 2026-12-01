@@ -4,12 +4,33 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import org.junit.Assert.*
 import android.graphics.Bitmap
+import android.graphics.Typeface
+import android.text.style.AbsoluteSizeSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.StrikethroughSpan
+import android.text.style.StyleSpan
+import android.text.style.TypefaceSpan
+import android.text.style.UnderlineSpan
 import androidx.media3.common.text.Cue
 import com.nuvio.tv.data.local.SubtitleStyleSettings
 import io.mockk.mockk
 import org.junit.Test
 
 class SubtitlePresentationTest {
+    @Test fun `ass lines with their own size follow the ass size setting without adding up`() {
+        val original = Cue.Builder().setText("Sign").setTextSize(.05f, Cue.TEXT_SIZE_TYPE_FRACTIONAL).build()
+        val presentation = SubtitlePresentation()
+        val bigger = presentation.apply(original, SubtitleStyleSettings(assSize = 150), false, true)
+        assertEquals(.075f, bigger.textSize, .00001f)
+        assertEquals(Cue.TEXT_SIZE_TYPE_FRACTIONAL, bigger.textSizeType)
+        val again = presentation.apply(bigger, SubtitleStyleSettings(assSize = 50), false, true)
+        assertEquals(.025f, again.textSize, .00001f)
+        assertEquals(.05f, presentation.apply(original, SubtitleStyleSettings(assSize = 150), false, false).textSize, .00001f)
+        val plain = Cue.Builder().setText("Line").build()
+        assertEquals(Cue.DIMEN_UNSET, presentation.apply(plain, SubtitleStyleSettings(assSize = 150), false, true).textSize, 0f)
+    }
+
     @Test fun `image scaling ignores text size and never accumulates on restyling`() {
         val bitmap = mockk<Bitmap>(relaxed = true)
         val original = Cue.Builder().setBitmap(bitmap).setSize(.6f).setBitmapHeight(.1f)
@@ -29,6 +50,39 @@ class SubtitlePresentationTest {
         assertEquals(.2f, restored.position, .00001f)
         val text = Cue.Builder().setText("English text").build()
         assertSame(text, presentation.apply(text, style, false, false))
+    }
+
+    @Test fun `restyling finds the original cue after other cues came and went`() {
+        val bitmap = mockk<Bitmap>(relaxed = true)
+        val original = Cue.Builder().setBitmap(bitmap).setSize(.6f).setBitmapHeight(.1f).build()
+        val presentation = SubtitlePresentation()
+        val style = SubtitleStyleSettings(bitmapSize = 60)
+        val shown = presentation.apply(original, style, false, false)
+        repeat(8) { i ->
+            presentation.apply(Cue.Builder().setBitmap(bitmap).setSize(.5f + i / 100f).setBitmapHeight(.1f).build(), style, false, false)
+        }
+        val restyled = presentation.apply(shown, style.copy(bitmapSize = 100), false, false)
+        assertEquals(.6f, restyled.size, .00001f)
+    }
+
+    @Test fun `text cues keep italic bold and underline but not authored fonts or sizes`() {
+        for (span in listOf(StyleSpan(Typeface.ITALIC), StyleSpan(Typeface.BOLD), StyleSpan(Typeface.BOLD_ITALIC),
+            UnderlineSpan(), StrikethroughSpan(), ForegroundColorSpan(0))) {
+            assertFalse(span.javaClass.simpleName, isAuthoredFontSpan(span))
+        }
+        for (span in listOf(AbsoluteSizeSpan(30), RelativeSizeSpan(2f), TypefaceSpan("serif"))) {
+            assertTrue(span.javaClass.simpleName, isAuthoredFontSpan(span))
+        }
+    }
+
+    @Test fun `only an italic line under the Bold setting gets its own span`() {
+        val italic = android.graphics.Typeface.ITALIC
+        val boldItalic = android.graphics.Typeface.BOLD_ITALIC
+        org.junit.Assert.assertTrue(subtitleItalicNeedsOwnWeight(italic, boldSetting = true, preserveAss = false))
+        org.junit.Assert.assertTrue(subtitleItalicNeedsOwnWeight(boldItalic, boldSetting = true, preserveAss = false))
+        org.junit.Assert.assertFalse(subtitleItalicNeedsOwnWeight(italic, boldSetting = false, preserveAss = false))
+        org.junit.Assert.assertFalse(subtitleItalicNeedsOwnWeight(android.graphics.Typeface.BOLD, boldSetting = true, preserveAss = false))
+        org.junit.Assert.assertFalse(subtitleItalicNeedsOwnWeight(italic, boldSetting = true, preserveAss = true))
     }
 
     @Test fun `bitmap detection uses codec not SDH label`() {

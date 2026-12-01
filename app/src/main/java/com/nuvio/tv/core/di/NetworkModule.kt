@@ -4,9 +4,11 @@ import android.content.Context
 import android.util.Log
 import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.core.network.NoDelaySocketFactory
+import com.nuvio.tv.core.network.ReportTransport
 import com.nuvio.tv.data.remote.api.AniSkipApi
 import com.nuvio.tv.data.remote.api.AnimeSkipApi
 import com.nuvio.tv.data.remote.api.AddonApi
+import com.nuvio.tv.data.remote.api.AllDebridApi
 import com.nuvio.tv.data.remote.api.AuthDiagnosticReportApi
 import com.nuvio.tv.data.remote.api.GitHubReleaseApi
 import com.nuvio.tv.data.remote.api.SupportersApi
@@ -16,7 +18,7 @@ import com.nuvio.tv.data.remote.api.IntroDbApi
 import com.nuvio.tv.data.remote.api.ImdbTapframeApi
 import com.nuvio.tv.data.remote.api.MDBListApi
 import com.nuvio.tv.data.remote.api.ParentalGuideApi
-import com.nuvio.tv.data.remote.api.PlaybackIssueReportApi
+import com.nuvio.tv.data.remote.api.ReportRelayApi
 import com.nuvio.tv.data.remote.api.PremiumizeApi
 import com.nuvio.tv.data.remote.api.RealDebridApi
 import com.nuvio.tv.data.remote.api.SeriesGraphApi
@@ -43,6 +45,8 @@ import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
+import com.nuvio.tv.core.network.ArcDns
+import com.nuvio.tv.core.network.ArcHttpDispatchers.withSharedDispatcher
 import com.nuvio.tv.core.network.IPv4FirstDns
 import com.nuvio.tv.core.network.ServerTrust
 import java.io.File
@@ -112,6 +116,7 @@ object NetworkModule {
         return OkHttpClient.Builder()
             .dns(IPv4FirstDns())
             .socketFactory(NoDelaySocketFactory)
+            .withSharedDispatcher()
             // Keep separate from the old trust-all cache. Cached responses bypass a new TLS handshake.
             .cache(Cache(File(context.cacheDir, "http_cache_v2"), 50L * 1024 * 1024)) // 50 MB disk cache
             .connectTimeout(30, TimeUnit.SECONDS)
@@ -126,8 +131,9 @@ object NetworkModule {
             }
             // An application interceptor sees cache hits; a network interceptor
             // never does. Logs whether the HTTP cache served each API call, one
-            // line per call.
+            // line per call, in debug builds only.
             .addInterceptor { chain ->
+                if (!BuildConfig.DEBUG) return@addInterceptor chain.proceed(chain.request())
                 val response = chain.proceed(chain.request())
                 val served = when {
                     response.cacheResponse != null && response.networkResponse != null -> "validated"
@@ -170,6 +176,7 @@ object NetworkModule {
                 }
             )
             .build()
+            .also { ArcDns.onChange(it.connectionPool::evictAll) }
     }
 
     /**
@@ -206,6 +213,7 @@ object NetworkModule {
     fun provideCustomServerAuthHttpClient(): OkHttpClient = OkHttpClient.Builder()
         .dns(IPv4FirstDns())
         .socketFactory(NoDelaySocketFactory)
+        .withSharedDispatcher()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .addInterceptor { chain ->
@@ -229,6 +237,7 @@ object NetworkModule {
         OkHttpClient.Builder()
             .dns(IPv4FirstDns())
             .socketFactory(NoDelaySocketFactory)
+            .withSharedDispatcher()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .addInterceptor { chain ->
@@ -256,6 +265,7 @@ object NetworkModule {
         OkHttpClient.Builder()
             .dns(IPv4FirstDns())
             .socketFactory(NoDelaySocketFactory)
+            .withSharedDispatcher()
             .cache(Cache(File(context.cacheDir, "http_cache_validated"), 20L * 1024 * 1024))
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
@@ -285,6 +295,7 @@ object NetworkModule {
     fun provideSimklOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
         .dns(IPv4FirstDns())
         .socketFactory(NoDelaySocketFactory)
+        .withSharedDispatcher()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
@@ -454,6 +465,24 @@ object NetworkModule {
 
     @Provides
     @Singleton
+    @Named("alldebrid")
+    fun provideAllDebridRetrofit(
+        @Named("directDebrid") okHttpClient: OkHttpClient,
+        moshi: Moshi
+    ): Retrofit =
+        Retrofit.Builder()
+            .baseUrl("https://api.alldebrid.com/")
+            .client(okHttpClient)
+            .addConverterFactory(MoshiConverterFactory.create(moshi))
+            .build()
+
+    @Provides
+    @Singleton
+    fun provideAllDebridApi(@Named("alldebrid") retrofit: Retrofit): AllDebridApi =
+        retrofit.create(AllDebridApi::class.java)
+
+    @Provides
+    @Singleton
     @Named("premiumize")
     fun providePremiumizeRetrofit(
         @Named("directDebrid") okHttpClient: OkHttpClient,
@@ -598,17 +627,17 @@ object NetworkModule {
     @Provides
     @Singleton
     @Named("playbackReports")
-    fun providePlaybackReportsRetrofit(okHttpClient: OkHttpClient, moshi: Moshi): Retrofit =
+    fun providePlaybackReportsRetrofit(@ApplicationContext context: Context, okHttpClient: OkHttpClient, moshi: Moshi): Retrofit =
         Retrofit.Builder()
             .baseUrl(normalizedBaseUrl(BuildConfig.PLAYBACK_REPORTS_BASE_URL, "https://localhost/"))
-            .client(okHttpClient)
+            .client(ReportTransport.client(context, okHttpClient, BuildConfig.REPORTS_SIGNING_KEY))
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()
 
     @Provides
     @Singleton
-    fun providePlaybackIssueReportApi(@Named("playbackReports") retrofit: Retrofit): PlaybackIssueReportApi =
-        retrofit.create(PlaybackIssueReportApi::class.java)
+    fun provideReportRelayApi(@Named("playbackReports") retrofit: Retrofit): ReportRelayApi =
+        retrofit.create(ReportRelayApi::class.java)
 
     @Provides
     @Singleton

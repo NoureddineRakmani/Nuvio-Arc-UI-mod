@@ -185,6 +185,8 @@ class SearchViewModel @Inject constructor(
                             selectedDiscoverType = "movie",
                             selectedDiscoverCatalogKey = null,
                             selectedDiscoverGenre = null,
+                            selectedDiscoverLetter = null,
+                            discoverUnwatchedOnly = false,
                             discoverResults = emptyList(),
                             pendingDiscoverResults = emptyList(),
                             discoverHasMore = true,
@@ -264,9 +266,12 @@ class SearchViewModel @Inject constructor(
             delay(150)
             if (id in metaPrefetchedIds) return@launch
             metaPrefetchedIds.add(id)
-            metaRepository.getMetaFromAllAddons(type = type, id = id)
+            val meta = metaRepository.getMetaFromAllAddons(type = type, id = id)
                 .first { it !is com.nuvio.tv.core.network.NetworkResult.Loading }
             watchProgressRepository.getAllEpisodeProgress(id.substringBefore(":")).first()
+            (meta as? com.nuvio.tv.core.network.NetworkResult.Success)?.data?.let {
+                com.nuvio.tv.core.image.warmDetailArtworkOnDisk(context, it.background, it.logo)
+            }
         }
     }
 
@@ -292,6 +297,8 @@ class SearchViewModel @Inject constructor(
             is SearchEvent.SelectDiscoverType -> selectDiscoverType(event.type)
             is SearchEvent.SelectDiscoverCatalog -> selectDiscoverCatalog(event.catalogKey)
             is SearchEvent.SelectDiscoverGenre -> selectDiscoverGenre(event.genre)
+            is SearchEvent.SelectDiscoverLetter -> selectDiscoverFilter { it.copy(selectedDiscoverLetter = event.letter) }
+            is SearchEvent.SetDiscoverUnwatched -> selectDiscoverFilter { it.copy(discoverUnwatchedOnly = event.unwatched) }
             SearchEvent.LoadNextDiscoverResults -> loadNextDiscoverResults()
             SearchEvent.Retry -> {
                 // An explicit retry must refetch even though nothing about the request changed.
@@ -304,6 +311,8 @@ class SearchViewModel @Inject constructor(
     }
 
     private fun onQueryChanged(query: String) {
+        if (query == _uiState.value.query) return
+
         _uiState.update {
             val trimmedInput = query.trim()
             // Narrow the strip to what still matches before anything is fetched, so a letter
@@ -852,7 +861,13 @@ class SearchViewModel @Inject constructor(
                 when (result) {
                     is NetworkResult.Success -> {
                         if (!isCurrentSearch(generation, query)) return@collect
-                        catalogsMap[key] = result.data
+                        val ratingLimits = com.nuvio.tv.core.ratinglimit.ratingLimitGateOrNull(context)
+                        val limit = ratingLimits?.let { gate -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { gate.activeLimit() } }
+                        val row = if (limit == null || ratingLimits == null) result.data else result.data.copy(
+                            items = ratingLimits.keepFitting(limit, result.data.items) { it.id to it.apiType }
+                        )
+                        if (!isCurrentSearch(generation, query)) return@collect
+                        catalogsMap[key] = row
                         answeredKeys += key
                         if (feedSuggestions) {
                             offerSuggestions(catalogIndex, result.data.items.map { it.name }, query)
@@ -1056,6 +1071,7 @@ class SearchViewModel @Inject constructor(
                         .firstOrNull { it.name.equals("genre", ignoreCase = true) }
                         ?.options
                         .orEmpty()
+                    val server = ServerCatalog.isServerAddon(addon.baseUrl)
                     DiscoverCatalog(
                         key = catalogRowLegacyKey(addon.id, catalog.apiType, catalog.id),
                         addonId = addon.id,
@@ -1066,7 +1082,9 @@ class SearchViewModel @Inject constructor(
                         type = catalog.apiType,
                         genres = genres,
                         supportsSkip = catalog.supportsExtra("skip"),
-                        skipStep = catalog.skipStep()
+                        skipStep = catalog.skipStep(),
+                        letters = if (server) catalog.extra.firstOrNull { it.name == ServerCatalog.LETTER_EXTRA }?.options.orEmpty() else emptyList(),
+                        offersUnwatched = server && catalog.supportsExtra(ServerCatalog.UNWATCHED_EXTRA)
                     )
                 }
         }
@@ -1086,6 +1104,8 @@ class SearchViewModel @Inject constructor(
                 selectedDiscoverType = selectedType,
                 selectedDiscoverCatalogKey = selectedCatalog?.key,
                 selectedDiscoverGenre = selectedGenre,
+                selectedDiscoverLetter = null,
+                discoverUnwatchedOnly = false,
                 discoverInitialized = true,
                 discoverLoading = false,
                 discoverResults = emptyList(),
@@ -1115,6 +1135,8 @@ class SearchViewModel @Inject constructor(
                 selectedDiscoverType = type,
                 selectedDiscoverCatalogKey = selectedCatalog?.key,
                 selectedDiscoverGenre = selectedGenre,
+                selectedDiscoverLetter = null,
+                discoverUnwatchedOnly = false,
                 discoverResults = emptyList(),
                 pendingDiscoverResults = emptyList(),
                 discoverPage = 1,
@@ -1136,6 +1158,8 @@ class SearchViewModel @Inject constructor(
                 selectedDiscoverCatalogKey = catalog.key,
                 selectedDiscoverType = catalog.type,
                 selectedDiscoverGenre = null,
+                selectedDiscoverLetter = null,
+                discoverUnwatchedOnly = false,
                 discoverResults = emptyList(),
                 pendingDiscoverResults = emptyList(),
                 discoverPage = 1,
@@ -1152,6 +1176,18 @@ class SearchViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 selectedDiscoverGenre = genre,
+                discoverResults = emptyList(),
+                pendingDiscoverResults = emptyList(),
+                discoverPage = 1,
+                discoverHasMore = true
+            )
+        }
+        fetchDiscoverContent(reset = true)
+    }
+
+    private fun selectDiscoverFilter(change: (SearchUiState) -> SearchUiState) {
+        _uiState.update {
+            change(it).copy(
                 discoverResults = emptyList(),
                 pendingDiscoverResults = emptyList(),
                 discoverPage = 1,
@@ -1218,6 +1254,8 @@ class SearchViewModel @Inject constructor(
             val visibleCountBeforeRequest = state.discoverResults.size
             val extraArgs = buildMap<String, String> {
                 state.selectedDiscoverGenre?.takeIf { it.isNotBlank() }?.let { put("genre", it) }
+                state.selectedDiscoverLetter?.takeIf { it in selectedCatalog.letters }?.let { put(ServerCatalog.LETTER_EXTRA, it) }
+                if (state.discoverUnwatchedOnly && selectedCatalog.offersUnwatched) put(ServerCatalog.UNWATCHED_EXTRA, "true")
             }
 
             catalogRepository.getCatalog(

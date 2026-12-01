@@ -1,17 +1,22 @@
 package com.nuvio.tv.ui.screens.player
 
-import com.nuvio.tv.domain.model.AppFont
-import com.nuvio.tv.data.local.SubtitleEdgeStyle
+import com.nuvio.tv.data.repository.PlaybackIssueViewerChoices
+import com.nuvio.tv.domain.model.SubtitleFont
+import com.nuvio.tv.data.local.PlayerControlsHide
+import com.nuvio.tv.data.local.SubtitleOutlineSize
 import androidx.media3.common.C
 import androidx.media3.common.TrackGroup
 import androidx.media3.ui.AspectRatioFrameLayout
+import com.nuvio.tv.core.streams.CompiledStreamBadgeFilter
 import com.nuvio.tv.core.streams.StreamBadgePlacement
 import com.nuvio.tv.data.local.FrameRateMatchingMode
 import com.nuvio.tv.data.local.InternalPlayerEngine
 import com.nuvio.tv.data.local.LibassRenderType
+import com.nuvio.tv.data.local.LibassRenderMode
 import com.nuvio.tv.data.local.StreamAutoPlayMode
 import com.nuvio.tv.data.local.SubtitleStyleSettings
 import com.nuvio.tv.data.repository.SkipInterval
+import com.nuvio.tv.domain.model.EpisodeOptionsOverlayStyle
 import com.nuvio.tv.domain.model.MetaCastMember
 import com.nuvio.tv.domain.model.Stream
 import com.nuvio.tv.domain.model.Subtitle
@@ -20,15 +25,20 @@ import com.nuvio.tv.domain.model.WatchProgress
 import com.nuvio.tv.ui.components.SourceChipItem
 
 enum class PlayerExitReason {
-    StillWatchingPrompt
+    StillWatchingPrompt,
+    ScoutMixNext
 }
 
 enum class PlaybackIssueReportStatus {
     Idle,
     Sending,
     Sent,
+    Saved,
     Failed
 }
+
+val PlaybackIssueReportStatus.isReportBusyOrDone: Boolean
+    get() = this == PlaybackIssueReportStatus.Sending || this == PlaybackIssueReportStatus.Sent || this == PlaybackIssueReportStatus.Saved
 
 sealed interface PostPlayMode {
     val nextEpisode: NextEpisodeInfo
@@ -73,6 +83,7 @@ data class PlayerUiState(
     val currentStreamInfoHash: String? = null, // InfoHash of the currently playing stream (for debrid matching)
     val currentStreamFileIdx: Int? = null, // FileIdx of the currently playing stream (for debrid matching)
     val currentStreamAddonName: String? = null, // Addon name of the currently playing stream
+    val currentStreamDescription: String? = null, // Description of the currently playing stream
     val backdrop: String? = null,
     val logo: String? = null,
     val description: String? = null,
@@ -81,6 +92,8 @@ data class PlayerUiState(
     val showSeekOverlay: Boolean = false,
     val pendingPreviewSeekPosition: Long? = null,
     val previewThumbPositionMs: Long? = null,
+    // Counts the pauses made at the remote; each one puts focus on the timeline.
+    val pauseFocusRequest: Int = 0,
     val playbackSpeed: Float = 1f,
     val loadingOverlayEnabled: Boolean = true,
     val showPlayerLoadingStatus: Boolean = false,
@@ -94,6 +107,8 @@ data class PlayerUiState(
     val loadingIssueElapsedMs: Long = 0L,
     val pauseOverlayEnabled: Boolean = false,
     val osdClockEnabled: Boolean = true,
+    val controlsHideMs: Long = PlayerControlsHide.delayMs(PlayerControlsHide.DEFAULT_SECONDS),
+    val skipBarEnabled: Boolean = true,
     val transparentLetterbox: Boolean = false,
     val playerStatsHudEnabled: Boolean = false,
     val playerStatsHudButtonAvailable: Boolean = false,
@@ -107,6 +122,9 @@ data class PlayerUiState(
     val selectedSubtitleTrackIndex: Int = -1,
     val audioDelayMs: Int = 0,
     val audioAmplificationDb: Int = 0,
+    val nightMode: com.nuvio.tv.data.local.NightModeLevel = com.nuvio.tv.data.local.NightModeLevel.OFF,
+    val nightModeLastOn: com.nuvio.tv.data.local.NightModeLevel = com.nuvio.tv.data.local.NightModeLevel.DEFAULT_ON,
+    val dialogueBoostState: DialogueBoostState = DialogueBoostState.STEREO_TRACK,
     val isAudioAmplificationAvailable: Boolean = false,
     val persistAudioAmplification: Boolean = false,
     val centerMixLevelDb: Int = 0,
@@ -124,6 +142,10 @@ data class PlayerUiState(
     val subtitleAutoSyncLoading: Boolean = false,
     val subtitleAutoSyncLoadedTrackKey: String? = null,
     val showSpeedDialog: Boolean = false,
+    val showDiscTitlesDialog: Boolean = false,
+    /** A Blu-ray's titles, when the stream is one clip of a disc with more than one. */
+    val discTitles: List<DiscTitle> = emptyList(),
+    val currentDiscTitle: String? = null,
     val showMoreDialog: Boolean = false,
     val dimHdrOverlays: Boolean = false,
     val isHdrVideo: Boolean = false,
@@ -137,6 +159,8 @@ data class PlayerUiState(
     val installedSubtitleAddonOrder: List<String> = emptyList(),
     // Episodes/streams side panel (for series)
     val showEpisodesPanel: Boolean = false,
+    val showChaptersPanel: Boolean = false,
+    val chapters: List<PlayerChapter> = emptyList(),
     val isLoadingEpisodes: Boolean = false,
     val episodesError: String? = null,
     val episodesAll: List<Video> = emptyList(),
@@ -148,10 +172,12 @@ data class PlayerUiState(
     val currentVideoId: String? = null,
     val currentEpisodeTitle: String? = null,
     val blurUnwatchedEpisodes: Boolean = false,
+    val episodeOptionsOverlayStyle: EpisodeOptionsOverlayStyle = EpisodeOptionsOverlayStyle.BLUR,
     val episodeWatchProgressMap: Map<Pair<Int, Int>, WatchProgress> = emptyMap(),
     val watchedEpisodeKeys: Set<Pair<Int, Int>> = emptySet(),
     val showEpisodeStreams: Boolean = false,
     val isLoadingEpisodeStreams: Boolean = false,
+    val isEpisodeAutoPlaySearching: Boolean = false,
     val episodeStreamsError: String? = null,
     val episodeAllStreams: List<Stream> = emptyList(),
     val episodeSelectedAddonFilter: String? = null, // null means "All"
@@ -176,11 +202,28 @@ data class PlayerUiState(
     val showFileSizeBadges: Boolean = true,
     val showAddonLogo: Boolean = true,
     val streamBadgePlacement: StreamBadgePlacement = StreamBadgePlacement.BOTTOM,
+    val playerBadgeFilters: List<CompiledStreamBadgeFilter> = emptyList(),
+    val showPlayerBadges: Boolean = false,
     val error: String? = null,
+    val errorCard: PlayerErrorCard? = null,
+    val errorCardBeforeSources: PlayerErrorCard? = null,
     val showSwitchToMpvErrorAction: Boolean = false,
     val playbackIssueReportStatus: PlaybackIssueReportStatus = PlaybackIssueReportStatus.Idle,
     val playbackIssueReportId: String? = null,
     val playbackIssueReportError: String? = null,
+    val playbackIssueReportFollowUrl: String? = null,
+    val showReportPanel: Boolean = false,
+    val reportPanelStarted: Boolean = false,
+    val reportPanelTitle: String? = null,
+    val reportPanelKeptMinutes: Int? = null,
+    val reportPanelAfterRecording: Boolean = false,
+    val reportPanelRecordingMs: Long? = null,
+    val reportPanelRecordingMarks: Int = 0,
+    val reportPanelFileName: String? = null,
+    val reportPanelSource: String? = null,
+    val reportPanelCheck: PlayerErrorCard? = null,
+    val reportPillTick: Int = 0,
+    val reportNoSpaceTick: Int = 0,
     val pendingSeekPosition: Long? = null, // For resuming from saved progress
     // Parental guide overlay
     val parentalWarnings: List<ParentalWarning> = emptyList(),
@@ -212,8 +255,10 @@ data class PlayerUiState(
     val frameRateMatchingMode: FrameRateMatchingMode = FrameRateMatchingMode.OFF,
     val useLibass: Boolean = false,
     val libassRenderType: LibassRenderType = LibassRenderType.OVERLAY_OPEN_GL,
+    val libassRenderMode: LibassRenderMode = LibassRenderMode.DEFAULT,
     val displayModeInfo: DisplayModeInfo? = null,
     val showDisplayModeInfo: Boolean = false,
+    val qmsHint: com.nuvio.tv.core.player.DisplayRefreshMeter.Reading? = null,
     // Aspect ratio / resize mode
     val resizeMode: Int = AspectRatioFrameLayout.RESIZE_MODE_FIT,
     val aspectMode: AspectMode = AspectMode.ORIGINAL,
@@ -243,14 +288,44 @@ data class PlayerUiState(
     // from loading overlay, rebuffering indicator, and corner overlay.
     val hideTorrentStats: Boolean = true,
     val controlLayout: com.nuvio.tv.data.local.PlayerControlLayout? = null,
-    val isLive: Boolean = false
-)
+    val isLive: Boolean = false,
+    val playerNotice: String? = null
+) {
+    /** Subtitle style to render with, after applying the HDR override for the current video. */
+    val effectiveSubtitleStyle: SubtitleStyleSettings
+        get() = subtitleStyle.forVideo(isHdrVideo)
+
+    /** In-player style edits to the text color go to the HDR override while this is true. */
+    val isEditingHdrSubtitleStyle: Boolean
+        get() = isHdrVideo && subtitleStyle.hdrStyleEnabled
+
+    val editableSubtitleStyle: SubtitleStyleSettings
+        get() = subtitleStyle.editableForVideo(isHdrVideo)
+
+    /** Brightness factor for the player controls and menus drawn over the video (1 = undimmed). */
+    val playerControlsBrightness: Float
+        get() = subtitleStyle.playerControlsBrightness(isHdrVideo)
+}
 
 internal fun PlayerUiState.clearFrameRateDetection(): PlayerUiState = copy(
     detectedFrameRateRaw = 0f,
     detectedFrameRate = 0f,
     detectedFrameRateSource = null
 )
+
+internal val PlayerUiState.showEpisodeAutoPlayLoadingOverlay: Boolean
+    get() = isEpisodeAutoPlaySearching && loadingOverlayEnabled
+
+internal fun PlayerUiState.finishEpisodeAutoPlaySearch(showStreamPicker: Boolean = false): PlayerUiState =
+    copy(
+        isEpisodeAutoPlaySearching = false,
+        showEpisodeStreams = showEpisodeStreams || (isEpisodeAutoPlaySearching && showStreamPicker),
+        isLoadingEpisodeStreams = if (isEpisodeAutoPlaySearching && showStreamPicker) {
+            false
+        } else {
+            isLoadingEpisodeStreams
+        }
+    )
 
 data class PlaybackTimelineState(
     /** Display/seek-preview position used by the timers. */
@@ -278,11 +353,18 @@ data class TrackInfo(
     val language: String?,
     val trackId: String? = null,
     val codec: String? = null,
+    /** More exact name for display, read from the frames; [codec] stays what track choice compares. */
+    val codecDetail: String? = null,
     val channelCount: Int? = null,
     val isForced: Boolean = false,
     val isSelected: Boolean = false,
-    val sampleRate: Int? = null
+    val sampleRate: Int? = null,
+    /** The track's own name from the file, as written there. */
+    val title: String? = null,
+    val role: TrackRole? = null
 )
+
+enum class TrackRole { COMMENTARY, AUDIO_DESCRIPTION, HEARING_IMPAIRED, ORIGINAL }
 
 data class NextEpisodeInfo(
     val videoId: String,
@@ -295,7 +377,10 @@ data class NextEpisodeInfo(
     val hasAired: Boolean,
     val available: Boolean? = null,
     val unairedMessage: String?,
-    val isOtherType: Boolean = false
+    val isOtherType: Boolean = false,
+    /** Set when a mix chose this episode, possibly from another show. */
+    val mixName: String? = null,
+    val showName: String? = null
 )
 
 data class SubtitleSyncCue(
@@ -313,12 +398,14 @@ sealed class PlayerEvent {
     /** A seek key repeat: the key is held, so the cursor glides until the commit. */
     data class OnScrubHold(val forward: Boolean, val downTime: Long, val eventTime: Long) : PlayerEvent()
     data object OnCommitPreviewSeek : PlayerEvent()
-    data class OnSeekTo(val position: Long) : PlayerEvent()
+    /** [exact] lands on the frame itself instead of the nearest keyframe (chapter jumps). */
+    data class OnSeekTo(val position: Long, val exact: Boolean = false) : PlayerEvent()
     data class OnSelectAudioTrack(val index: Int) : PlayerEvent()
     data class OnSetAudioDelayMs(val delayMs: Int) : PlayerEvent()
     data class OnSetAudioAmplificationDb(val db: Int) : PlayerEvent()
     data class OnSetPersistAudioAmplification(val enabled: Boolean) : PlayerEvent()
     data class OnSetCenterMixLevelDb(val db: Int) : PlayerEvent()
+    data class OnSetNightMode(val level: com.nuvio.tv.data.local.NightModeLevel) : PlayerEvent()
     data class OnSelectSubtitleTrack(val index: Int, val openPanel: Boolean = true) : PlayerEvent()
     data object OnDisableSubtitles : PlayerEvent()
     data object OnDisableSubtitlesQuietly : PlayerEvent()
@@ -339,17 +426,25 @@ sealed class PlayerEvent {
     data class OnAdjustSubtitleDelay(val deltaMs: Int, val showOverlay: Boolean = true) : PlayerEvent()
     data class OnResetSubtitleDelay(val showOverlay: Boolean = true) : PlayerEvent()
     data object OnShowSpeedDialog : PlayerEvent()
+    data object OnShowDiscTitles : PlayerEvent()
+    data class OnSelectDiscTitle(val name: String) : PlayerEvent()
     data object OnShowMoreDialog : PlayerEvent()
     data object OnDismissMoreDialog : PlayerEvent()
     data object OnShowEpisodesPanel : PlayerEvent()
     data object OnDismissEpisodesPanel : PlayerEvent()
+    data object OnShowChaptersPanel : PlayerEvent()
+    data object OnDismissChaptersPanel : PlayerEvent()
+    data class OnSelectChapter(val startMs: Long) : PlayerEvent()
+    data object OnNextChapter : PlayerEvent()
+    data object OnPreviousChapter : PlayerEvent()
     data object OnBackFromEpisodeStreams : PlayerEvent()
     data class OnEpisodeSeasonSelected(val season: Int) : PlayerEvent()
-    data class OnEpisodeSelected(val video: Video) : PlayerEvent()
+    data class OnEpisodeSelected(val video: Video, val manualSelection: Boolean = false) : PlayerEvent()
     data object OnReloadEpisodeStreams : PlayerEvent()
     data class OnEpisodeAddonFilterSelected(val addonName: String?) : PlayerEvent()
     data class OnEpisodeStreamSelected(val stream: Stream) : PlayerEvent()
     data object OnShowSourcesPanel : PlayerEvent()
+    data object OnErrorOtherSources : PlayerEvent()
     data object OnDismissSourcesPanel : PlayerEvent()
     data object OnReloadSourceStreams : PlayerEvent()
     data class OnSourceAddonFilterSelected(val addonName: String?) : PlayerEvent()
@@ -357,10 +452,19 @@ sealed class PlayerEvent {
     data object OnDismissTransientOverlay : PlayerEvent()
     data object OnRetry : PlayerEvent()
     data object OnReportPlaybackIssue : PlayerEvent()
+    data class OnSendPlaybackIssue(val choices: PlaybackIssueViewerChoices) : PlayerEvent()
+    data object OnCloseReportPanel : PlayerEvent()
+    data object OnStartReportRecording : PlayerEvent()
+    data object OnMarkReportProblem : PlayerEvent()
+    data object OnStopReportRecording : PlayerEvent()
     data object OnParentalGuideHide : PlayerEvent()
     data class OnShowDisplayModeInfo(val info: DisplayModeInfo) : PlayerEvent()
     data object OnHideDisplayModeInfo : PlayerEvent()
+    data object OnQmsHintTurnOff : PlayerEvent()
+    data object OnQmsHintKeep : PlayerEvent()
     data object OnDismissPauseOverlay : PlayerEvent()
+    data object OnToggleDetails : PlayerEvent()
+    data object OnCloseDetails : PlayerEvent()
     data object OnSkipIntro : PlayerEvent()
     data object OnDismissSkipIntro : PlayerEvent()
     data object OnPlayNextEpisode : PlayerEvent()
@@ -370,12 +474,17 @@ sealed class PlayerEvent {
 
     // Subtitle style events (for in-player style tab)
     data class OnSetSubtitleBitmapSize(val size: Int) : PlayerEvent()
+    data class OnSetSubtitleAssSize(val size: Int) : PlayerEvent()
     data class OnSetSubtitleSize(val size: Int) : PlayerEvent()
+    data class OnSetSubtitleHdrBrightness(val brightness: Int) : PlayerEvent()
     data class OnSetSubtitleTextColor(val color: Int) : PlayerEvent()
     data class OnSetSubtitleBold(val bold: Boolean) : PlayerEvent()
-    data class OnSetSubtitleFont(val font: AppFont?) : PlayerEvent()
-    data class OnSetSubtitleEdgeStyle(val style: SubtitleEdgeStyle) : PlayerEvent()
-    data class OnSetSubtitleOutlineEnabled(val enabled: Boolean) : PlayerEvent()
+    data class OnSetSubtitleFont(val font: SubtitleFont?) : PlayerEvent()
+    data class OnSetSubtitleOutlineSize(val size: SubtitleOutlineSize) : PlayerEvent()
+    data class OnSetSubtitleShadowEnabled(val enabled: Boolean) : PlayerEvent()
+    data class OnSetSubtitleShadowOpacity(val opacity: Int) : PlayerEvent()
+    data class OnSetSubtitleShadowSize(val size: Int) : PlayerEvent()
+    data class OnSetSubtitleImportedFont(val id: String) : PlayerEvent()
     data class OnSetSubtitleOutlineColor(val color: Int) : PlayerEvent()
     data class OnSetSubtitleVerticalOffset(val offset: Int) : PlayerEvent()
     data object OnResetSubtitleDefaults : PlayerEvent()
@@ -400,7 +509,9 @@ data class DisplayModeInfo(
     val width: Int,
     val height: Int,
     val refreshRate: Float,
-    val statusMessage: String? = null
+    val statusMessage: String? = null,
+    val measuredHz: Float? = null,
+    val seamless: Boolean = false
 )
 
 enum class FrameRateSource {
@@ -438,4 +549,14 @@ data class StreamInfoData(
     val subtitleSource: String? = null,
     val playerEngine: String? = null,
     val serverPlayback: String? = null
+)
+
+/** A title of a Blu-ray disc: one of its playlists. */
+data class DiscTitle(
+    val name: String,
+    val durationMs: Long,
+    val clipCount: Int,
+    val isFeature: Boolean,
+    val audioLanguages: List<String> = emptyList(),
+    val subtitleLanguages: List<String> = emptyList()
 )

@@ -57,6 +57,17 @@ class PrepareHandoverTest {
         assertTrue(PrepareHandover.waitsForBuffering(buffering = true, screenUp = true, playWhenReady = false, small4K = true))
     }
 
+    @Test fun aSmallBoxLetsTheHeldPlayerGoBeforeA4KDecode() {
+        assertTrue(PrepareHandover.letsPlayerGo(smallBox4K = true, screenUp = true, heldByScreen = true, letGo = false))
+    }
+
+    @Test fun bigBoxesAUserPauseAndAPlayerAlreadyLetGoAreLeftAlone() {
+        assertFalse(PrepareHandover.letsPlayerGo(smallBox4K = false, screenUp = true, heldByScreen = true, letGo = false))
+        assertFalse(PrepareHandover.letsPlayerGo(smallBox4K = true, screenUp = true, heldByScreen = false, letGo = false))
+        assertFalse(PrepareHandover.letsPlayerGo(smallBox4K = true, screenUp = false, heldByScreen = true, letGo = false))
+        assertFalse(PrepareHandover.letsPlayerGo(smallBox4K = true, screenUp = true, heldByScreen = true, letGo = true))
+    }
+
     @Test fun aDolbyVisionStartRefusedBeforeItsFirstFrameIsAskedAgain() {
         // The Mummy: refused at 0 s, first frame 0.6 s later, then a 2 s display switch hold with nothing played.
         assertTrue(PrepareHandover.retriesHold(sinceRefusedMs = 600L, playedMs = 0L))
@@ -88,5 +99,58 @@ class PrepareHandoverTest {
         val order = (0 until 405).toList()
         val left = (PrepareHandover.workLeft(order, 3) { true } * 0.6).toInt()
         assertEquals(241, left)
+    }
+
+    @Test fun theScreenCountsTheCloseSlotsMadeBeforeItsGrid() {
+        // Full: ten close slots near the start, then the whole-film grid (every 3rd), then the rest.
+        val order = SeekGrid.latticeOrder(30, listOf(3, 1), anchorSlot = 0, beforeSlots = 0, afterSlots = 9)
+        val shown = PrepareHandover.screenSet(order, 3)
+        assertEquals((0 until 10).toList() + listOf(12, 15, 18, 21, 24, 27), shown)
+        assertTrue(order.filter { it % 3 == 0 }.all { it in shown })
+    }
+
+    @Test fun withTheGridFirstTheScreenCountsTheGridOnly() {
+        val order = SeekGrid.latticeOrder(30, listOf(3, 1), anchorSlot = 0, beforeSlots = 0, afterSlots = 9, gridFirst = 3)
+        assertEquals((0 until 30 step 3).toList(), PrepareHandover.screenSet(order, 3))
+        assertEquals(emptyList<Int>(), PrepareHandover.screenSet(emptyList(), 3))
+    }
+
+    @Test fun theRememberedSpeedIsBlendedAndKeptInRange() {
+        assertEquals(0.4, PrepareRateBook.blend(null, 0.4), 1e-9)
+        assertEquals(0.6, PrepareRateBook.blend(0.4, 0.8), 1e-9)
+        assertEquals(PrepareRateBook.MAX_SECONDS, PrepareRateBook.blend(null, 60.0), 1e-9)
+        assertEquals(PrepareRateBook.MIN_SECONDS, PrepareRateBook.blend(null, 0.0), 1e-9)
+        assertEquals("remux|hw", PrepareRateBook.key(fourK = true, remux = true, hardware = true))
+        assertEquals("4k|sw", PrepareRateBook.key(fourK = true, remux = false, hardware = false))
+        assertEquals("hd|hw", PrepareRateBook.key(fourK = false, remux = true, hardware = true))
+    }
+
+    @Test
+    fun `screen counts the copy's first picture`() {
+        assertEquals(1, PrepareHandover.shownDone(done = 0, total = 50, copyMade = 1))
+    }
+
+    @Test
+    fun `screen stays at zero until a picture exists`() {
+        assertEquals(0, PrepareHandover.shownDone(done = 0, total = 50, copyMade = 0))
+    }
+
+    @Test
+    fun `copy pictures never read as finished`() {
+        assertEquals(49, PrepareHandover.shownDone(done = 10, total = 50, copyMade = 80))
+    }
+
+    @Test
+    fun `own thumbnails count when ahead of the copy`() {
+        assertEquals(20, PrepareHandover.shownDone(done = 20, total = 50, copyMade = 5))
+        assertEquals(50, PrepareHandover.shownDone(done = 50, total = 50, copyMade = 5))
+    }
+
+    @Test
+    fun `a copy still on trial does not count, so a turned-down copy cannot pull the count back to zero`() {
+        assertFalse(PrepareHandover.copyCounts(copyEnded = false, confirmed = false, failed = false))
+        assertTrue(PrepareHandover.copyCounts(copyEnded = false, confirmed = true, failed = false))
+        assertFalse(PrepareHandover.copyCounts(copyEnded = false, confirmed = true, failed = true))
+        assertFalse(PrepareHandover.copyCounts(copyEnded = true, confirmed = true, failed = false))
     }
 }

@@ -2,6 +2,7 @@ package com.nuvio.tv.data.repository
 
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.core.network.NetworkResult
@@ -26,7 +27,9 @@ import com.nuvio.tv.data.remote.dto.trakt.TraktUserEpisodeHistoryItemDto
 import com.nuvio.tv.data.remote.dto.trakt.TraktWatchedMovieItemDto
 import com.nuvio.tv.data.remote.dto.trakt.TraktWatchedShowItemDto
 import com.nuvio.tv.domain.model.WatchProgress
+import com.nuvio.tv.domain.model.WatchedItem
 import com.nuvio.tv.domain.repository.MetaRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -44,13 +47,18 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
@@ -86,10 +94,13 @@ class TraktProgressService @Inject constructor(
     private val profileManager: ProfileManager,
     private val watchedSeriesStateHolder: com.nuvio.tv.data.local.WatchedSeriesStateHolder,
     private val traktAuthDataStore: com.nuvio.tv.data.local.TraktAuthDataStore,
-    private val savedWatchedMovies: TraktSavedWatchedMovies
+    private val savedWatchedMovies: TraktSavedWatchedMovies,
+    private val appVisibility: com.nuvio.tv.core.calendar.CalendarAppVisibility,
+    private val screensaverController: com.nuvio.tv.core.player.ScreensaverController
 ) {
     companion object {
         private const val TAG = "TraktProgressSvc"
+        private const val PLAYBACK_REFRESH_INTERVAL_MS = 5 * 60_000L
         private const val WATCHED_PAGE_LIMIT = 250
         private const val PROFILE_READY_WAIT_MS = 5_000L
         private const val WATCHED_MAX_PAGES = 1_000
@@ -167,11 +178,11 @@ class TraktProgressService @Inject constructor(
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private val refreshSignals = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    private val episodeVideoIdCache = mutableMapOf<String, String>()
     private val remoteProgress = MutableStateFlow<List<WatchProgress>>(emptyList())
     private val optimisticProgress = MutableStateFlow<Map<String, OptimisticProgressEntry>>(emptyMap())
     private val metadataState = MutableStateFlow<Map<String, ContentMetadata>>(emptyMap())
     private val watchedMoviesState = MutableStateFlow<Set<String>>(emptySet())
+    private val watchedMovieHistory = MutableStateFlow<List<WatchedItem>>(emptyList())
     private val watchedMoviesRestored = MutableStateFlow(false)
     private val watchedShowSeedsState = MutableStateFlow<List<WatchProgress>>(emptyList())
     /** Content IDs of shows dropped on Trakt (from users/hidden/progress_watched). */
@@ -225,6 +236,14 @@ class TraktProgressService @Inject constructor(
     private var lastKnownMoviesWatchedAt: String? = null
     @Volatile
     private var lastKnownEpisodeActivityFingerprint: String? = null
+    /** Set when last_activities changed and cleared once a refresh completes, so a
+     *  cancelled refresh does not leave that change unfetched. */
+    @Volatile
+    private var activityRefreshPending: Boolean = false
+    /** Set when a forced refresh completes. The first poll at or after this time refetches
+     *  playback and history once more, in case Trakt had not caught up with the action yet. */
+    @Volatile
+    private var progressRecheckAtMs: Long = 0L
     @Volatile
     private var lastManualRefreshSignalMs: Long = 0L
     @Volatile
@@ -239,6 +258,9 @@ class TraktProgressService @Inject constructor(
     private val mappingSemaphore = Semaphore(MAPPING_CONCURRENCY)
 
     private val playbackCacheTtlMs = 30_000L
+    /** How long after a watch action refreshes are forced. */
+    @VisibleForTesting
+    internal var forceRefreshWindowMs = 30_000L
     private val userStatsCacheTtlMs = Long.MAX_VALUE
     private val watchedMoviesCacheTtlMs = 10 * 60_000L
     private val watchedMoviesFetchThrottleMs = 15_000L
@@ -299,16 +321,31 @@ class TraktProgressService @Inject constructor(
             }
         }
         scope.launch {
-            refreshEvents().collectLatest {
-                val success = try {
-                    refreshRemoteSnapshot()
-                    true
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to refresh remote snapshot", e)
-                    false
+            // Without a Trakt account on this profile there is nothing to poll.
+            traktAuthDataStore.state
+                .map { it.isAuthenticated }
+                .distinctUntilChanged()
+                .flatMapLatest { signedIn ->
+                    if (signedIn) {
+                        refreshEvents()
+                    } else {
+                        consecutiveRefreshFailures = 0
+                        refreshIntervalMs = baseRefreshIntervalMs
+                        emptyFlow()
+                    }
                 }
-                updateRefreshBackoff(success)
-            }
+                .collectLatest {
+                    val success = try {
+                        refreshRemoteSnapshot()
+                        true
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logRefreshFailure("Failed to refresh remote snapshot", e)
+                        false
+                    }
+                    updateRefreshBackoff(success)
+                }
         }
     }
 
@@ -321,6 +358,7 @@ class TraktProgressService @Inject constructor(
         optimisticProgress.value = emptyMap()
         metadataState.value = emptyMap()
         watchedMoviesState.value = emptySet()
+        watchedMovieHistory.value = emptyList()
         watchedMoviesRestored.value = false
         watchedShowSeedsState.value = emptyList()
         hiddenProgressShowIds.value = emptySet()
@@ -343,6 +381,8 @@ class TraktProgressService @Inject constructor(
         lastKnownActivityFingerprint = null
         lastKnownMoviesWatchedAt = null
         lastKnownEpisodeActivityFingerprint = null
+        activityRefreshPending = false
+        progressRecheckAtMs = 0L
         lastManualRefreshSignalMs = 0L
         metadataWarmupScheduled = false
         refreshIntervalMs = baseRefreshIntervalMs
@@ -351,7 +391,6 @@ class TraktProgressService @Inject constructor(
         refreshGeneration.incrementAndGet()
 
         cacheMutex.withLock {
-            episodeVideoIdCache.clear()
             cachedMoviesPlayback = null
             cachedEpisodesPlayback = null
             cachedUserStats = null
@@ -378,7 +417,7 @@ class TraktProgressService @Inject constructor(
 
     suspend fun refreshNow() {
         val now = System.currentTimeMillis()
-        forceRefreshUntilMs = now + 30_000L
+        forceRefreshUntilMs = now + forceRefreshWindowMs
         if (now - lastManualRefreshSignalMs < manualRefreshSignalThrottleMs) {
             trace("refreshNow: suppressed duplicate signal (${now - lastManualRefreshSignalMs}ms since last)")
             return
@@ -398,7 +437,7 @@ class TraktProgressService @Inject constructor(
         watchedShowSeedsStale = true
         cachedMoviesPlayback = null
         cachedEpisodesPlayback = null
-        forceRefreshUntilMs = System.currentTimeMillis() + 30_000L
+        forceRefreshUntilMs = System.currentTimeMillis() + forceRefreshWindowMs
         lastManualRefreshSignalMs = 0L
         if (SystemClock.elapsedRealtime() - serviceStartedAtMs > 5_000L) {
             refreshSignals.emit(Unit)
@@ -436,27 +475,7 @@ class TraktProgressService @Inject constructor(
     }
 
     fun applyOptimisticProgress(progress: WatchProgress) {
-        val now = System.currentTimeMillis()
-        val derivedPercent = when {
-            progress.progressPercent != null -> progress.progressPercent
-            progress.duration > 0L -> ((progress.position.toFloat() / progress.duration.toFloat()) * 100f)
-            else -> null
-        }?.coerceIn(0f, 100f)
-
-        val optimistic = progress.copy(
-            progressPercent = derivedPercent,
-            source = WatchProgress.SOURCE_TRAKT_PLAYBACK
-        )
-
-        optimisticProgress.update { current ->
-            current.toMutableMap().apply {
-                this[progressKey(optimistic)] = OptimisticProgressEntry(
-                    progress = optimistic,
-                    expiresAtMs = now + optimisticTtlMs
-                )
-            }
-        }
-        requestFastSync()
+        applyOptimisticProgressBatch(listOf(progress), requestSync = true)
     }
 
     /**
@@ -466,27 +485,32 @@ class TraktProgressService @Inject constructor(
      * to force a full remote refresh cycle.
      */
     fun updateOptimisticProgressQuietly(progress: WatchProgress) {
-        val now = System.currentTimeMillis()
+        applyOptimisticProgressBatch(listOf(progress), requestSync = false)
+    }
+
+    fun applyOptimisticProgressBatch(progressList: List<WatchProgress>, requestSync: Boolean) {
+        if (progressList.isEmpty()) return
+        val expiresAtMs = System.currentTimeMillis() + optimisticTtlMs
+        val entries = progressList.map { progress ->
+            val optimistic = progress.toOptimisticTraktProgress()
+            progressKey(optimistic) to OptimisticProgressEntry(progress = optimistic, expiresAtMs = expiresAtMs)
+        }
+        optimisticProgress.update { current -> current + entries }
+        if (requestSync) requestFastSync()
+    }
+
+    private fun WatchProgress.toOptimisticTraktProgress(): WatchProgress {
         val derivedPercent = when {
-            progress.progressPercent != null -> progress.progressPercent
-            progress.duration > 0L -> ((progress.position.toFloat() / progress.duration.toFloat()) * 100f)
+            progressPercent != null -> progressPercent
+            duration > 0L -> ((position.toFloat() / duration.toFloat()) * 100f)
             else -> null
         }?.coerceIn(0f, 100f)
-
-        val optimistic = progress.copy(
-            progressPercent = derivedPercent,
-            source = WatchProgress.SOURCE_TRAKT_PLAYBACK
-        )
-
-        optimisticProgress.update { current ->
-            current.toMutableMap().apply {
-                this[progressKey(optimistic)] = OptimisticProgressEntry(
-                    progress = optimistic,
-                    expiresAtMs = now + optimisticTtlMs
-                )
-            }
-        }
+        return copy(progressPercent = derivedPercent, source = WatchProgress.SOURCE_TRAKT_PLAYBACK)
     }
+
+    @VisibleForTesting
+    internal fun optimisticProgressSnapshot(): Map<String, WatchProgress> =
+        optimisticProgress.value.mapValues { it.value.progress }
 
     fun applyOptimisticRemoval(contentId: String, season: Int?, episode: Int?) {
         val contentKeyPrefix = contentId.trim()
@@ -499,6 +523,14 @@ class TraktProgressService @Inject constructor(
                 }
             }
         }
+        requestFastSync()
+    }
+
+    fun applyOptimisticRemovalBatch(contentId: String, episodes: List<Pair<Int, Int>>) {
+        if (episodes.isEmpty()) return
+        val contentKeyPrefix = contentId.trim()
+        val removedKeys = episodes.mapTo(HashSet()) { (season, episode) -> "${contentKeyPrefix}_s${season}e${episode}" }
+        optimisticProgress.update { current -> current.filterKeys { key -> key !in removedKeys } }
         requestFastSync()
     }
 
@@ -550,10 +582,34 @@ class TraktProgressService @Inject constructor(
         }
             .filterNotNull()
             .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
     }
 
     fun observeRemoteProgressLoaded(): Flow<Boolean> {
         return hasLoadedRemoteProgress
+    }
+
+    /** Finished films and shows as Trakt lists them, one entry a title, newest first. */
+    fun observeTasteHistory(): Flow<List<WatchedItem>> = flow {
+        getWatchedMoviesSnapshot(forceRefresh = !hasLoadedWatchedMovies)
+        getWatchedShowSeedsSnapshot(forceRefresh = false)
+        emitAll(
+            combine(watchedMovieHistory, observeWatchedShowSeeds()) { movies, shows ->
+                val episodes = getWatchedShowEpisodes()
+                (movies + shows.flatMap { show ->
+                    val seen = episodes[show.contentId].orEmpty().ifEmpty { setOf<Pair<Int?, Int?>>(null to null) }
+                    seen.map { (season, episode) ->
+                        WatchedItem(show.contentId, "series", show.name, season, episode, show.lastWatched, show.poster)
+                    }
+                }).sortedByDescending { it.watchedAt }
+            }
+        )
+    }.distinctUntilChanged()
+
+    private fun watchedMovieToItem(item: TraktWatchedMovieItemDto): WatchedItem? {
+        val movie = item.movie ?: return null
+        val id = movie.ids?.tmdb?.let { "tmdb:$it" } ?: movie.ids?.imdb?.takeIf { it.isNotBlank() } ?: return null
+        return WatchedItem(contentId = id, contentType = "movie", title = movie.title.orEmpty(), watchedAt = parseIsoToMillis(item.lastWatchedAt))
     }
 
     fun observeWatchedShowSeeds(): Flow<List<WatchProgress>> {
@@ -647,6 +703,12 @@ class TraktProgressService @Inject constructor(
             .map { state -> state[cacheKey]?.hasCompletedSnapshot == true }
             .distinctUntilChanged()
     }
+
+    /** The show's episode map once Trakt has answered for it in full; null before that. */
+    fun loadedEpisodeProgress(contentId: String): Map<Pair<Int, Int>, WatchProgress>? =
+        episodeProgressState.value[canonicalLookupKey(contentId)]
+            ?.takeIf { it.hasCompletedSnapshot }
+            ?.progress
 
     suspend fun getEpisodeProgressSnapshot(
         contentId: String
@@ -763,6 +825,7 @@ class TraktProgressService @Inject constructor(
                         if (profileManager.activeProfileId.value != profileId) return@synchronized
                         watchedMoviesAccountGeneration.incrementAndGet()
                         watchedMoviesState.value = emptySet()
+        watchedMovieHistory.value = emptyList()
                         watchedMoviesUpdatedAtMs = 0L
                         hasLoadedWatchedMovies = false
                         watchedMoviesStale = true
@@ -770,6 +833,9 @@ class TraktProgressService @Inject constructor(
                 }
         }
     }
+
+    /** Watched movie keys as Trakt returned or accepted them, without optimistic progress. */
+    fun observeReportedWatchedMovieIds(): Flow<Set<String>> = watchedMoviesState.asStateFlow()
 
     suspend fun markAsWatched(
         progress: WatchProgress,
@@ -957,8 +1023,8 @@ class TraktProgressService @Inject constructor(
             "removeProgress start contentId=$contentId season=$season episode=$episode"
         )
         applyOptimisticRemoval(contentId, season, episode)
-        val playbackMovies = getPlayback("movies", force = true)
-        val playbackEpisodes = getPlayback("episodes", force = true)
+        val playbackMovies = getPlayback("movies", force = true).orEmpty()
+        val playbackEpisodes = getPlayback("episodes", force = true).orEmpty()
 
         val target = contentId.trim()
         playbackMovies
@@ -1105,15 +1171,30 @@ class TraktProgressService @Inject constructor(
         refreshNow()
     }
 
+    /** Paused while Arc is not on screen (one check on the way back), and every few minutes while a film plays. */
     private fun refreshTicker(): Flow<Unit> = flow {
         while (true) {
             delay(refreshIntervalMs)
+            if (!appVisibility.visible.value) {
+                appVisibility.visible.first { it }
+            } else if (screensaverController.playbackActive.value) {
+                delay((PLAYBACK_REFRESH_INTERVAL_MS - refreshIntervalMs).coerceAtLeast(0L))
+            }
             emit(Unit)
         }
     }
 
     private fun refreshEvents(): Flow<Unit> {
         return merge(refreshTicker(), refreshSignals).onStart { emit(Unit) }
+    }
+
+    // The stack trace once per run of failures; the backoff already spaces the retries out.
+    private fun logRefreshFailure(message: String, error: Exception) {
+        if (consecutiveRefreshFailures == 0) {
+            Log.w(TAG, message, error)
+        } else {
+            Log.w(TAG, "$message (${consecutiveRefreshFailures + 1} in a row): ${error.javaClass.simpleName}: ${error.message}")
+        }
     }
 
     private fun updateRefreshBackoff(success: Boolean) {
@@ -1138,17 +1219,30 @@ class TraktProgressService @Inject constructor(
         refreshIntervalMs = nextInterval
     }
 
-    private suspend fun refreshRemoteSnapshot() {
+    @VisibleForTesting
+    internal suspend fun refreshRemoteSnapshot() {
         if (!traktAuthService.isCircuitClosed()) {
             trace("refreshRemoteSnapshot: circuit breaker open, skipping")
             throw IOException("Trakt circuit breaker is open")
         }
 
-        val force = System.currentTimeMillis() < forceRefreshUntilMs
+        val now = System.currentTimeMillis()
+        val forceDeadline = forceRefreshUntilMs
+        val force = now < forceDeadline
 
-        if (!force && !hasActivityChanged()) {
+        // Read last_activities on forced refreshes too, so the fingerprints and stale
+        // flags already include this refresh's changes and the next poll skips them.
+        val activityChanged = checkActivityChanged()
+        if (activityChanged == true) activityRefreshPending = true
+        val shouldRefresh = activityRefreshPending ||
+            (activityChanged == null && !hasLoadedRemoteProgress.value)
+        val progressRecheckDue = !force && progressRecheckAtMs in 1..now
+        if (!force && !shouldRefresh && !progressRecheckDue) {
             return
         }
+        // With last_activities read, the stale flags say which watched lists changed.
+        // Only refetch both when it could not be read.
+        val refetchWatched = force && activityChanged == null
 
         // Capture the generation at the start of the refresh. If the profile
         // switches while this refresh is in-flight (collectLatest cancellation
@@ -1161,18 +1255,18 @@ class TraktProgressService @Inject constructor(
         supervisorScope {
             val hiddenDeferred = async { runCatching { ensureHiddenProgressShows(force = force) } }
 
-            val watchedMoviesDeferred: Deferred<Set<String>>? = if (force || watchedMoviesStale || !hasLoadedWatchedMovies) {
+            val watchedMoviesDeferred: Deferred<Set<String>>? = if (refetchWatched || watchedMoviesStale || !hasLoadedWatchedMovies) {
                 async {
-                    try { getWatchedMoviesSnapshot(forceRefresh = force || hasLoadedWatchedMovies) }
+                    try { getWatchedMoviesSnapshot(forceRefresh = refetchWatched || hasLoadedWatchedMovies) }
                     catch (_: Exception) { emptySet() }
                 }
             } else null
 
-            val needSeedsRefresh = force || watchedShowSeedsStale || !hasLoadedWatchedShowSeeds
-            val progressDeferred = async { fetchAllProgressSnapshot(force = force) }
+            val needSeedsRefresh = refetchWatched || watchedShowSeedsStale || !hasLoadedWatchedShowSeeds
+            val progressDeferred = async { fetchAllProgressSnapshot(force = force || progressRecheckDue) }
             val seedsDeferred: Deferred<List<WatchProgress>>? = if (needSeedsRefresh) {
                 async {
-                    try { getWatchedShowSeedsSnapshot(forceRefresh = force || hasLoadedWatchedShowSeeds) }
+                    try { getWatchedShowSeedsSnapshot(forceRefresh = refetchWatched || hasLoadedWatchedShowSeeds) }
                     catch (_: Exception) { emptyList() }
                 }
             } else null
@@ -1181,22 +1275,25 @@ class TraktProgressService @Inject constructor(
 
             val snapshot = try {
                 progressDeferred.await()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.w(TAG, "fetchAllProgressSnapshot failed, keeping existing snapshot", e)
+                logRefreshFailure("fetchAllProgressSnapshot failed, keeping existing snapshot", e)
                 null
             }
             watchedMoviesDeferred?.let {
-                try { it.await() } catch (_: Exception) { }
+                try { it.await() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
             }
             seedsDeferred?.let {
-                try { it.await() } catch (_: Exception) { }
+                try { it.await() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
             }
 
             if (snapshot == null) {
-                if (!hasLoadedRemoteProgress.value) {
-                    throw IOException("Progress snapshot fetch failed before initial load")
-                }
-                return@supervisorScope
+                // Keep the current snapshot, and let the next poll retry instead of
+                // treating this activity change as already fetched.
+                lastKnownActivityFingerprint = null
+                currentCoroutineContext().ensureActive()
+                throw IOException("Progress snapshot fetch failed")
             }
 
             // Guard: if the profile switched mid-refresh, discard stale data.
@@ -1211,14 +1308,23 @@ class TraktProgressService @Inject constructor(
             hasLoadedRemoteProgress.value = true
             reconcileOptimistic(visibleSnapshot)
             hydrateMetadata(visibleSnapshot)
+            activityRefreshPending = false
+            if (progressRecheckDue) progressRecheckAtMs = 0L
+            // One completed forced refresh is enough; later changes show up in last_activities.
+            // Playback and history are still checked once more after the force window.
+            if (force && forceRefreshUntilMs == forceDeadline) {
+                forceRefreshUntilMs = 0L
+                progressRecheckAtMs = forceDeadline
+            }
         }
     }
 
-    private suspend fun hasActivityChanged(): Boolean {
+    /** Returns whether last_activities changed since the last read, or null if it could not be read. */
+    private suspend fun checkActivityChanged(): Boolean? {
         val response = traktAuthService.executeAuthorizedRequest { authHeader ->
             traktApi.getLastActivities(authHeader)
-        } ?: return !hasLoadedRemoteProgress.value
-        if (!response.isSuccessful) return !hasLoadedRemoteProgress.value
+        } ?: return null
+        if (!response.isSuccessful) return null
 
         val activities = response.body() ?: return true
         val moviesWatchedAt = activities.movies?.watchedAt
@@ -1369,7 +1475,8 @@ class TraktProgressService @Inject constructor(
                 return
             }
         }
-        val ids = fetchHiddenProgressShowIds()
+        // Keep the previous set on failure; the next refresh retries.
+        val ids = fetchHiddenProgressShowIds() ?: return
         hiddenProgressShowsMutex.withLock {
             hiddenProgressShowIds.value = ids
             hiddenProgressShowsLoadedAtMs = System.currentTimeMillis()
@@ -1377,7 +1484,7 @@ class TraktProgressService @Inject constructor(
         trace("hidden-progress-shows refreshed: ${ids.size} shows")
     }
 
-    private suspend fun fetchHiddenProgressShowIds(): Set<String> {
+    private suspend fun fetchHiddenProgressShowIds(): Set<String>? {
         val allIds = mutableSetOf<String>()
         var page = 1
         val limit = 1000
@@ -1390,10 +1497,10 @@ class TraktProgressService @Inject constructor(
                     page = page,
                     limit = limit
                 )
-            } ?: break
+            } ?: return null
             if (!response.isSuccessful) {
                 Log.w(TAG, "fetchDroppedShows: failed code=${response.code()}")
-                break
+                return null
             }
             val items = response.body().orEmpty()
             if (items.isEmpty()) break
@@ -1444,6 +1551,7 @@ class TraktProgressService @Inject constructor(
                     profileManager.activeProfileId.value == profileId
                 if (current) {
                     watchedMoviesState.value = watchedMovies
+                    watchedMovieHistory.value = watchedMovieItems.mapNotNull(::watchedMovieToItem)
                     watchedMoviesUpdatedAtMs = System.currentTimeMillis()
                     hasLoadedWatchedMovies = true
                     watchedMoviesStale = false
@@ -2012,6 +2120,7 @@ class TraktProgressService @Inject constructor(
             val historyDeferred = async { fetchRecentEpisodeHistorySnapshot() }
             val moviesDeferred = async {
                 val playback = getPlayback("movies", force = force, startAt = playbackStartAt)
+                    ?: return@async null
                 playback.map { item -> async {
                     try {
                         mappingSemaphore.withPermit { mapPlaybackMovie(item) }
@@ -2022,6 +2131,7 @@ class TraktProgressService @Inject constructor(
             }
             val episodesDeferred = async {
                 val playback = getPlayback("episodes", force = force, startAt = playbackStartAt)
+                    ?: return@async null
                 
                 playback.map { item ->
                     async {
@@ -2031,10 +2141,14 @@ class TraktProgressService @Inject constructor(
                     }
                 }.awaitAll().filterNotNull()
             }
-            val history = try { historyDeferred.await() } catch (_: Exception) { emptyList() }
-            val movies = try { moviesDeferred.await() } catch (_: Exception) { emptyList() }
-            val episodes = try { episodesDeferred.await() } catch (_: Exception) { emptyList() }
+            val history = try { historyDeferred.await() } catch (_: Exception) { null }
+            val movies = try { moviesDeferred.await() } catch (_: Exception) { null }
+            val episodes = try { episodesDeferred.await() } catch (_: Exception) { null }
             Triple(history, movies, episodes)
+        }
+        // A partial snapshot would drop items from Continue Watching, so fail the whole fetch.
+        if (recentCompletedEpisodes == null || inProgressMovies == null || inProgressEpisodes == null) {
+            throw IOException("Trakt progress fetch failed")
         }
 
         inProgressEpisodes.take(5).forEach { p ->
@@ -2085,7 +2199,7 @@ class TraktProgressService @Inject constructor(
         return finalSnapshot
     }
 
-    private suspend fun fetchRecentEpisodeHistorySnapshot(): List<WatchProgress> {
+    private suspend fun fetchRecentEpisodeHistorySnapshot(): List<WatchProgress>? {
         val cutoffMs = recentWatchWindowMs()?.let { windowMs ->
             System.currentTimeMillis() - windowMs
         }
@@ -2102,9 +2216,9 @@ class TraktProgressService @Inject constructor(
                     limit = pageLimit,
                     startAt = cutoffMs?.let(::toTraktUtcDateTime)
                 )
-            } ?: break
+            } ?: return null
 
-            if (!response.isSuccessful) break
+            if (!response.isSuccessful) return null
             val items = response.body().orEmpty()
             if (items.isEmpty()) break
 
@@ -2256,6 +2370,7 @@ class TraktProgressService @Inject constructor(
         val inProgress = getPlayback(
             type = "episodes"
         )
+            .orEmpty()
             .mapNotNull { mapPlaybackEpisode(it, applyAddonRemap = true) }
             .filter { it.contentId == contentId }
 
@@ -2272,12 +2387,13 @@ class TraktProgressService @Inject constructor(
         )
     }
 
+    /** Returns null when the request failed, so callers can tell a failure from no playback. */
     private suspend fun getPlayback(
         type: String,
         force: Boolean = false,
         startAt: String? = null,
         endAt: String? = null
-    ): List<TraktPlaybackItemDto> {
+    ): List<TraktPlaybackItemDto>? {
         val now = System.currentTimeMillis()
         if (startAt == null && endAt == null) {
             cacheMutex.withLock {
@@ -2299,9 +2415,10 @@ class TraktProgressService @Inject constructor(
                 startAt = startAt,
                 endAt = endAt
             )
-        } ?: return emptyList()
+        } ?: return null
+        if (!response.isSuccessful) return null
 
-        val value = if (response.isSuccessful) response.body().orEmpty() else emptyList()
+        val value = response.body().orEmpty()
         if (startAt == null && endAt == null) {
             cacheMutex.withLock {
                 val timed = TimedCache(value = value, updatedAtMs = now)
@@ -2460,31 +2577,11 @@ class TraktProgressService @Inject constructor(
         }
     }
 
-    private suspend fun resolveEpisodeVideoId(
+    private fun resolveEpisodeVideoId(
         contentId: String,
         season: Int,
         episode: Int
-    ): String {
-        val key = "$contentId:$season:$episode"
-        episodeVideoIdCache[key]?.let { return it }
-
-        // Check if metadata is already cached (from a previous hydrateMetadata cycle).
-        // If so, resolve videoId from it without a network call.
-        val existingMeta = metadataState.value[contentId]
-        if (existingMeta != null) {
-            val episodeMeta = existingMeta.episodes.entries.firstOrNull {
-                it.key.first == season && it.key.second == episode
-            }
-            // Use the video ID pattern that matches addon meta structure
-            val videoId = episodeMeta?.let { "$contentId:${it.key.first}:${it.key.second}" }
-            if (videoId != null) {
-                episodeVideoIdCache[key] = videoId
-                return videoId
-            }
-        }
-
-        return "$contentId:$season:$episode"
-    }
+    ): String = "$contentId:$season:$episode"
 
     private fun progressKey(progress: WatchProgress): String {
         return if (progress.season != null && progress.episode != null) {
@@ -2901,7 +2998,7 @@ class TraktProgressService @Inject constructor(
         val now = System.currentTimeMillis()
         if (now - lastFastSyncRequestMs < fastSyncThrottleMs) return
         lastFastSyncRequestMs = now
-        forceRefreshUntilMs = now + 30_000L
+        forceRefreshUntilMs = now + forceRefreshWindowMs
         refreshSignals.tryEmit(Unit)
     }
 

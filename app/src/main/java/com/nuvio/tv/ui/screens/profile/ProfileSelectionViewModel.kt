@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.profile
 
+import com.nuvio.tv.core.logging.forLog
 import com.nuvio.tv.core.util.StartupLatencyTrace
 
 import android.util.Log
@@ -53,9 +54,36 @@ class ProfileSelectionViewModel @Inject constructor(
     private val profileBackgroundRepository: ProfileBackgroundRepository,
     memberAccessRepository: MemberAccessRepository,
     private val profileLockStateDataStore: ProfileLockStateDataStore,
-    private val localAvatars: LocalProfileAvatars
+    private val localAvatars: LocalProfileAvatars,
+    private val ratingLimits: com.nuvio.tv.core.ratinglimit.RatingLimitGate,
+    private val pinAskStore: com.nuvio.tv.core.profile.PinAskStore,
+    private val atmosphereDataStore: com.nuvio.tv.data.local.AtmosphereDataStore
 ) : ViewModel() {
+    val pinAsks: StateFlow<Map<Int, com.nuvio.tv.core.profile.PinAsk>> get() = pinAskStore.asks
+
+    fun setPinAsk(profileId: Int, ask: com.nuvio.tv.core.profile.PinAsk) = pinAskStore.set(profileId, ask)
+
+    fun forgetPinAsk(profileId: Int) = pinAskStore.forgetProfile(profileId)
+
+    suspend fun atmosphereSettingsFor(profileIds: List<Int>): Map<Int, com.nuvio.tv.domain.model.AtmosphereSettings> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            profileIds.associateWith { id ->
+                try {
+                    atmosphereDataStore.settingsFor(id)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    com.nuvio.tv.domain.model.AtmosphereSettings(mode = com.nuvio.tv.domain.model.AtmosphereMode.OFF)
+                }
+            }
+        }
+
     val activeProfileId: StateFlow<Int> = profileManager.activeProfileId
+
+    val profileRatingLimits: StateFlow<Map<Int, com.nuvio.tv.core.ratinglimit.RatingLimit>> = ratingLimits.limits
+        .also { viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { ratingLimits.limitFor(profileManager.activeProfileId.value) } }
+
+    fun setRatingLimit(profileId: Int, limit: com.nuvio.tv.core.ratinglimit.RatingLimit?) = ratingLimits.setLimit(profileId, limit)
     val profiles: StateFlow<List<UserProfile>> = combine(profileManager.profiles, localAvatars.avatars) { list, _ ->
         list.map(localAvatars::shown)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, profileManager.profiles.value.map(localAvatars::shown))
@@ -97,13 +125,13 @@ class ProfileSelectionViewModel @Inject constructor(
     val profilePinEnabled: StateFlow<Map<Int, Boolean>> = profileLockStateDataStore.pinEnabled
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
-    // The poster preview must distinguish an unloaded lock cache from an unlocked profile.
-    val posterPreviewPinStates: StateFlow<Map<Int, Boolean>?> = profileLockStateDataStore.pinEnabled
-        .map<Map<Int, Boolean>, Map<Int, Boolean>?> { it }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
     private val _isPinOperationInProgress = MutableStateFlow(false)
     val isPinOperationInProgress: StateFlow<Boolean> = _isPinOperationInProgress.asStateFlow()
+
+    // Declared before init: the theme collector below can emit synchronously on
+    // Main.immediate when the theme stores are already cached.
+    private val _profileThemes = MutableStateFlow<Map<Int, com.nuvio.tv.domain.model.AppTheme>>(emptyMap())
+    val profileThemes: StateFlow<Map<Int, com.nuvio.tv.domain.model.AppTheme>> = _profileThemes.asStateFlow()
 
     init {
         refreshProfilePinStates()
@@ -135,7 +163,7 @@ class ProfileSelectionViewModel @Inject constructor(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            Log.e("ProfileSelectionVM", "Failed to load avatar catalog", error)
+            Log.e("ProfileSelectionVM", "Failed to load avatar catalog", error.forLog())
         }
     }
 
@@ -168,7 +196,7 @@ class ProfileSelectionViewModel @Inject constructor(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                Log.e("ProfileSelectionVM", "Failed to select profile", error)
+                Log.e("ProfileSelectionVM", "Failed to select profile", error.forLog())
                 onFailure()
             } finally {
                 isSelectingProfile = false
@@ -213,7 +241,7 @@ class ProfileSelectionViewModel @Inject constructor(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                Log.e("ProfileSelectionVM", "Failed to create profile", error)
+                Log.e("ProfileSelectionVM", "Failed to create profile", error.forLog())
                 CreateProfileResult.Failed
             } finally {
                 _isCreating.value = false
@@ -287,7 +315,7 @@ class ProfileSelectionViewModel @Inject constructor(
                 Log.e(
                     "ProfileSelectionVM",
                     "Failed to refresh profile PIN states (attempt=$attempt)",
-                    result.exceptionOrNull()
+                    (result.exceptionOrNull())?.forLog()
                 )
                 attempt++
                 delay(2000L * attempt)

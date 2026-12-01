@@ -5,7 +5,11 @@ package com.nuvio.tv.ui.screens.settings
 
 import com.nuvio.tv.core.build.IssueReports
 import com.nuvio.tv.core.network.StreamSweepEngine
+import com.nuvio.tv.core.network.NetworkConnectionKind
+import com.nuvio.tv.core.network.NetworkTransport
+import com.nuvio.tv.core.network.networkConnectionKind
 import com.nuvio.tv.ui.theme.NuvioTheme
+import com.nuvio.tv.ui.util.keepLtr
 
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -53,7 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -101,26 +105,41 @@ private interface ProfileManagerEntryPoint {
 }
 
 
-private enum class ConnectionType { WiFi, Ethernet, Offline }
+private fun getConnectionType(context: android.content.Context): NetworkConnectionKind {
+    val cm = context.getSystemService<ConnectivityManager>() ?: return NetworkConnectionKind.Offline
+    return runCatching {
+        val active = cm.activeNetwork
+        val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
+        if (active == null || activeCaps == null) {
+            NetworkConnectionKind.Offline
+        } else {
+            networkConnectionKind(activeCaps.toTransportSet()) {
+                @Suppress("DEPRECATION")
+                cm.allNetworks
+                    .filter { it != active }
+                    .mapNotNull { cm.getNetworkCapabilities(it) }
+                    .filter { it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) }
+                    .map { it.toTransportSet() }
+            }
+        }
+    }.getOrDefault(NetworkConnectionKind.Offline)
+}
 
-private fun getConnectionType(context: android.content.Context): ConnectionType {
-    val cm = context.getSystemService<ConnectivityManager>() ?: return ConnectionType.Offline
-    val network = cm.activeNetwork ?: return ConnectionType.Offline
-    val caps = cm.getNetworkCapabilities(network) ?: return ConnectionType.Offline
-    return when {
-        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> ConnectionType.Ethernet
-        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> ConnectionType.WiFi
-        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> ConnectionType.WiFi // treat cellular as connected
-        else -> ConnectionType.Offline
+private fun NetworkCapabilities.toTransportSet(): Set<NetworkTransport> {
+    return buildSet {
+        if (hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) add(NetworkTransport.Wifi)
+        if (hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) add(NetworkTransport.Ethernet)
+        if (hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) add(NetworkTransport.Cellular)
+        if (hasTransport(NetworkCapabilities.TRANSPORT_VPN)) add(NetworkTransport.Vpn)
     }
 }
 
 @Composable
-private fun ConnectionStatusBadge(type: ConnectionType) {
+private fun ConnectionStatusBadge(type: NetworkConnectionKind) {
     val (icon, label, color) = when (type) {
-        ConnectionType.WiFi -> Triple(Icons.Default.Wifi, stringResource(R.string.network_connection_wifi), NuvioTheme.colors.Success)
-        ConnectionType.Ethernet -> Triple(Icons.Default.Wifi, stringResource(R.string.network_connection_ethernet), NuvioTheme.colors.Success)
-        ConnectionType.Offline -> Triple(Icons.Default.SignalWifiOff, stringResource(R.string.network_connection_offline), NuvioTheme.colors.Error)
+        NetworkConnectionKind.Wifi -> Triple(Icons.Default.Wifi, stringResource(R.string.network_connection_wifi), NuvioTheme.colors.Success)
+        NetworkConnectionKind.Ethernet -> Triple(Icons.Default.Wifi, stringResource(R.string.network_connection_ethernet), NuvioTheme.colors.Success)
+        NetworkConnectionKind.Offline -> Triple(Icons.Default.SignalWifiOff, stringResource(R.string.network_connection_offline), NuvioTheme.colors.Error)
     }
     Row(
         modifier = Modifier
@@ -153,6 +172,8 @@ fun AdvancedSettingsContent(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    // The diagnostics card names a Dolby Vision decoder; walk the codec list once, away from the main thread.
+    LaunchedEffect(Unit) { withContext(Dispatchers.Default) { warmDvDecoderLookup() } }
     var connectionType by remember { mutableStateOf(getConnectionType(context)) }
     val generalDiagnostic = remember { GeneralDiagnosticState() }
     val networkMonitor = remember(context) { com.nuvio.tv.core.network.DiagnosticNetworkMonitor(context) }
@@ -209,20 +230,21 @@ fun AdvancedSettingsContent(
     fun runStreamDiagnostics(mode: StreamDiagnosticMode) {
         val url = lastStreamUrl ?: return
         val networkLabel = routeLabel(context.getString(when (getConnectionType(context)) {
-            ConnectionType.WiFi -> R.string.network_connection_wifi
-            ConnectionType.Ethernet -> R.string.network_connection_ethernet
-            ConnectionType.Offline -> R.string.network_connection_offline
+            NetworkConnectionKind.Wifi -> R.string.network_connection_wifi
+            NetworkConnectionKind.Ethernet -> R.string.network_connection_ethernet
+            NetworkConnectionKind.Offline -> R.string.network_connection_offline
         }))
         streamDiagnostic.start(scope, context, mode, url, lastHeadersMap + playbackVm.serverAuthHeaders(url), estimatedBitrate,
-            networkIdentity = { networkMonitor.token() }, networkLabel = networkLabel, durationMs = dvDiagnostics.durationMs)
+            networkIdentity = { networkMonitor.token() }, networkLabel = networkLabel, durationMs = dvDiagnostics.durationMs,
+            playback = com.nuvio.tv.ui.screens.player.NuvioExoPlayerPerformanceHelper.downloadWindow(dvPlayerSettings, context))
     }
 
     fun runSpeedTest() {
         connectionType = getConnectionType(context)
         val label = context.getString(when (connectionType) {
-            ConnectionType.WiFi -> R.string.network_connection_wifi
-            ConnectionType.Ethernet -> R.string.network_connection_ethernet
-            ConnectionType.Offline -> R.string.network_connection_offline
+            NetworkConnectionKind.Wifi -> R.string.network_connection_wifi
+            NetworkConnectionKind.Ethernet -> R.string.network_connection_ethernet
+            NetworkConnectionKind.Offline -> R.string.network_connection_offline
         })
         generalDiagnostic.start(scope, context, { networkMonitor.token() }, routeLabel(label))
     }
@@ -251,6 +273,7 @@ fun AdvancedSettingsContent(
     }
 
     val networkListState = rememberLazyListState()
+    SettingsJumpScroll(networkListState, SettingsCategory.ADVANCED)
 
     // The same treatment for the device-assessment results card. It grows the
     // same way and overflows the same way - it just never had the effect,
@@ -347,6 +370,10 @@ fun AdvancedSettingsContent(
             }
         }
 
+        item(key = "dns_settings") {
+            DnsSettingsGroup()
+        }
+
         item(key = "performance_settings") {
             SettingsGroupCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -373,6 +400,16 @@ fun AdvancedSettingsContent(
                             AdvancedSettingsEvent.SetSmoothBringIntoViewEnabled(
                                 !uiState.smoothBringIntoViewEnabled
                             )
+                        )
+                    }
+                )
+                SettingsToggleRow(
+                    title = stringResource(R.string.advanced_quiet_for_launchers),
+                    subtitle = stringResource(R.string.advanced_quiet_for_launchers_subtitle),
+                    checked = uiState.quietForLaunchersEnabled,
+                    onToggle = {
+                        viewModel.onEvent(
+                            AdvancedSettingsEvent.SetQuietForLaunchersEnabled(!uiState.quietForLaunchersEnabled)
                         )
                     }
                 )
@@ -476,13 +513,22 @@ fun AdvancedSettingsContent(
                 )
                 val isStreamRunning = streamDiagnostic.run.running
                 val hasStream = !lastStreamUrl.isNullOrBlank()
+                // A link served from this device, such as a built-in Usenet
+                // session, closes with its playback: there is no server to test.
+                val localStream = com.nuvio.tv.core.usenet.BuiltInUsenet.available && hasStream &&
+                    android.net.Uri.parse(lastStreamUrl).host in
+                    setOf("127.0.0.1", "localhost", "::1", "[::1]")
                 SettingsActionRow(
                     title = stringResource(
                         if (isStreamRunning && streamDiagnostic.mode == StreamDiagnosticMode.QUICK) R.string.action_cancel
                         else R.string.stream_diagnostic_quick
                     ),
-                    subtitle = if (hasStream) null else stringResource(R.string.stream_test_no_stream),
-                    subtitleContent = if (hasStream) {
+                    subtitle = when {
+                        localStream -> stringResource(R.string.stream_test_local_stream)
+                        hasStream -> null
+                        else -> stringResource(R.string.stream_test_no_stream)
+                    },
+                    subtitleContent = if (hasStream && !localStream) {
                         { focused, contentAlpha ->
                             val lineStyle = MaterialTheme.typography.bodySmall
                             val lineColor = NuvioTheme.colors.TextSecondary.copy(alpha = contentAlpha)
@@ -522,7 +568,7 @@ fun AdvancedSettingsContent(
                             }
                         }
                     } else null,
-                    enabled = hasStream && (!isStreamRunning || streamDiagnostic.mode == StreamDiagnosticMode.QUICK),
+                    enabled = hasStream && !localStream && (!isStreamRunning || streamDiagnostic.mode == StreamDiagnosticMode.QUICK),
                     onClick = {
                         if (isStreamRunning) streamDiagnostic.cancel()
                         else runStreamDiagnostics(StreamDiagnosticMode.QUICK)
@@ -532,7 +578,7 @@ fun AdvancedSettingsContent(
                     title = stringResource(if (isStreamRunning && streamDiagnostic.mode == StreamDiagnosticMode.ADVANCED)
                         R.string.action_cancel else R.string.stream_diagnostic_advanced),
                     subtitle = stringResource(R.string.diagnostic_comparison_limits),
-                    enabled = hasStream && (!isStreamRunning || streamDiagnostic.mode == StreamDiagnosticMode.ADVANCED),
+                    enabled = hasStream && !localStream && (!isStreamRunning || streamDiagnostic.mode == StreamDiagnosticMode.ADVANCED),
                     onClick = {
                         if (isStreamRunning) streamDiagnostic.cancel()
                         else runStreamDiagnostics(StreamDiagnosticMode.ADVANCED)
@@ -644,7 +690,7 @@ fun AdvancedSettingsContent(
                             streamDiagnostic.verdict?.let { verdict ->
                                 Text(
                                     text = verdict,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                                     color = NuvioTheme.colors.TextPrimary
                                 )
                             }
@@ -735,6 +781,10 @@ fun AdvancedSettingsContent(
 
         item(key = "clear_image_cache") {
             SettingsGroupCard(modifier = Modifier.fillMaxWidth()) {
+                PosterUpdatesRow(
+                    selected = uiState.posterUpdateInterval,
+                    onSelected = { viewModel.onEvent(AdvancedSettingsEvent.SetPosterUpdateInterval(it)) }
+                )
                 // 0 = idle, 1 = clearing, 2 = done
                 var clearState by remember { mutableStateOf(0) }
                 SettingsActionRow(
@@ -762,6 +812,7 @@ fun AdvancedSettingsContent(
                                         .get(context.applicationContext)
                                     runCatching { loader.memoryCache?.clear() }
                                     runCatching { loader.diskCache?.clear() }
+                                    com.nuvio.tv.core.image.HomePostersOnDisk.clear()
                                     runCatching { entryPoint.okHttpClient().cache?.evictAll() }
                                     runCatching { entryPoint.validatedOkHttpClient().cache?.evictAll() }
                                     runCatching { entryPoint.catalogRepository().clearCaches() }
@@ -844,15 +895,60 @@ fun AdvancedSettingsContent(
 }
 
 @Composable
-private fun NetworkMetricCard(
-    modifier: Modifier = Modifier,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    value: String?,
-    loading: Boolean
+private fun PosterUpdatesRow(
+    selected: com.nuvio.tv.core.image.PosterUpdateInterval,
+    onSelected: (com.nuvio.tv.core.image.PosterUpdateInterval) -> Unit
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "spin")
-    val rotation by infiniteTransition.animateFloat(
+    var showDialog by remember { mutableStateOf(false) }
+    val options = listOf(
+        SettingsPickerOption(
+            com.nuvio.tv.core.image.PosterUpdateInterval.EVERY_START,
+            stringResource(R.string.advanced_poster_updates_every_start),
+            stringResource(R.string.advanced_poster_updates_every_start_desc)
+        ),
+        SettingsPickerOption(
+            com.nuvio.tv.core.image.PosterUpdateInterval.DAILY,
+            stringResource(R.string.advanced_poster_updates_daily),
+            stringResource(R.string.advanced_poster_updates_daily_desc)
+        ),
+        SettingsPickerOption(
+            com.nuvio.tv.core.image.PosterUpdateInterval.WEEKLY,
+            stringResource(R.string.advanced_poster_updates_weekly),
+            stringResource(R.string.advanced_poster_updates_weekly_desc)
+        ),
+        SettingsPickerOption(
+            com.nuvio.tv.core.image.PosterUpdateInterval.MONTHLY,
+            stringResource(R.string.advanced_poster_updates_monthly),
+            stringResource(R.string.advanced_poster_updates_monthly_desc)
+        )
+    )
+    SettingsActionRow(
+        title = stringResource(R.string.advanced_poster_updates),
+        subtitle = stringResource(R.string.advanced_poster_updates_subtitle),
+        value = options.firstOrNull { it.value == selected }?.title,
+        onClick = { showDialog = true }
+    )
+    if (showDialog) {
+        SettingsSingleChoiceDialog(
+            title = stringResource(R.string.advanced_poster_updates),
+            subtitle = stringResource(R.string.advanced_poster_updates_dialog_subtitle),
+            options = options,
+            selectedValue = selected,
+            onOptionSelected = {
+                onSelected(it)
+                showDialog = false
+            },
+            onDismiss = { showDialog = false },
+            width = 460.dp,
+            maxHeight = 420.dp
+        )
+    }
+}
+
+// Only a running test spins, and the angle is read while drawing, so the cards are not rebuilt each frame.
+@Composable
+private fun Modifier.networkMetricSpin(): Modifier {
+    val rotation = rememberInfiniteTransition(label = "spin").animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
@@ -861,7 +957,17 @@ private fun NetworkMetricCard(
         ),
         label = "rotation"
     )
+    return graphicsLayer { rotationZ = rotation.value }
+}
 
+@Composable
+private fun NetworkMetricCard(
+    modifier: Modifier = Modifier,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    value: String?,
+    loading: Boolean
+) {
     Column(
         modifier = modifier.padding(NuvioTheme.spacing.sm),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -872,7 +978,7 @@ private fun NetworkMetricCard(
             contentDescription = null,
             modifier = Modifier
                 .size(28.dp)
-                .then(if (loading) Modifier.rotate(rotation) else Modifier),
+                .then(if (loading) Modifier.networkMetricSpin() else Modifier),
             tint = if (loading) Color.White else Color.White
         )
         Text(
@@ -883,7 +989,7 @@ private fun NetworkMetricCard(
         Text(
             text = when {
                 loading -> "..."
-                value != null -> value
+                value != null -> value.keepLtr()
                 else -> "–"
             },
             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
@@ -921,7 +1027,7 @@ private fun StreamTestResultRow(
         Text(
             text = when {
                 isRunning -> stringResource(R.string.stream_test_btn_running)
-                speed != null -> "%.1f Mbps".format(speed)
+                speed != null -> "%.1f Mbps".format(speed).keepLtr()
                 note != null -> note.state
                 else -> "---"
             },

@@ -6,6 +6,7 @@ import com.nuvio.tv.domain.model.AddonResource
 import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.PosterShape
+import com.nuvio.tv.domain.model.supportsExtra
 import com.nuvio.tv.domain.repository.AddonRepository
 import io.mockk.every
 import io.mockk.mockk
@@ -131,9 +132,58 @@ class ServerCatalogTest {
         assertEquals(ServerCatalog.addonId(connection.id), addon.id)
         assertEquals("Fake · Box", addon.displayName)
         assertTrue(ServerCatalog.isServerAddon(addon.baseUrl))
-        assertEquals(listOf("10"), addon.catalogs.map { it.id })
-        assertEquals("Box · Movies", addon.catalogs.last().name)
-        assertEquals(listOf("10"), catalog.searchAddons.first().single().catalogs.map { it.id })
+        assertEquals(listOf("10", "sorted.title:10", "sorted.released:10", "search.movie", "search.series"), addon.catalogs.map { it.id })
+        assertEquals("Box · Movies", addon.catalogs.single { it.id == "10" }.name)
+        assertEquals("Box · Movies", addon.catalogs.single { it.id == "search.movie" }.name)
+        assertEquals(
+            listOf("10", "sorted.title:10", "sorted.released:10", "search.movie", "search.series"),
+            catalog.searchAddons.first().single().catalogs.map { it.id }
+        )
+        assertEquals(listOf("search.movie", "search.series"), addon.catalogs.filter { it.supportsExtra("search") }.map { it.id })
+        assertTrue(addon.catalogs.last().extra.single().isRequired)
+    }
+
+    @Test
+    fun untickedLibrariesGetNoRowButAreStillSearched() = runTest {
+        val provider = FakeServerProvider()
+        val (catalog, repository, connection) = catalog(provider)
+        repository.setLibrarySelected(connection.id, FakeServerProvider.MOVIE_LIBRARY.id, false)
+        repository.setLibrarySelected(connection.id, FakeServerProvider.SERIES_LIBRARY.id, false)
+
+        val addon = catalog.addons.first().single()
+        assertEquals(listOf("search.movie", "search.series"), addon.catalogs.map { it.id })
+        assertTrue(addon.catalogs.none { it.showInHome })
+        assertTrue(catalog.libraries().isEmpty())
+
+        catalog.page(connection, "search.movie", skip = 0, extra = mapOf("search" to "item"))
+        catalog.page(connection, "search.series", skip = 0, extra = mapOf("search" to "item"))
+        assertEquals(
+            listOf(
+                ServerMediaKind.MOVIE to listOf("10" to ServerMediaKind.MOVIE),
+                ServerMediaKind.SERIES to listOf("20" to ServerMediaKind.SERIES)
+            ),
+            provider.searches.toList()
+        )
+    }
+
+    @Test
+    fun aServerWithoutLibrariesOffersNoSearch() = runTest {
+        val (catalog, _, _) = catalog(libraries = emptyList())
+
+        assertTrue(catalog.addons.first().isEmpty())
+    }
+
+    @Test
+    fun mixedLibrariesServeBothSearches() = runTest {
+        val provider = FakeServerProvider()
+        val mixed = ServerLibrary("90", "Everything", ServerMediaKind.MIXED)
+        val (catalog, _, connection) = catalog(provider, libraries = listOf(mixed))
+
+        val addon = catalog.addons.first().single()
+        assertEquals(listOf("90", "search.movie", "search.series"), addon.catalogs.map { it.id })
+        assertEquals(listOf("search.movie", "search.series"), catalog.searchAddons.first().single().catalogs.map { it.id })
+        catalog.page(connection, "search.movie", skip = 0, extra = mapOf("search" to "item"))
+        assertEquals(listOf(ServerMediaKind.MOVIE to listOf("90" to ServerMediaKind.MOVIE)), provider.searches.toList())
     }
 
     @Test
@@ -203,16 +253,31 @@ class ServerCatalogTest {
     }
 
     @Test
-    fun searchesThroughTheLibraryRows() = runTest {
-        val (catalog, _, connection) = catalog()
+    fun searchesEachTypeOnce() = runTest {
+        val provider = FakeServerProvider()
+        val movies2 = ServerLibrary("11", "4K", ServerMediaKind.MOVIE)
+        val (catalog, _, connection) = catalog(
+            provider,
+            libraries = listOf(FakeServerProvider.MOVIE_LIBRARY, movies2, FakeServerProvider.SERIES_LIBRARY)
+        )
 
-        val search = catalog.page(connection, FakeServerProvider.MOVIE_LIBRARY.id, skip = 0, extra = mapOf("search" to "item"))
+        val search = catalog.page(connection, "search.series", skip = 0, extra = mapOf("search" to "item"))
         assertEquals(listOf(ServerItemRef(connection.id, "7").encode()), search.items.map { it.id })
         assertFalse(search.hasMore)
+        catalog.page(connection, "search.movie", skip = 0, extra = mapOf("search" to "item"))
+        assertEquals(
+            listOf(
+                ServerMediaKind.SERIES to listOf("20" to ServerMediaKind.SERIES),
+                ServerMediaKind.MOVIE to listOf("10" to ServerMediaKind.MOVIE, "11" to ServerMediaKind.MOVIE)
+            ),
+            provider.searches.toList()
+        )
+        assertTrue(catalog.page(connection, "search.movie", skip = 0).items.isEmpty())
+        assertEquals(2, provider.searches.size)
     }
 
-    private suspend fun ServerCatalog.search(connection: ServerConnection, word: String, library: ServerLibrary = FakeServerProvider.MOVIE_LIBRARY) =
-        page(connection, library.id, 0, mapOf("search" to word))
+    private suspend fun ServerCatalog.search(connection: ServerConnection, word: String, kind: ServerMediaKind = ServerMediaKind.MOVIE) =
+        page(connection, "search.${kind.contentType}", 0, mapOf("search" to word))
 
     private suspend fun FakeServerProvider.awaitSearches(count: Int) {
         withTimeout(5_000) { while (searchQueries.size < count) delay(5) }
@@ -270,14 +335,14 @@ class ServerCatalogTest {
     }
 
     @Test
-    fun eachLibrarySearchesAlongsideTheOthers() = runTest {
+    fun eachTypeSearchesAlongsideTheOther() = runTest {
         val provider = FakeServerProvider().apply { searchDelayMs = 300 }
         val (catalog, _, connection) = catalog(provider)
 
         withContext(Dispatchers.Default) {
             val movies = launch { catalog.search(connection, "toy") }
             provider.awaitSearches(1)
-            catalog.search(connection, "toy", FakeServerProvider.SERIES_LIBRARY)
+            catalog.search(connection, "toy", ServerMediaKind.SERIES)
             movies.join()
         }
 
@@ -306,7 +371,7 @@ class ServerCatalogTest {
 
         catalog.page(connection, FakeServerProvider.MOVIE_LIBRARY.id, skip = 0)
         catalog.page(connection, FakeServerProvider.MOVIE_LIBRARY.id, skip = 50)
-        catalog.page(connection, FakeServerProvider.MOVIE_LIBRARY.id, skip = 0, extra = mapOf("search" to "item"))
+        catalog.page(connection, "search.movie", skip = 0, extra = mapOf("search" to "item"))
 
         assertEquals(listOf(connection.id), announced)
         job.cancel()
@@ -381,6 +446,41 @@ class ServerCatalogTest {
         assertTrue(ServerItemRef.isServerId(back.id))
         assertNull(back.poster)
         assertEquals("Item 0", back.name)
+    }
+
+    @Test
+    fun homeRowsOnDemandOnlyLookUpTheTitlesAskedFor() = runTest {
+        val provider = FakeServerProvider().apply {
+            indexedIds["0"] = TrackingExternalIds(tmdb = 278)
+            indexedIds["1"] = TrackingExternalIds(tmdb = 550)
+        }
+        val metaRepository = FakeMetaRepository(mapOf("tmdb:278" to addonMeta("tmdb:278"), "tmdb:550" to addonMeta("tmdb:550")))
+        val (catalog, repository, connection) = catalog(provider, metaRepository = metaRepository)
+        repository.setCatalogMetadata(connection.id, true)
+
+        val row = withContext(ArtworkOnDemand) { catalog.page(connection, FakeServerProvider.MOVIE_LIBRARY.id, skip = 0) }
+        assertTrue(metaRepository.requested.isEmpty())
+        assertNull(row.items[0].poster)
+
+        catalog.requestArtwork(listOf(row.addonBaseUrl to row.items.take(1)))
+        assertEquals(listOf("tmdb:278"), metaRepository.requested)
+        val updated = catalog.withArtwork(row, "")
+        assertEquals("https://addon.example/tmdb:278/poster.jpg", updated.items[0].poster)
+        assertNull(updated.items[1].poster)
+    }
+
+    @Test
+    fun onDemandRequestsSkipServersWithoutCatalogMetadata() = runTest {
+        val provider = FakeServerProvider().apply { indexedIds["0"] = TrackingExternalIds(tmdb = 278) }
+        val metaRepository = FakeMetaRepository(mapOf("tmdb:278" to addonMeta("tmdb:278")))
+        val (catalog, repository, connection) = catalog(provider, metaRepository = metaRepository)
+        repository.setCatalogMetadata(connection.id, true)
+        val row = withContext(ArtworkOnDemand) { catalog.page(connection, FakeServerProvider.MOVIE_LIBRARY.id, skip = 0) }
+        repository.setCatalogMetadata(connection.id, false)
+
+        catalog.requestArtwork(listOf(row.addonBaseUrl to row.items, "https://addon.example" to row.items))
+
+        assertTrue(metaRepository.requested.isEmpty())
     }
 
     @Test
@@ -483,4 +583,22 @@ class ServerCatalogTest {
         resources = listOf(AddonResource(name = "meta", types = listOf("movie", "series"), idPrefixes = prefixes)),
         idPrefixes = prefixes
     )
+
+    @Test
+    fun aServerRowRemembersWhichItemEachCatalogIdCameFrom() = runTest {
+        val provider = FakeServerProvider().apply {
+            indexedIds["0"] = TrackingExternalIds(imdb = "tt0111161", tmdb = 278)
+        }
+        val (repository, connection) = fakeServerRepository(provider, libraries = listOf(FakeServerProvider.MOVIE_LIBRARY))
+        val origins = ServerOrigins.inMemory()
+        val catalog = ServerCatalog(repository, addonRepository, serverArtwork(FakeMetaRepository()), origins = origins)
+
+        catalog.page(connection, FakeServerProvider.MOVIE_LIBRARY.id, skip = 0)
+        assertEquals(null, origins.itemId(connection.id, "movie", listOf("tt0111161")))
+
+        repository.setCatalogMetadata(connection.id, true)
+        catalog.page(connection, FakeServerProvider.MOVIE_LIBRARY.id, skip = 0)
+        assertEquals("0", origins.itemId(connection.id, "movie", listOf("tt0111161")))
+        assertEquals("0", origins.itemId(connection.id, "movie", listOf("tmdb:278")))
+    }
 }

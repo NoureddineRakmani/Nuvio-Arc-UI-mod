@@ -13,6 +13,8 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.extractor.Ac3Util
 import com.nuvio.tv.core.player.AudioPassthroughPolicy
+import com.nuvio.tv.core.player.dvmkv.DtsStreamType
+import com.nuvio.tv.ui.screens.player.iec.HbrPayload
 import com.nuvio.tv.ui.screens.player.iec.IecPassthroughAudioSink
 import java.nio.ByteBuffer
 
@@ -112,6 +114,22 @@ internal class PlaybackSpeedAwareAudioSink(
 
     fun isBluetoothForcePcm(): Boolean = bluetoothForcePcm
 
+    @Volatile
+    private var ac3TranscodeMimes: Set<String> = emptySet()
+
+    fun setAc3TranscodeMimes(mimeTypes: Set<String>) {
+        ac3TranscodeMimes = mimeTypes
+    }
+
+    /** Surround AAC goes to the FFmpeg renderer, which sends it on as Dolby Digital 5.1. */
+    fun isSurroundAacTranscodedToAc3(format: Format): Boolean =
+        format.sampleMimeType == MimeTypes.AUDIO_AAC &&
+            format.channelCount > 2 &&
+            format.cryptoType == C.CRYPTO_TYPE_NONE &&
+            format.initializationData.isNotEmpty() &&
+            format.codecs?.contains("mp4a.40.42") != true &&
+            MimeTypes.AUDIO_AAC in ac3TranscodeMimes
+
     fun setPassthroughPolicy(policy: AudioPassthroughPolicy): Boolean {
         if (policy == passthroughPolicy) return false
         passthroughPolicy = policy
@@ -119,6 +137,10 @@ internal class PlaybackSpeedAwareAudioSink(
     }
 
     fun isIecHbrActive(): Boolean = iecSink?.isIecActive == true
+
+    fun iecOpenPending(): Boolean = iecSink?.iecOpenPending() == true
+
+    fun iecHbrPayload(): HbrPayload? = iecSink?.iecPayload()
 
     fun iecInvolved(): Boolean = iecSink?.iecInvolved == true
 
@@ -128,7 +150,20 @@ internal class PlaybackSpeedAwareAudioSink(
 
     fun audioClockJitter(): AudioClockJitter? = monitor.audioClockJitter()
 
+    fun lastAudioPositionMs(): Long? = monitor.lastAudioPositionMs()
+
     fun nativeAudioTrackUnderrunCount(): Int? = monitor.nativeAudioTrackUnderrunCount()
+
+    fun iecFillerWhilePlaying(): Long? = monitor.iecFillerWhilePlaying()
+
+    /** Underruns of Arc's own high-bitrate output, which the player's own counter never sees; null on any other path. */
+    fun iecUnderruns(): Int? = if (monitor.iecActive()) monitor.nativeAudioTrackUnderrunCount() else null
+
+    fun takeIecQueueLowMs(): Int? = monitor.takeIecQueueLowMs()
+
+    fun iecClockSteadied(): Boolean = monitor.iecClockSteadied()
+
+    fun iecClockReading(): com.nuvio.tv.ui.screens.player.iec.IecClockReading? = monitor.iecClockReading()
 
     fun sampleAudioRoute(): AudioRouteSnapshot? = monitor.sampleAudioRoute()
 
@@ -308,7 +343,8 @@ internal class PlaybackSpeedAwareAudioSink(
     }
 
     fun isPolicyDeniedPassthrough(format: Format): Boolean {
-        return passthroughPolicy.deniesPassthrough(format.sampleMimeType)
+        return passthroughPolicy.deniesPassthrough(format.sampleMimeType) ||
+            (passthroughPolicy.softwareDecodersAvailable && DtsStreamType.of(format) == DtsStreamType.EXPRESS)
     }
 
     private fun markPcmFallbackIfNeeded(format: Format?, speed: Float): Boolean {
@@ -369,6 +405,7 @@ internal class PlaybackSpeedAwareAudioSink(
 
     private fun noteIecFallbackIfFlipped(iecWasActive: Boolean) {
         if (iecWasActive && iecSink?.isIecActive == false) {
+            com.nuvio.tv.core.report.PlaybackRecorder.event(com.nuvio.tv.core.report.RecorderEvent.AUDIO_PATH, "iec_stopped_to_pcm")
             passthroughPacer.setIecPacked(false)
             armForwardAnchor(armedBy = "fallback", forceResync = true)
         }

@@ -35,6 +35,7 @@ import com.nuvio.tv.core.tracking.TrackingRefreshIntent
 import com.nuvio.tv.core.tracking.buildTrackingMediaReference
 import com.nuvio.tv.core.tracking.trackingMediaKind
 import com.nuvio.tv.core.tracking.effectiveWatchProgressSource
+import com.nuvio.tv.core.tracking.localCompletionThresholdFor
 import com.nuvio.tv.core.tracking.providerId
 import com.nuvio.tv.domain.repository.MetaRepository
 import com.nuvio.tv.domain.repository.WatchProgressRepository
@@ -63,6 +64,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -156,9 +158,11 @@ class WatchProgressRepositoryImpl @Inject constructor(
     private val trackingHistoryWriters: TrackingHistoryWriterRegistry,
     private val mutationStore: WatchStateMutationStore,
     private val serverWatched: ServerWatched,
+    private val addonEventDispatcher: AddonEventDispatcher,
 ) : WatchProgressRepository {
     companion object {
         private const val TAG = "WatchProgressRepo"
+        private const val METADATA_MAX_ATTEMPTS = 3
     }
 
     private data class EpisodeMetadata(
@@ -204,7 +208,8 @@ class WatchProgressRepositoryImpl @Inject constructor(
         val scope = CoroutineScope(job + Dispatchers.IO)
         val metadata = MutableStateFlow<Map<ProgressMetadataKey, ContentMetadata>>(emptyMap())
         private val lock = Any()
-        private val attempts = mutableSetOf<HydrationWorkKey>()
+        private val attempts = mutableMapOf<HydrationWorkKey, MetadataAttempt>()
+        private val finished = mutableSetOf<HydrationWorkKey>()
         private val jobs = mutableMapOf<HydrationWorkKey, Job>()
         private var visible = emptySet<HydrationWorkKey>()
         private val localAdmission = Semaphore(1)
@@ -231,13 +236,19 @@ class WatchProgressRepositoryImpl @Inject constructor(
             synchronized(lock) {
                 visible = keys
                 jobs.keys.filter { it !in keys }.forEach { key -> jobs.remove(key)?.cancel() }
-                attempts.retainAll(keys)
+                attempts.keys.retainAll(keys)
+                finished.retainAll(keys)
                 metadata.update { old -> old.filterKeys { it in contentKeys } }
                 for (progress in candidates) {
                     val key = hydrationKey(progress, provider)
                     val missing = if (provider != null) progress.poster == null || progress.backdrop == null ||
                         progress.episodeTitle == null else progress.poster == null && progress.backdrop == null
-                    if (!missing || progress.contentId.isBlank() || !attempts.add(key)) continue
+                    if (!missing || progress.contentId.isBlank() || key in finished || key in jobs) continue
+                    val now = metadataClock()
+                    val attempt = attempts[key]
+                    if (attempt != null && (attempt.count >= METADATA_MAX_ATTEMPTS ||
+                            now - attempt.lastAttemptEpochMs < metadataRetryWindowMs * attempt.count)) continue
+                    attempts[key] = MetadataAttempt((attempt?.count ?: 0) + 1, now)
                     val operation = scope.launch(start = CoroutineStart.LAZY) {
                         try {
                             val operationContext = currentCoroutineContext()
@@ -246,9 +257,14 @@ class WatchProgressRepositoryImpl @Inject constructor(
                                 if (!admitted()) return@launch
                                 val result = fetchContentMetadata(progress.contentId, progress.contentType, admitted)
                                     ?: return@launch
-                                if (admitted()) metadata.update { it + (key.metadata to result) }
+                                if (admitted()) {
+                                    metadata.update { it + (key.metadata to result) }
+                                    synchronized(lock) { finished.add(key) }
+                                }
                             } else localAdmission.withPermit {
-                                if (admitted()) hydrateProgressArtwork(progress, identity.profileId, admitted)
+                                if (admitted() && hydrateProgressArtwork(progress, identity.profileId, admitted)) {
+                                    synchronized(lock) { finished.add(key) }
+                                }
                             }
                         } catch (error: Exception) {
                             if (error is CancellationException) throw error
@@ -263,9 +279,15 @@ class WatchProgressRepositoryImpl @Inject constructor(
         }
     }
 
+    private data class MetadataAttempt(val count: Int, val lastAttemptEpochMs: Long)
+    internal var metadataRetryWindowMs = 2_000L
+    internal var metadataClock: () -> Long = System::currentTimeMillis
+
     private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncJobs = mutableMapOf<Int, Job>()
     private val syncJobsLock = Any()
+    private val trackerHistoryLock = Any()
+    private var lastTrackerHistoryWrite: Job? = null
     private val remoteProgressWriteDeduplicator = RemoteProgressWriteDeduplicator()
     var isSyncingFromRemote = false
     var hasCompletedInitialPull = false
@@ -275,8 +297,9 @@ class WatchProgressRepositoryImpl @Inject constructor(
         replay = 1,
         extraBufferCapacity = 16
     )
-    private val optimisticWatchedMovieAdditions = MutableStateFlow<Set<String>>(emptySet())
-    private val optimisticWatchedMovieRemovals = MutableStateFlow<Set<String>>(emptySet())
+    // Optimistic watched-movie toggles, keyed by the profile that made them.
+    private val optimisticWatchedMovieAdditions = MutableStateFlow<Map<Int, Set<String>>>(emptyMap())
+    private val optimisticWatchedMovieRemovals = MutableStateFlow<Map<Int, Set<String>>>(emptyMap())
     private val metadataHydrationLimit = 30
 
     private fun triggerRemoteSync(profileId: Int) {
@@ -442,7 +465,32 @@ class WatchProgressRepositoryImpl @Inject constructor(
                 activeProgressProviderId = provider?.providerId
             }
         }
+        syncScope.launch { acknowledgeReportedProviderMarks() }
     }
+
+    /**
+     * Ends a pending provider mark once the active provider reports the item as watched. From then
+     * on the provider's data decides, so an unmark made through it elsewhere shows up here.
+     */
+    private suspend fun acknowledgeReportedProviderMarks() {
+        activeProgressProviderState
+            .flatMapLatest { provider -> provider?.let(::pendingMarksReportedBy) ?: emptyFlow() }
+            .collect { (profileId, reported) ->
+                runCatching { watchedItemsPreferences.acknowledgePendingProviderMarks(reported, profileId) }
+                    .onFailure { error -> Log.w(TAG, "Failed to acknowledge provider-reported marks", error) }
+            }
+    }
+
+    /** The active profile's pending provider marks that [provider] now reports as watched. */
+    private fun pendingMarksReportedBy(provider: TrackingProgressProvider): Flow<Pair<Int, Set<String>>> =
+        profileManager.activeProfileId.flatMapLatest { profileId ->
+            combine(
+                provider.reportedWatchedMovieIds,
+                watchedItemsPreferences.observePendingProviderMarks(profileId)
+            ) { reported, pending ->
+                profileId to pending.filterTo(linkedSetOf()) { contentId -> contentId in reported }
+            }
+        }
 
     private fun activeProgressProviderFlow(): Flow<TrackingProgressProvider?> = activeProgressProviderState
 
@@ -498,7 +546,12 @@ class WatchProgressRepositoryImpl @Inject constructor(
     override val watchedItems: Flow<List<WatchedItem>>
         get() = activeProgressProviderFlow().flatMapLatest { provider ->
             provider?.watchedItems ?: watchedItemsPreferences.allItems
-        }.distinctUntilChanged()
+        }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    override val tasteHistory: Flow<List<WatchedItem>>
+        get() = activeProgressProviderFlow().flatMapLatest { provider ->
+            provider?.tasteHistory ?: watchedItemsPreferences.allItems
+        }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
     override fun getProgress(contentId: String): Flow<WatchProgress?> {
         return profileManager.activeProfileId.flatMapLatest { profileId ->
@@ -680,7 +733,11 @@ class WatchProgressRepositoryImpl @Inject constructor(
         val baseFlow = activeProgressProviderFlow()
             .flatMapLatest { provider ->
                 if (provider != null) {
-                    provider.watchedMovieIds
+                    // Single items marked here stay watched until the provider reports them.
+                    combine(
+                        provider.watchedMovieIds,
+                        watchedItemsPreferences.pendingProviderMarks
+                    ) { providerIds, pendingMarks -> providerIds + pendingMarks }
                 } else {
                     combine(
                         watchProgressPreferences.allProgress,
@@ -707,29 +764,37 @@ class WatchProgressRepositoryImpl @Inject constructor(
             }
         return combine(
             baseFlow,
+            profileManager.activeProfileId,
             optimisticWatchedMovieAdditions,
             optimisticWatchedMovieRemovals
-        ) { base, additions, removals ->
-            (base + additions) - removals
+        ) { base, profileId, additions, removals ->
+            (base + additions[profileId].orEmpty()) - removals[profileId].orEmpty()
         }.distinctUntilChanged()
     }
 
     override fun applyOptimisticWatchedMovie(ids: Set<String>, add: Boolean) {
+        val profileId = profileManager.activeProfileId.value
         if (add) {
-            optimisticWatchedMovieAdditions.update { it + ids }
-            optimisticWatchedMovieRemovals.update { it - ids }
+            optimisticWatchedMovieAdditions.update { it.plusIds(profileId, ids) }
+            optimisticWatchedMovieRemovals.update { it.minusIds(profileId, ids) }
         } else {
-            optimisticWatchedMovieRemovals.update { it + ids }
-            optimisticWatchedMovieAdditions.update { it - ids }
+            optimisticWatchedMovieRemovals.update { it.plusIds(profileId, ids) }
+            optimisticWatchedMovieAdditions.update { it.minusIds(profileId, ids) }
         }
     }
 
     override fun revertOptimisticWatchedMovie(ids: Set<String>, add: Boolean) {
-        if (add) {
-            optimisticWatchedMovieAdditions.update { it - ids }
-        } else {
-            optimisticWatchedMovieRemovals.update { it - ids }
-        }
+        // The active profile may have changed since the toggle, so revert it wherever it is.
+        val target = if (add) optimisticWatchedMovieAdditions else optimisticWatchedMovieRemovals
+        target.update { byProfile -> byProfile.keys.fold(byProfile) { acc, profileId -> acc.minusIds(profileId, ids) } }
+    }
+
+    private fun Map<Int, Set<String>>.plusIds(profileId: Int, ids: Set<String>): Map<Int, Set<String>> =
+        this + (profileId to (this[profileId].orEmpty() + ids))
+
+    private fun Map<Int, Set<String>>.minusIds(profileId: Int, ids: Set<String>): Map<Int, Set<String>> {
+        val remaining = this[profileId].orEmpty() - ids
+        return if (remaining.isEmpty()) this - profileId else this + (profileId to remaining)
     }
 
     override suspend fun getWatchedShowEpisodes(): Map<String, Set<Pair<Int, Int>>> {
@@ -788,7 +853,11 @@ class WatchProgressRepositoryImpl @Inject constructor(
                     }
                 }
 
-                provider.isWatched(contentId, videoId, season, episode)
+                val providerWatched = provider.isWatched(contentId, videoId, season, episode)
+                if (season != null || episode != null) return@flatMapLatest providerWatched
+                combine(providerWatched, watchedItemsPreferences.pendingProviderMarks) { watched, pendingMarks ->
+                    watched || contentId in pendingMarks || (videoId != null && videoId in pendingMarks)
+                }
             }
     }
 
@@ -870,9 +939,7 @@ class WatchProgressRepositoryImpl @Inject constructor(
         }
         if (syncRemote) {
             if (profileManager.activeProfileId.value == profileId) {
-                activeProgressProvider()?.let { provider ->
-                    progressList.forEach { progress -> provider.applyOptimisticProgress(progress, quiet = false) }
-                }
+                activeProgressProvider()?.applyOptimisticProgressBatch(progressList, quiet = false)
             }
         }
         watchProgressPreferences.saveProgressBatch(progressList, profileId = profileId)
@@ -920,7 +987,54 @@ class WatchProgressRepositoryImpl @Inject constructor(
         triggerRemoteSync(profileId = profileId)
     }
 
-    override suspend fun removeFromHistory(contentId: String, videoId: String?, season: Int?, episode: Int?) {
+    override suspend fun removeFromHistory(
+        contentId: String,
+        videoId: String?,
+        season: Int?,
+        episode: Int?,
+        wholeSeries: Boolean
+    ) {
+        if (!addonEventDispatcher.hasEnabledAddonFor(ADDON_LIBRARY_RESOURCE)) {
+            removeFromHistoryInternal(contentId, videoId, season, episode, wholeSeries)
+            return
+        }
+        val isEpisode = season != null || episode != null
+        val wasWatched = runCatching { isWatched(contentId, videoId, season, episode).first() }.getOrDefault(true)
+        val type = resolveAddonContentType(contentId, isEpisode)
+        removeFromHistoryInternal(contentId, videoId, season, episode, wholeSeries)
+        if (!wasWatched) return
+        if (!isEpisode) {
+            addonEventDispatcher.library(type, contentId, AddonLibraryAction.UNWATCHED)
+        } else {
+            addonEventDispatcher.libraryVideos(
+                type = type,
+                id = contentId,
+                action = AddonLibraryAction.UNWATCHED,
+                videoIds = listOf(addonEpisodeVideoId(contentId, videoId, season, episode))
+            )
+        }
+    }
+
+    private fun addonEpisodeVideoId(contentId: String, videoId: String?, season: Int?, episode: Int?): String =
+        videoId?.takeIf { it.isNotBlank() && it != contentId } ?: "$contentId:${season ?: 0}:${episode ?: 0}"
+
+    private suspend fun resolveAddonContentType(contentId: String, isEpisode: Boolean): String {
+        val profileId = profileManager.activeProfileId.value
+        val knownType = runCatching {
+            watchedItemsPreferences.getAllItems(profileId).firstOrNull { it.contentId == contentId }?.contentType
+                ?: watchProgressPreferences.getAllRawEntries(profileId).values
+                    .firstOrNull { it.contentId == contentId }?.contentType
+        }.getOrNull()
+        return knownType?.takeIf { it.isNotBlank() } ?: if (isEpisode) "series" else "movie"
+    }
+
+    private suspend fun removeFromHistoryInternal(
+        contentId: String,
+        videoId: String?,
+        season: Int?,
+        episode: Int?,
+        wholeSeries: Boolean
+    ) {
         val profileId = profileManager.activeProfileId.value
         val watchedGeneration = watchedItemsPreferences.captureGeneration(profileId)
         val remoteDeleteKeys = resolveRemoteDeleteKeys(contentId, season, episode, profileId = profileId)
@@ -937,7 +1051,7 @@ class WatchProgressRepositoryImpl @Inject constructor(
         connectedProgressProviders().forEach { provider ->
             provider.applyOptimisticRemoval(contentId, season, episode)
         }
-        broadcastHistoryRemoval(profileId, listOf(media))
+        if (!wholeSeries) broadcastHistoryRemoval(profileId, listOf(media))
         syncServerWatched(
             listOf(ServerWatchMark(contentId, if (season != null || episode != null) "series" else "movie", videoId, season, episode)),
             played = false,
@@ -967,6 +1081,31 @@ class WatchProgressRepositoryImpl @Inject constructor(
         episodes: List<Triple<Int, Int, String?>>
     ) {
         if (episodes.isEmpty()) return
+        if (!addonEventDispatcher.hasEnabledAddonFor(ADDON_LIBRARY_RESOURCE)) {
+            removeFromHistoryBatchInternal(contentId, videoId, episodes)
+            return
+        }
+        val watchedEpisodes = runCatching { getWatchedShowEpisodes()[contentId] }.getOrNull()
+        val type = resolveAddonContentType(contentId, isEpisode = true)
+        removeFromHistoryBatchInternal(contentId, videoId, episodes)
+        val changedEpisodes = episodes.filter { (season, episode, _) ->
+            watchedEpisodes?.contains(season to episode) ?: true
+        }
+        addonEventDispatcher.libraryVideos(
+            type = type,
+            id = contentId,
+            action = AddonLibraryAction.UNWATCHED,
+            videoIds = changedEpisodes.map { (season, episode, episodeVideoId) ->
+                addonEpisodeVideoId(contentId, episodeVideoId, season, episode)
+            }
+        )
+    }
+
+    private suspend fun removeFromHistoryBatchInternal(
+        contentId: String,
+        videoId: String?,
+        episodes: List<Triple<Int, Int, String?>>
+    ) {
         val profileId = profileManager.activeProfileId.value
         val watchedGeneration = watchedItemsPreferences.captureGeneration(profileId)
         val episodePairs = episodes.map { (season, episode, _) -> season to episode }
@@ -981,9 +1120,7 @@ class WatchProgressRepositoryImpl @Inject constructor(
         watchProgressPreferences.removeProgressBatch(contentId, episodePairs, profileId)
         watchedItemsPreferences.unmarkAsWatchedBatch(contentId, episodePairs, profileId = profileId, generation = watchedGeneration)
         connectedProgressProviders().forEach { provider ->
-            episodes.forEach { (season, episode, _) ->
-                provider.applyOptimisticRemoval(contentId, season, episode)
-            }
+            provider.applyOptimisticRemovalBatch(contentId, episodePairs)
         }
         val media = episodes.map { (season, episode, epVideoId) ->
             buildTrackingMediaReference(
@@ -1024,6 +1161,39 @@ class WatchProgressRepositoryImpl @Inject constructor(
         profileId: Int,
         broadcastTrackingHistory: Boolean
     ) {
+        val emitsAddonEvent = broadcastTrackingHistory &&
+            addonEventDispatcher.hasEnabledAddonFor(ADDON_LIBRARY_RESOURCE)
+        val wasWatched = emitsAddonEvent && runCatching {
+            isWatched(progress.contentId, progress.videoId, progress.season, progress.episode).first()
+        }.getOrDefault(false)
+        markAsCompletedInternal(progress, profileId, broadcastTrackingHistory)
+        if (emitsAddonEvent && !wasWatched) {
+            emitAddonWatchedEvents(listOf(progress))
+        }
+    }
+
+    private fun emitAddonWatchedEvents(progressList: List<WatchProgress>) {
+        progressList.groupBy { it.contentType to it.contentId }.forEach { (key, items) ->
+            val (type, contentId) = key
+            val episodes = items.filter { it.season != null || it.episode != null }
+            if (episodes.size < items.size) {
+                addonEventDispatcher.library(type, contentId, AddonLibraryAction.WATCHED)
+            } else {
+                addonEventDispatcher.libraryVideos(
+                    type = type,
+                    id = contentId,
+                    action = AddonLibraryAction.WATCHED,
+                    videoIds = episodes.map { addonEpisodeVideoId(contentId, it.videoId, it.season, it.episode) }
+                )
+            }
+        }
+    }
+
+    private suspend fun markAsCompletedInternal(
+        progress: WatchProgress,
+        profileId: Int,
+        broadcastTrackingHistory: Boolean
+    ) {
         val watchedGeneration = watchedItemsPreferences.captureGeneration(profileId)
         if (progress.contentType.equals("series", ignoreCase = true) ||
             progress.contentType.equals("tv", ignoreCase = true)) {
@@ -1049,7 +1219,16 @@ class WatchProgressRepositoryImpl @Inject constructor(
         }
         watchProgressPreferences.saveProgress(completed, profileId = profileId)
         val watchedItem = completed.toWatchedItem(watchedAt = now)
-        watchedItemsPreferences.markAsWatched(watchedItem, profileId = profileId, generation = watchedGeneration)
+        // With a tracking provider as the source, only its data decides what shows as watched, and it
+        // may never report a single item such as an add-on's YouTube video, so keep the mark pending.
+        val pendingProviderMark = watchedItem.season == null && watchedItem.episode == null &&
+            profileManager.activeProfileId.value == profileId && activeProgressProvider() != null
+        watchedItemsPreferences.markAsWatched(
+            watchedItem,
+            profileId = profileId,
+            generation = watchedGeneration,
+            pendingProviderMark = pendingProviderMark
+        )
         mutationStore.queueWatchedUpserts(listOf(watchedItem), profileId)
         if (broadcastTrackingHistory) {
             broadcastHistoryAdd(profileId, listOf(completed.toTrackingHistoryItem(now)))
@@ -1061,6 +1240,25 @@ class WatchProgressRepositoryImpl @Inject constructor(
 
     override suspend fun markAsCompletedBatch(progressList: List<WatchProgress>) {
         if (progressList.isEmpty()) return
+        if (!addonEventDispatcher.hasEnabledAddonFor(ADDON_LIBRARY_RESOURCE)) {
+            markAsCompletedBatchInternal(progressList)
+            return
+        }
+        val watchedEpisodes = runCatching { getWatchedShowEpisodes() }.getOrDefault(emptyMap())
+        val changedProgress = progressList.filterNot { progress ->
+            val season = progress.season
+            val episode = progress.episode
+            if (season != null && episode != null) {
+                watchedEpisodes[progress.contentId]?.contains(season to episode) == true
+            } else {
+                runCatching { isWatched(progress.contentId, progress.videoId, null, null).first() }.getOrDefault(false)
+            }
+        }
+        markAsCompletedBatchInternal(progressList)
+        emitAddonWatchedEvents(changedProgress)
+    }
+
+    private suspend fun markAsCompletedBatchInternal(progressList: List<WatchProgress>) {
         val profileId = profileManager.activeProfileId.value
         val watchedGeneration = watchedItemsPreferences.captureGeneration(profileId)
         val firstProgress = progressList.first()
@@ -1086,10 +1284,8 @@ class WatchProgressRepositoryImpl @Inject constructor(
         mutationStore.queueProgressUpserts(completedList.associateBy(::progressKey), profileId)
         if (profileManager.activeProfileId.value == profileId) {
             activeProgressProvider()?.let { provider ->
-                completedList.forEach { progress ->
-                    optimisticContinueWatchingUpdates.tryEmit(progress)
-                    provider.applyOptimisticProgress(progress, quiet = false)
-                }
+                completedList.forEach { progress -> optimisticContinueWatchingUpdates.tryEmit(progress) }
+                provider.applyOptimisticProgressBatch(completedList, quiet = false)
             }
         }
         watchProgressPreferences.saveProgressBatch(completedList, profileId = profileId)
@@ -1149,7 +1345,9 @@ class WatchProgressRepositoryImpl @Inject constructor(
 
     private suspend fun connectedHistoryWriters(): List<TrackingHistoryWriter> {
         val connectedIds = connectedProgressProviders().mapTo(mutableSetOf()) { it.providerId }
-        return trackingHistoryWriters.writers().filter { writer -> writer.providerId in connectedIds }
+        return trackingHistoryWriters.writers().filter { writer ->
+            writer.providerId in connectedIds || writer.isConnected?.first() == true
+        }
     }
 
     /** Server titles go to trackers under their IMDb, TMDB or TVDB id; one without any is left out. */
@@ -1187,7 +1385,32 @@ class WatchProgressRepositoryImpl @Inject constructor(
             ?.let { TrackingExternalIds(imdb = it) }
             ?: serverWatched.trackerIds(catalog.contentId)
 
-    private suspend fun broadcastHistoryAdd(
+    /** Tracker writes run after the local change, one after another, so a slow tracker never holds up the mark. */
+    private fun enqueueTrackerHistoryWrite(write: suspend () -> Unit) {
+        synchronized(trackerHistoryLock) {
+            val previous = lastTrackerHistoryWrite
+            lastTrackerHistoryWrite = syncScope.launch {
+                previous?.join()
+                write()
+            }
+        }
+    }
+
+    internal suspend fun awaitTrackerHistoryWrites() {
+        synchronized(trackerHistoryLock) { lastTrackerHistoryWrite }?.join()
+    }
+
+    private fun broadcastHistoryAdd(profileId: Int, items: Collection<TrackingHistoryItem>) {
+        if (items.isEmpty()) return
+        enqueueTrackerHistoryWrite { writeHistoryAdd(profileId, items) }
+    }
+
+    private fun broadcastHistoryRemoval(profileId: Int, items: Collection<TrackingMediaReference>) {
+        if (items.isEmpty()) return
+        enqueueTrackerHistoryWrite { writeHistoryRemoval(profileId, items) }
+    }
+
+    private suspend fun writeHistoryAdd(
         profileId: Int,
         items: Collection<TrackingHistoryItem>
     ) {
@@ -1210,7 +1433,7 @@ class WatchProgressRepositoryImpl @Inject constructor(
         }
     }
 
-    private suspend fun broadcastHistoryRemoval(
+    private suspend fun writeHistoryRemoval(
         profileId: Int,
         items: Collection<TrackingMediaReference>
     ) {
@@ -1256,10 +1479,33 @@ class WatchProgressRepositoryImpl @Inject constructor(
     override fun hasActiveTrackingProgressProvider(): Boolean =
         activeProgressProviderId != null
 
+    /*
+     * Only the active source has a say: with the app's own progress as the source the local bar stays
+     * the one this device decides by, whatever the connected trackers count. A source that cannot
+     * name its bar leaves the local one in place rather than failing the progress save.
+     */
+    override suspend fun sourceCompletionThreshold(contentEndPercent: Double?): Float? {
+        val provider = activeProgressProvider() ?: return null
+        val sourcePercent = try {
+            provider.completionThresholdPercent(contentEndPercent)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            Log.w(TAG, "${provider.providerId.storageId} completion threshold unavailable", error)
+            null
+        }
+        return localCompletionThresholdFor(sourcePercent)
+    }
+
     override fun activeProviderOwnsCompletedHistoryProjection(): Boolean =
         activeProgressProviderId
             ?.let(trackingProgressProviders::provider)
             ?.ownsCompletedHistoryProjection == true
+
+    override fun activeProviderLoadedEpisodeProgress(contentId: String): Map<Pair<Int, Int>, WatchProgress>? =
+        activeProgressProviderId
+            ?.let(trackingProgressProviders::provider)
+            ?.loadedEpisodeProgress(contentId)
 
     override fun activeProviderContinueWatchingCutoffEpochMs(
         daysCap: Int,
@@ -1291,22 +1537,22 @@ class WatchProgressRepositoryImpl @Inject constructor(
         progress: WatchProgress,
         profileId: Int,
         isCurrent: () -> Boolean
-    ) {
-        if (!isCurrent()) return
+    ): Boolean {
+        if (!isCurrent()) return false
         val storage = watchProgressPreferences.captureArtworkStorage(profileId)
-        val metadata = fetchContentMetadata(progress.contentId, progress.contentType, isCurrent) ?: return
+        val metadata = fetchContentMetadata(progress.contentId, progress.contentType, isCurrent) ?: return false
         currentCoroutineContext().ensureActive()
-        if (!isCurrent()) return
+        if (!isCurrent()) return false
         val episode = if (progress.season != null && progress.episode != null)
             metadata.episodes[progress.season to progress.episode] else null
         val duration = episode?.runtimeMs?.takeIf { it > 0 } ?: metadata.runtimeMs
         var backdrop = metadata.backdrop
         var poster = metadata.poster
         if (backdrop == null && poster == null) {
-            if (!isCurrent()) return
+            if (!isCurrent()) return false
             val images = tmdbService.fetchImdbImages(progress.contentId, progress.contentType)
             currentCoroutineContext().ensureActive()
-            if (!isCurrent()) return
+            if (!isCurrent()) return false
             backdrop = images?.backdropUrl
             poster = images?.posterUrl
         }
@@ -1317,6 +1563,7 @@ class WatchProgressRepositoryImpl @Inject constructor(
                     episodeTitle = episode?.title), storage, isCurrent
             )
         }
+        return true
     }
 
     private fun parseRuntimeToMs(raw: String?): Long {

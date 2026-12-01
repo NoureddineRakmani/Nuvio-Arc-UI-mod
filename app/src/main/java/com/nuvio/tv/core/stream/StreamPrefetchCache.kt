@@ -6,6 +6,7 @@ import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.core.player.PrefetchedSelection
 import com.nuvio.tv.domain.model.AddonStreams
 import com.nuvio.tv.domain.repository.StreamRepository
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -13,25 +14,33 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Per-profile, opt-in source listing cache. Provider resolution and media access are playback-only.
- * One cancellable search runs at a time; two completed metadata entries live for at most five minutes.
+ * One cancellable search runs at a time; four completed metadata entries live for at most five minutes.
  * Explicit Play reuses metadata where possible and falls back to its normal repository search.
  */
 object StreamPrefetchCache {
 
     private const val TAG = "StreamPrefetch"
     private const val TTL_MS = 5L * 60L * 1000L
-    private const val MAX_ENTRIES = 2
+    private const val MAX_ENTRIES = 4
     private const val JOIN_TIMEOUT_MS = 20_000L
+    private const val EMPTY_CAP_WAIT_MS = 20_000L
+    private const val EMPTY_CAP_POLL_MS = 100L
+    /** The player takes over a completed list only this fresh; an older one is loaded again. */
+    const val PLAYER_REUSE_MS = 3L * 60L * 1000L
 
     /** Outlives any ViewModel: the details screen may be gone before this finishes. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -296,6 +305,28 @@ object StreamPrefetchCache {
         Log.i(TAG, "PREFETCH start source=$source key=$key")
     }
 
+    /**
+     * Runs [collect] until [capMs]; with no streams by then it keeps going until the first arrive, up to
+     * [emptyWaitMs] from the start, so a slow source still gets a pick. True when the search was cut short.
+     */
+    internal suspend fun collectCapped(
+        capMs: Long,
+        emptyWaitMs: Long,
+        hasStreams: () -> Boolean,
+        collect: suspend () -> Unit
+    ): Boolean = coroutineScope {
+        val collecting = launch { collect() }
+        val finished = withTimeoutOrNull(capMs) { collecting.join() } != null
+        if (!finished) {
+            withTimeoutOrNull((emptyWaitMs - capMs).coerceAtLeast(0L)) {
+                while (collecting.isActive && !hasStreams()) delay(EMPTY_CAP_POLL_MS)
+            }
+        }
+        val cut = collecting.isActive
+        if (cut) collecting.cancel()
+        cut
+    }
+
     private data class CollectFinalResult(
         val streams: List<AddonStreams>,
         val capHit: Boolean
@@ -309,7 +340,7 @@ object StreamPrefetchCache {
         episode: Int?,
         capMs: Long?
     ): CollectFinalResult {
-        var last: List<AddonStreams> = emptyList()
+        val last = AtomicReference<List<AddonStreams>>(emptyList())
         var capHit = false
         // Each Success emission from the repository carries the FULL accumulated
         // pool, so `last` after the collect (or after the cap cancels it) always
@@ -318,15 +349,13 @@ object StreamPrefetchCache {
         // remains partial: explicit Play can collect the normal complete search.
         val collectBlock: suspend () -> Unit = {
             repository.getStreamsForPrefetch(type, videoId, season, episode).collect { result ->
-                if (result is NetworkResult.Success) last = result.data
+                if (result is NetworkResult.Success) last.set(result.data)
             }
         }
         try {
             if (capMs != null) {
-                if (withTimeoutOrNull(capMs) { collectBlock() } == null) {
-                    capHit = true
-                    Log.i(TAG, "PREFETCH cap-hit ms=$capMs groups=${last.size}")
-                }
+                capHit = collectCapped(capMs, EMPTY_CAP_WAIT_MS, { last.get().any { it.streams.isNotEmpty() } }, collectBlock)
+                if (capHit) Log.i(TAG, "PREFETCH cap-hit ms=$capMs groups=${last.get().size}")
             } else {
                 collectBlock()
             }
@@ -336,8 +365,8 @@ object StreamPrefetchCache {
             Log.w(TAG, "PREFETCH failed: ${e.message}")
             return CollectFinalResult(emptyList(), false)
         }
-        Log.i(TAG, "PREFETCH done groups=${last.size}")
-        return CollectFinalResult(last, capHit)
+        Log.i(TAG, "PREFETCH done groups=${last.get().size}")
+        return CollectFinalResult(last.get(), capHit)
     }
 
     /**
@@ -385,6 +414,29 @@ object StreamPrefetchCache {
     }
 
     /**
+     * Whether a completed list may stand in for the player's own load: complete (not cut short by the cap), at most
+     * [maxAgeMs] old and of the profile now in use.
+     */
+    fun reusableForPlayer(ageMs: Long, capHit: Boolean, sameProfile: Boolean, maxAgeMs: Long = PLAYER_REUSE_MS): Boolean =
+        sameProfile && !capHit && ageMs in 0..maxAgeMs
+
+    /**
+     * The completed list the stream screen just showed for this target (same profile, title, season and episode),
+     * for the player's own source list instead of searching every source again; null when there is none fit to
+     * reuse ([reusableForPlayer]): the player then loads it as usual.
+     */
+    fun completedForPlayer(type: String, videoId: String, season: Int?, episode: Int?): List<AddonStreams>? {
+        if (type.isBlank() || videoId.isBlank()) return null
+        val key = keyOf(type, videoId, season, episode)
+        synchronized(lock) {
+            val entry = completed[key] ?: return null
+            val age = SystemClock.elapsedRealtime() - entry.atMs
+            if (!reusableForPlayer(age, entry.capHit, policyProfile == currentProfile() && currentProfile() != null)) return null
+            return entry.streams.takeIf { it.isNotEmpty() }
+        }
+    }
+
+    /**
      * The stream list for this target: a completed prefetch, a join onto one in
      * flight, or the live repository flow. Drop-in for the repository call.
      */
@@ -394,15 +446,27 @@ object StreamPrefetchCache {
         videoId: String,
         season: Int?,
         episode: Int?,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        priorityBingeGroup: String? = null,
+        preferredPluginOnly: Boolean = false,
+        continuePluginOnly: Boolean = false,
+        contentId: String? = null
     ): Flow<NetworkResult<List<AddonStreams>>> {
         // A user refresh must bypass BOTH caches -- this
         // prefetch layer (hit/join below) AND the repository session cache
         // (forwarded via getStreamsFromAllAddons). Skipping the hit/join here
         // means a refresh always reaches a live scrape rather than replaying a
         // warmed or in-flight prefetch.
-        if (forceRefresh) {
-            return repository.getStreamsFromAllAddons(type, videoId, season, episode, forceRefresh = true)
+        // A search narrowed to the playing plugin is not what the prefetch warmed, so it goes live too.
+        if (forceRefresh || preferredPluginOnly || continuePluginOnly) {
+            return repository.getStreamsFromAllAddons(
+                type, videoId, season, episode,
+                forceRefresh = forceRefresh,
+                priorityBingeGroup = priorityBingeGroup,
+                preferredPluginOnly = preferredPluginOnly,
+                continuePluginOnly = continuePluginOnly,
+                contentId = contentId
+            )
         }
         val requestedProfile = currentProfile()
         val key = keyOf(type, videoId, season, episode)
@@ -421,11 +485,12 @@ object StreamPrefetchCache {
             Log.i(TAG, "PREFETCH hit key=$key groups=${hitData.size}")
             return flow {
                 if (currentProfile() != requestedProfile) {
-                    emitAll(repository.getStreamsFromAllAddons(type, videoId, season, episode))
+                    emitAll(repository.getStreamsFromAllAddons(type, videoId, season, episode, priorityBingeGroup = priorityBingeGroup, contentId = contentId))
                     return@flow
                 }
                 emit(NetworkResult.Loading)
                 emit(NetworkResult.Success(hitData))
+                emitPlayOnlySources(hitData, type, videoId, season, episode, contentId)
             }
         }
 
@@ -444,14 +509,45 @@ object StreamPrefetchCache {
                 }
                 if (currentProfile() == requestedProfile && joined != null && joined.isNotEmpty()) {
                     emit(NetworkResult.Success(joined))
+                    emitPlayOnlySources(joined, type, videoId, season, episode, contentId)
                 } else {
                     Log.i(TAG, "PREFETCH join empty; falling back to live scrape")
-                    emitAll(repository.getStreamsFromAllAddons(type, videoId, season, episode))
+                    emitAll(repository.getStreamsFromAllAddons(type, videoId, season, episode, priorityBingeGroup = priorityBingeGroup, contentId = contentId))
                 }
             }
         }
 
         Log.i(TAG, "PREFETCH miss key=$key")
-        return repository.getStreamsFromAllAddons(type, videoId, season, episode)
+        return repository.getStreamsFromAllAddons(type, videoId, season, episode, priorityBingeGroup = priorityBingeGroup, contentId = contentId)
+    }
+
+    /**
+     * Sources a speculative search leaves out because every search costs the viewer something, such
+     * as an indexer's daily requests: type, video id, season, episode and the title's own id give
+     * their groups. They are searched once the list is asked for, and join a reused list as they answer.
+     */
+    @Volatile
+    var playOnlySources: ((String, String, Int?, Int?, String?) -> Flow<AddonStreams>)? = null
+
+    private suspend fun FlowCollector<NetworkResult<List<AddonStreams>>>.emitPlayOnlySources(
+        reused: List<AddonStreams>,
+        type: String,
+        videoId: String,
+        season: Int?,
+        episode: Int?,
+        contentId: String?
+    ) {
+        val search = playOnlySources ?: return
+        var shown = reused
+        try {
+            search(type, videoId, season, episode, contentId).collect { group ->
+                shown = shown.filterNot { it.addonName == group.addonName } + group
+                emit(NetworkResult.Success(shown))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "PREFETCH play-only sources failed: ${e.javaClass.simpleName}")
+        }
     }
 }

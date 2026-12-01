@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.nuvio.tv.R
+import com.nuvio.tv.core.player.thumbnail.MemoryGovernor
 import com.nuvio.tv.core.player.thumbnail.SeekThumbMode
 import com.nuvio.tv.core.player.thumbnail.SeekThumbnailPreferences
 import com.nuvio.tv.core.player.thumbnail.SeekThumbnails
@@ -34,6 +35,7 @@ import com.nuvio.tv.core.player.thumbnail.ThumbnailCache
 import com.nuvio.tv.data.local.PlayerPreference
 import com.nuvio.tv.data.local.PlayerSettings
 import com.nuvio.tv.data.local.RemoteButtonMap
+import com.nuvio.tv.data.local.SeekingMode
 import com.nuvio.tv.ui.components.NuvioDialog
 import com.nuvio.tv.ui.components.P2pConsentDialog
 import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
@@ -50,6 +52,8 @@ internal fun PlaybackSettingsSections(
     playerSettings: PlayerSettings,
     p2p: P2pSettingsUi,
     transparentLetterbox: Boolean,
+    zeroDoviLevel5: Boolean,
+    releaseDecoderOnBackground: Boolean,
     onUpdate: PlaybackSettingsUpdate,
     onOpenDialog: (PlaybackDialog) -> Unit,
     onMemorySettingChanged: () -> Unit,
@@ -60,7 +64,7 @@ internal fun PlaybackSettingsSections(
     onShowControlLayoutEditor: (() -> Unit)? = null,
     returnToQualityRules: Boolean = false
 ) {
-    val sections = visiblePlaybackSections(playerSettings)
+    val sections = remember(playerSettings.usesExoPlayerEngine) { visiblePlaybackSections(playerSettings) }
     var expandedSections by rememberSaveable {
         mutableStateOf(
             if (returnToQualityRules) listOf(PlaybackSection.STREAM_SELECTION.name) else emptyList()
@@ -69,6 +73,11 @@ internal fun PlaybackSettingsSections(
     val qualityRulesFocusRequester = initialFocusRequester.takeIf { returnToQualityRules }
     val headerFocusRequester = initialFocusRequester.takeIf { !returnToQualityRules }
     val listState = rememberLazyListState()
+    val jumpTarget = LocalSettingsJump.current?.target?.entry?.playback
+    LaunchedEffect(jumpTarget) {
+        if (jumpTarget != null && jumpTarget.name !in expandedSections) expandedSections = expandedSections + jumpTarget.name
+    }
+    SettingsJumpScroll(listState, SettingsCategory.PLAYBACK, sections.indexOf(jumpTarget))
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -100,6 +109,8 @@ internal fun PlaybackSettingsSections(
                         p2p = p2p,
                         transparentLetterbox = transparentLetterbox,
                         remoteButtons = remoteButtons,
+                        zeroDoviLevel5 = zeroDoviLevel5,
+                        releaseDecoderOnBackground = releaseDecoderOnBackground,
                         onUpdate = onUpdate,
                         onOpenDialog = onOpenDialog,
                         onMemorySettingChanged = onMemorySettingChanged,
@@ -122,6 +133,8 @@ private fun PlaybackSectionContent(
     p2p: P2pSettingsUi,
     transparentLetterbox: Boolean,
     remoteButtons: RemoteButtonMap,
+    zeroDoviLevel5: Boolean,
+    releaseDecoderOnBackground: Boolean,
     onUpdate: PlaybackSettingsUpdate,
     onOpenDialog: (PlaybackDialog) -> Unit,
     onMemorySettingChanged: () -> Unit,
@@ -131,7 +144,7 @@ private fun PlaybackSectionContent(
     qualityRulesFocusRequester: FocusRequester?
 ) {
     when (section) {
-        PlaybackSection.PLAYER -> PlaybackPlayerSection(playerSettings, onUpdate, onOpenDialog)
+        PlaybackSection.PLAYER -> PlaybackPlayerSection(playerSettings, releaseDecoderOnBackground, onUpdate, onOpenDialog)
         PlaybackSection.STREAM_SELECTION -> PlaybackStreamSelectionSection(
             playerSettings,
             onUpdate,
@@ -142,6 +155,13 @@ private fun PlaybackSectionContent(
         PlaybackSection.UP_NEXT -> PlaybackUpNextSection(playerSettings, onUpdate, onOpenDialog)
         PlaybackSection.SKIP_SEGMENTS -> PlaybackSkipSegmentsSection(playerSettings, onUpdate)
         PlaybackSection.PLAYER_INTERFACE -> {
+            SettingsActionRow(
+                title = stringResource(R.string.playback_seeking),
+                subtitle = null,
+                value = stringResource(seekingLabel(playerSettings.seekingMode)),
+                enabled = playerSettings.playerPreference != PlayerPreference.EXTERNAL,
+                onClick = { onOpenDialog(PlaybackDialog.SEEKING) }
+            )
             PlaybackThumbnailRows(playerSettings, onOpenDialog)
             PlaybackPlayerInterfaceSection(playerSettings, onUpdate)
             SettingsActionRow(
@@ -156,7 +176,7 @@ private fun PlaybackSectionContent(
         }
         PlaybackSection.AUDIO -> PlaybackAudioSection(playerSettings, onUpdate, onOpenDialog)
         PlaybackSection.SUBTITLES -> PlaybackSubtitlesSection(playerSettings, onUpdate, onOpenDialog)
-        PlaybackSection.VIDEO -> PlaybackVideoSection(playerSettings, transparentLetterbox, onUpdate, onOpenDialog)
+        PlaybackSection.VIDEO -> PlaybackVideoSection(playerSettings, transparentLetterbox, zeroDoviLevel5, onUpdate, onOpenDialog)
         PlaybackSection.BUFFER_NETWORK -> PlaybackBufferNetworkSection(playerSettings, onUpdate, onMemorySettingChanged)
         PlaybackSection.P2P -> PlaybackP2pSection(p2p, onUpdate, onOpenDialog, onClearTorrentCache)
     }
@@ -169,10 +189,14 @@ private fun PlaybackThumbnailRows(
 ) {
     val context = LocalContext.current
     val internalPlayer = settings.playerPreference != PlayerPreference.EXTERNAL
-    val seekThumbMode by SeekThumbnailPreferences.modeFlow(context).collectAsState(initial = SeekThumbMode.OFF)
-    val seekThumbPrepare by SeekThumbnailPreferences.prepareModeFlow(context)
-        .collectAsState(initial = ThumbPrepareMode.OFF)
-    val seekThumbFromCopy by SeekThumbnailPreferences.copyFlow(context).collectAsState(initial = false)
+    // Null until the store has answered: the rows below are not greyed out for that first frame.
+    val seekThumbModeRead by remember(context) { SeekThumbnailPreferences.modeFlow(context) }
+        .collectAsState<SeekThumbMode, SeekThumbMode?>(initial = null)
+    val seekThumbsOn = seekThumbModeRead != SeekThumbMode.OFF
+    val seekThumbPrepareRead by remember(context) { SeekThumbnailPreferences.prepareModeFlow(context) }
+        .collectAsState<ThumbPrepareMode, ThumbPrepareMode?>(initial = null)
+    val seekThumbPrepare = seekThumbPrepareRead ?: ThumbPrepareMode.OFF
+    val seekThumbHardware by remember(context) { SeekThumbnailPreferences.hardwareFlow(context) }.collectAsState(initial = true)
     var seekThumbStoredBytes by remember { mutableStateOf(-1L) }
     val seekThumbScope = rememberCoroutineScope()
     var showClearSeekThumbs by remember { mutableStateOf(false) }
@@ -180,26 +204,31 @@ private fun PlaybackThumbnailRows(
         seekThumbStoredBytes = withContext(Dispatchers.IO) { SeekThumbnails.storedBytes(context) }
     }
 
-    SettingsActionRow(
+    SettingsToggleRow(
         title = stringResource(R.string.seek_thumbnails_title),
-        subtitle = null,
-        value = stringResource(seekThumbMode.label),
-        enabled = internalPlayer,
-        onClick = { onOpenDialog(PlaybackDialog.SEEK_THUMBNAILS) }
+        subtitle = stringResource(R.string.seek_thumbnails_mode_all_desc),
+        checked = seekThumbModeRead == SeekThumbMode.ALL,
+        onToggle = {
+            val read = seekThumbModeRead ?: return@SettingsToggleRow
+            seekThumbScope.launch {
+                SeekThumbnailPreferences.setMode(context, if (read == SeekThumbMode.OFF) SeekThumbMode.ALL else SeekThumbMode.OFF)
+            }
+        },
+        enabled = internalPlayer
     )
     SettingsActionRow(
         title = stringResource(R.string.seek_thumbnails_prepare_title),
         subtitle = null,
         value = stringResource(seekThumbPrepare.label),
-        enabled = internalPlayer,
+        enabled = internalPlayer && seekThumbsOn,
         onClick = { onOpenDialog(PlaybackDialog.SEEK_THUMBNAIL_PREPARE) }
     )
     SettingsToggleRow(
-        title = stringResource(R.string.seek_thumbnails_from_copy_title),
-        subtitle = stringResource(R.string.seek_thumbnails_from_copy_subtitle),
-        checked = seekThumbFromCopy,
-        onToggle = { seekThumbScope.launch { SeekThumbnailPreferences.setCopy(context, !seekThumbFromCopy) } },
-        enabled = internalPlayer && seekThumbMode != SeekThumbMode.OFF
+        title = stringResource(R.string.seek_thumbnails_hardware_title),
+        subtitle = stringResource(R.string.seek_thumbnails_hardware_subtitle),
+        checked = seekThumbHardware,
+        onToggle = { seekThumbScope.launch { SeekThumbnailPreferences.setHardware(context, !seekThumbHardware) } },
+        enabled = internalPlayer && seekThumbsOn
     )
     val seekThumbStoredLabel = when {
         seekThumbStoredBytes < 0L -> null
@@ -298,8 +327,8 @@ internal fun PlaybackSettingsDialogs(
             },
             onDismiss = onDismiss
         )
-        PlaybackDialog.SEEK_THUMBNAILS -> SeekThumbnailModeDialog(onUpdate = onUpdate, onDismiss = onDismiss)
         PlaybackDialog.SEEK_THUMBNAIL_PREPARE -> SeekThumbnailPrepareDialog(onUpdate = onUpdate, onDismiss = onDismiss)
+        PlaybackDialog.SEEKING -> SeekingDialog(settings.seekingMode, onUpdate = onUpdate, onDismiss = onDismiss)
         else -> {
             AutoPlaySettingsDialogs(dialog, settings, installedAddonNames, enabledPluginNames, onUpdate, onDismiss)
             AudioSettingsDialogs(dialog, settings, onUpdate, onDismiss)
@@ -311,37 +340,53 @@ internal fun PlaybackSettingsDialogs(
 }
 
 @Composable
-private fun SeekThumbnailModeDialog(onUpdate: PlaybackSettingsUpdate, onDismiss: () -> Unit) {
+private fun SeekThumbnailPrepareDialog(onUpdate: PlaybackSettingsUpdate, onDismiss: () -> Unit) {
     val context = LocalContext.current.applicationContext
-    val mode by SeekThumbnailPreferences.modeFlow(context).collectAsState(initial = SeekThumbMode.OFF)
+    val prepare by SeekThumbnailPreferences.prepareModeFlow(context).collectAsState(initial = ThumbPrepareMode.OFF)
+    val smallBox = remember(context) { MemoryGovernor.isSmallHardware(context) }
+    val smallBoxNote = stringResource(R.string.seek_thumbnails_prepare_on_small_desc)
     SettingsSingleChoiceDialog(
-        title = stringResource(R.string.seek_thumbnails_title),
-        subtitle = stringResource(R.string.seek_thumbnails_subtitle),
-        options = SeekThumbMode.entries.map {
-            SettingsPickerOption(it, stringResource(it.label), stringResource(it.description))
+        title = stringResource(R.string.seek_thumbnails_prepare_title),
+        subtitle = stringResource(R.string.seek_thumbnails_prepare_subtitle),
+        options = ThumbPrepareMode.entries.filter { it != ThumbPrepareMode.ASK }.map {
+            val description = stringResource(it.description)
+            SettingsPickerOption(it, stringResource(it.label),
+                if (smallBox && it != ThumbPrepareMode.OFF) "$description $smallBoxNote" else description)
         },
-        selectedValue = mode,
+        selectedValue = prepare,
         onOptionSelected = { chosen ->
-            onUpdate { SeekThumbnailPreferences.setMode(context, chosen) }
+            onUpdate { SeekThumbnailPreferences.setPrepareMode(context, chosen) }
             onDismiss()
         },
         onDismiss = onDismiss
     )
 }
 
+private fun seekingLabel(mode: SeekingMode): Int = when (mode) {
+    SeekingMode.GENTLE -> R.string.playback_seeking_gentle
+    SeekingMode.BALANCED -> R.string.playback_seeking_balanced
+    SeekingMode.FAST -> R.string.playback_seeking_fast
+    SeekingMode.CONFIRM -> R.string.playback_seeking_confirm
+}
+
+private fun seekingDescription(mode: SeekingMode): Int = when (mode) {
+    SeekingMode.GENTLE -> R.string.playback_seeking_gentle_desc
+    SeekingMode.BALANCED -> R.string.playback_seeking_balanced_desc
+    SeekingMode.FAST -> R.string.playback_seeking_fast_desc
+    SeekingMode.CONFIRM -> R.string.playback_seeking_confirm_desc
+}
+
 @Composable
-private fun SeekThumbnailPrepareDialog(onUpdate: PlaybackSettingsUpdate, onDismiss: () -> Unit) {
-    val context = LocalContext.current.applicationContext
-    val prepare by SeekThumbnailPreferences.prepareModeFlow(context).collectAsState(initial = ThumbPrepareMode.OFF)
+private fun SeekingDialog(current: SeekingMode, onUpdate: PlaybackSettingsUpdate, onDismiss: () -> Unit) {
     SettingsSingleChoiceDialog(
-        title = stringResource(R.string.seek_thumbnails_prepare_title),
-        subtitle = stringResource(R.string.seek_thumbnails_prepare_subtitle),
-        options = ThumbPrepareMode.entries.filter { it != ThumbPrepareMode.ASK }.map {
-            SettingsPickerOption(it, stringResource(it.label), stringResource(it.description))
+        title = stringResource(R.string.playback_seeking),
+        subtitle = stringResource(R.string.playback_seeking_sub),
+        options = SeekingMode.entries.map {
+            SettingsPickerOption(it, stringResource(seekingLabel(it)), stringResource(seekingDescription(it)))
         },
-        selectedValue = prepare,
+        selectedValue = current,
         onOptionSelected = { chosen ->
-            onUpdate { SeekThumbnailPreferences.setPrepareMode(context, chosen) }
+            onUpdate { setSeekingMode(chosen) }
             onDismiss()
         },
         onDismiss = onDismiss

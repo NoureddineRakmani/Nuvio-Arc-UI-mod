@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.settings
 
+import com.nuvio.tv.ui.theme.NuvioPrimitives
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.compose.foundation.background
@@ -24,6 +25,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.nuvio.tv.R
+import com.nuvio.tv.core.player.BufferAhead
 import com.nuvio.tv.core.player.thumbnail.SeekThumbMode
 import com.nuvio.tv.core.player.thumbnail.SeekThumbnailPreferences
 import com.nuvio.tv.core.player.thumbnail.SeekThumbnails
@@ -96,14 +98,15 @@ internal fun PlaybackBufferNetworkSection(
 
     SettingsSectionLabel(text = stringResource(R.string.playback_network_label))
     SettingsToggleRow(
-        title = stringResource(R.string.playback_net_custom),
-        subtitle = stringResource(R.string.playback_net_custom_sub),
-        checked = settings.parallelNetworkEnabled,
-        onToggle = { onUpdate { setParallelNetworkEnabled(!settings.parallelNetworkEnabled) } }
+        title = stringResource(R.string.playback_net_auto_speedup),
+        subtitle = stringResource(R.string.playback_net_auto_speedup_sub),
+        checked = settings.autoSpeedupEnabled,
+        onToggle = { onUpdate { setAutoSpeedupEnabled(!settings.autoSpeedupEnabled) } }
     )
-    if (settings.parallelNetworkEnabled) {
-        ParallelNetworkControls(settings = settings, updateMemory = updateMemory)
+    if (settings.autoSpeedupEnabled && settings.parallelNetworkEnabled) {
+        SettingsNote(text = stringResource(R.string.playback_net_auto_speedup_custom_note))
     }
+    ParallelNetworkControls(settings = settings, updateMemory = updateMemory)
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -116,7 +119,6 @@ private fun CustomBufferControls(
     val context = LocalContext.current
     val buffer = settings.bufferSettings
     val isNativeMemory = settings.nuvioPerformanceModeEnabled
-    val maxDuration = if (isNativeMemory) 1200 else 120
     val durationStep = if (isNativeMemory) 10 else 5
 
     val budgetManaged = settings.bufferBudgetManaged
@@ -165,58 +167,66 @@ private fun CustomBufferControls(
     SettingsSectionLabel(text = stringResource(R.string.playback_buffer_header))
     SettingsNote(text = stringResource(R.string.playback_buffer_warning), tone = SettingsNoteTone.Warning)
 
-    SliderSettingsItem(
-        title = stringResource(R.string.playback_buffer_min),
-        subtitle = stringResource(R.string.playback_buffer_min_sub),
-        value = buffer.minBufferMs / 1000,
-        valueText = "${buffer.minBufferMs / 1000}s",
-        minValue = 5,
-        maxValue = maxDuration,
-        step = durationStep,
-        onValueChange = { seconds -> onUpdate { setBufferMinBufferMs(seconds * 1000) } }
+    val playbackMb = BufferSettingsNumbers.playbackBufferMb(
+        bufferSizeMb, budgetManaged, isNativeMemory, com.nuvio.tv.core.player.BufferSizing.lastPlaybackBudget
     )
-
-    val minBufferSeconds = buffer.minBufferMs / 1000
-    val maxBufferSeconds = buffer.maxBufferMs / 1000
+    val reach = BufferSettingsNumbers.reach(playbackMb)
+    val aheadSeconds = buffer.bufferAheadMs / 1000
     SliderSettingsItem(
-        title = stringResource(R.string.playback_buffer_max),
-        subtitle = stringResource(R.string.playback_buffer_max_sub),
-        value = maxBufferSeconds,
-        valueText = if (maxBufferSeconds == minBufferSeconds) {
-            stringResource(R.string.playback_buffer_value_same_as_min, maxBufferSeconds)
-        } else {
-            "${maxBufferSeconds}s"
-        },
-        minValue = 5,
-        maxValue = maxDuration,
+        title = stringResource(R.string.playback_buffer_ahead),
+        subtitle = stringResource(R.string.playback_buffer_ahead_sub),
+        value = aheadSeconds,
+        valueText = "${aheadSeconds}s",
+        minValue = BufferAhead.MIN_MS / 1000,
+        maxValue = BufferAhead.limitMs(isNativeMemory) / 1000,
         step = durationStep,
-        onValueChange = { seconds -> onUpdate { setBufferMaxBufferMs(maxOf(seconds, minBufferSeconds) * 1000) } }
+        onValueChange = { seconds -> onUpdate { setBufferAheadMs(seconds * 1000) } }
     )
-    BufferSettingsNumbers.secondsHint(bufferSizeMb, maxBufferSeconds)?.let { seconds ->
-        SettingsNote(text = stringResource(R.string.playback_buffer_seconds_hint, bufferSizeMb, seconds))
+    SettingsNote(
+        text = stringResource(R.string.playback_buffer_ahead_reach, reach.mb, reach.remuxSeconds, reach.webFileSeconds)
+    )
+    if (BufferSettingsNumbers.remuxCannotFill(aheadSeconds, reach)) {
+        SettingsNote(
+            text = stringResource(R.string.playback_buffer_ahead_over_remux, reach.remuxSeconds),
+            tone = SettingsNoteTone.Warning
+        )
     }
 
+    val initialSeconds = buffer.bufferForPlaybackMs / 1000
     SliderSettingsItem(
         title = stringResource(R.string.playback_buffer_initial),
         subtitle = stringResource(R.string.playback_buffer_initial_sub),
-        value = buffer.bufferForPlaybackMs / 1000,
-        valueText = "${buffer.bufferForPlaybackMs / 1000}s",
+        value = initialSeconds,
+        valueText = "${initialSeconds}s",
         minValue = 1,
         maxValue = 60,
         step = 1,
         onValueChange = { seconds -> onUpdate { setBufferForPlaybackMs(seconds * 1000) } }
     )
+    if (BufferSettingsNumbers.remuxCannotFill(initialSeconds, reach)) {
+        SettingsNote(
+            text = stringResource(R.string.playback_buffer_remux_cannot_fill, reach.remuxSeconds),
+            tone = SettingsNoteTone.Warning
+        )
+    }
 
+    val afterRebufferSeconds = buffer.bufferForPlaybackAfterRebufferMs / 1000
     SliderSettingsItem(
         title = stringResource(R.string.playback_buffer_after_rebuffer),
         subtitle = stringResource(R.string.playback_buffer_after_rebuffer_sub),
-        value = buffer.bufferForPlaybackAfterRebufferMs / 1000,
-        valueText = "${buffer.bufferForPlaybackAfterRebufferMs / 1000}s",
+        value = afterRebufferSeconds,
+        valueText = "${afterRebufferSeconds}s",
         minValue = 1,
         maxValue = 120,
         step = 1,
         onValueChange = { seconds -> onUpdate { setBufferForPlaybackAfterRebufferMs(seconds * 1000) } }
     )
+    if (BufferSettingsNumbers.remuxCannotFill(afterRebufferSeconds, reach)) {
+        SettingsNote(
+            text = stringResource(R.string.playback_buffer_remux_cannot_fill, reach.remuxSeconds),
+            tone = SettingsNoteTone.Warning
+        )
+    }
 
     SliderSettingsItem(
         title = stringResource(R.string.playback_buffer_back),
@@ -230,13 +240,13 @@ private fun CustomBufferControls(
     )
     if (buffer.backBufferDurationMs > 0) {
         val kept = BufferSettingsNumbers.backBufferKept(
-            buffer.backBufferDurationMs, bufferSizeMb, isNativeMemory, buffer.minBufferMs
+            buffer.backBufferDurationMs, playbackMb, isNativeMemory, buffer.bufferAheadMs
         )
         SettingsNote(
             text = if (kept != null) {
-                stringResource(R.string.playback_buffer_back_fitted, bufferSizeMb, kept.seconds, kept.mb)
+                stringResource(R.string.playback_buffer_back_fitted, playbackMb, kept.seconds, kept.mb)
             } else {
-                stringResource(R.string.playback_buffer_back_fitted_none, bufferSizeMb)
+                stringResource(R.string.playback_buffer_back_fitted_none, playbackMb)
             }
         )
     }
@@ -369,24 +379,40 @@ private fun ParallelNetworkControls(
     settings: PlayerSettings,
     updateMemory: PlaybackSettingsUpdate
 ) {
-    SettingsToggleRow(
-        title = stringResource(R.string.playback_net_parallel),
-        subtitle = stringResource(R.string.playback_net_parallel_sub),
-        checked = settings.useParallelConnections,
-        onToggle = { updateMemory { setUseParallelConnections(!settings.useParallelConnections) } }
+    val connections = ConnectionsChoice.from(
+        settings.parallelNetworkEnabled,
+        settings.useParallelConnections,
+        settings.parallelConnectionCount
+    )
+    SliderSettingsItem(
+        title = stringResource(R.string.playback_net_connections),
+        subtitle = stringResource(R.string.playback_net_connections_sub),
+        values = ConnectionsChoice.values(MemoryBudget.maxConnections(settings.nuvioPerformanceModeEnabled)),
+        selected = connections,
+        valueText = if (connections == ConnectionsChoice.AUTOMATIC) {
+            stringResource(R.string.playback_net_connections_auto)
+        } else {
+            connections.toString()
+        },
+        onValueChange = { choice ->
+            updateMemory {
+                when (choice) {
+                    ConnectionsChoice.AUTOMATIC -> setParallelNetworkEnabled(false)
+                    1 -> {
+                        setUseParallelConnections(false)
+                        setParallelNetworkEnabled(true)
+                    }
+                    else -> {
+                        setParallelConnectionCount(choice)
+                        setUseParallelConnections(true)
+                        setParallelNetworkEnabled(true)
+                    }
+                }
+            }
+        }
     )
 
-    if (settings.useParallelConnections) {
-        SliderSettingsItem(
-            title = stringResource(R.string.playback_net_connection_count),
-            subtitle = stringResource(R.string.playback_net_connection_count_sub),
-            value = settings.parallelConnectionCount,
-            valueText = settings.parallelConnectionCount.toString(),
-            minValue = MemoryBudget.MIN_CONNECTIONS,
-            maxValue = MemoryBudget.MAX_CONNECTIONS,
-            step = 1,
-            onValueChange = { count -> updateMemory { setParallelConnectionCount(count) } }
-        )
+    if (connections >= 2) {
         val totalRamBytes = NuvioExoPlayerPerformanceHelper.getDevicePhysicalRamBytes(LocalContext.current)
         if (BufferSettingsNumbers.connectionCountTooHigh(totalRamBytes, settings.parallelConnectionCount)) {
             SettingsNote(
@@ -399,7 +425,7 @@ private fun ParallelNetworkControls(
         }
 
         val maxChunkSizeMb = if (settings.nuvioPerformanceModeEnabled) {
-            MemoryBudget.tierMaxChunkMb
+            MemoryBudget.customMaxChunkMb(LocalContext.current, settings)
         } else {
             MemoryBudget.maxChunkMb(
                 MemoryBudget.effectiveBufferMb(settings.bufferSettings.targetBufferSizeMb),
@@ -408,7 +434,7 @@ private fun ParallelNetworkControls(
         }
         val chunkSizes = PARALLEL_CHUNK_SIZES.filter { it.first <= maxChunkSizeMb * 1024 }
         val currentKb = settings.parallelChunkSizeKb
-        val currentIndex = chunkSizes.indexOfFirst { it.first == currentKb }.coerceAtLeast(0)
+        val currentIndex = chunkSizes.indexOfLast { it.first <= currentKb }.coerceAtLeast(0)
         SliderSettingsItem(
             title = stringResource(R.string.playback_net_chunk_size),
             subtitle = stringResource(R.string.playback_net_chunk_size_sub),
@@ -421,12 +447,15 @@ private fun ParallelNetworkControls(
                 chunkSizes.getOrNull(index)?.let { (kb, _) -> updateMemory { setParallelChunkSizeKb(kb) } }
             }
         )
+        SettingsNote(text = stringResource(R.string.playback_net_chunk_size_small_note))
     }
 
-    SettingsResetButton(
-        text = stringResource(R.string.playback_reset_to_default),
-        onClick = { updateMemory { resetNetworkSettingsToDefaults() } }
-    )
+    if (connections != ConnectionsChoice.AUTOMATIC) {
+        SettingsResetButton(
+            text = stringResource(R.string.playback_reset_to_default),
+            onClick = { updateMemory { resetNetworkSettingsToDefaults() } }
+        )
+    }
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -434,7 +463,7 @@ private fun ParallelNetworkControls(
 internal fun PlaybackMemoryUsageCard(settings: PlayerSettings) {
     val context = LocalContext.current
     val parallelEnabled = settings.useParallelConnections && settings.parallelNetworkEnabled
-    val chunkSizeMb = Math.ceil(settings.parallelChunkSizeKb / 1024.0).toInt()
+    val chunkSizeMb = Math.ceil(MemoryBudget.customChunkKb(context, settings) / 1024.0).toInt()
     val automaticTarget = !(settings.bufferEngineEnabled && !settings.bufferBudgetManaged)
     val parallelOverheadMb = if (parallelEnabled) MemoryBudget.parallelOverheadMb(settings.parallelConnectionCount, chunkSizeMb) else 0
     val effectiveBufferMb = when {
@@ -479,7 +508,8 @@ internal fun PlaybackMemoryUsageCard(settings: PlayerSettings) {
         0
     }
     val totalUsageMb = effectiveBufferMb + downloadsMb + seekThumbsMb
-    val ramKnown = NuvioExoPlayerPerformanceHelper.getDevicePhysicalRamBytes(context) > 0L
+    val totalRamBytes = NuvioExoPlayerPerformanceHelper.getDevicePhysicalRamBytes(context)
+    val ramKnown = totalRamBytes > 0L
     val stutterLimitMb = if (settings.nuvioPerformanceModeEnabled) {
         BufferSettingsNumbers.stutterLimitMb(
             true, ramKnown, NuvioExoPlayerPerformanceHelper.getAutoBufferMb(context),
@@ -498,10 +528,14 @@ internal fun PlaybackMemoryUsageCard(settings: PlayerSettings) {
         (((MemoryBudget.budgetMb * 1.25f).toInt() - parallelOverheadMb) / MemoryBudget.BUFFER_STEP_MB * MemoryBudget.BUFFER_STEP_MB)
             .coerceAtLeast(MemoryBudget.MIN_BUFFER_MB)
     }
-    val usageColor = when (BufferSettingsNumbers.bufferStatus(effectiveBufferMb, automaticTarget, stutterLimitMb, dangerMb)) {
+    val usageStatus = BufferSettingsNumbers.cardStatus(
+        BufferSettingsNumbers.bufferStatus(effectiveBufferMb, automaticTarget, stutterLimitMb, dangerMb),
+        BufferSettingsNumbers.totalStatus(totalUsageMb, totalRamBytes)
+    )
+    val usageColor = when (usageStatus) {
         MemoryUsageStatus.DANGER -> Color(0xFFF44336)
         MemoryUsageStatus.WARNING -> Color(0xFFFF9800)
-        MemoryUsageStatus.SAFE -> Color(0xFF4CAF50)
+        MemoryUsageStatus.SAFE -> NuvioPrimitives.success
     }
     Box(
         modifier = Modifier
@@ -538,6 +572,7 @@ private val PARALLEL_CHUNK_SIZES = listOf(
     2048 to "2 MB",
     4096 to "4 MB",
     8192 to "8 MB",
+    12288 to "12 MB",
     16384 to "16 MB",
     24576 to "24 MB",
     32768 to "32 MB",

@@ -40,6 +40,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -177,6 +183,24 @@ internal fun PlaybackStreamSelectionSection(
         onValueChange = { seconds -> onUpdate { setStreamAutoPlayTimeoutSeconds(seconds) } }
     )
 
+    SliderSettingsItem(
+        title = stringResource(R.string.addon_stream_timeout_title),
+        subtitle = stringResource(R.string.addon_stream_timeout_sub),
+        values = PlayerSettings.ADDON_STREAM_TIMEOUT_VALUES,
+        selected = settings.addonStreamTimeoutSeconds,
+        valueText = "${settings.addonStreamTimeoutSeconds}s",
+        onValueChange = { seconds -> onUpdate { setAddonStreamTimeoutSeconds(seconds) } }
+    )
+
+    SliderSettingsItem(
+        title = stringResource(R.string.plugin_search_timeout_title),
+        subtitle = stringResource(R.string.plugin_search_timeout_sub),
+        values = PlayerSettings.PLUGIN_SEARCH_TIMEOUT_VALUES,
+        selected = settings.pluginSearchTimeoutSeconds,
+        valueText = "${settings.pluginSearchTimeoutSeconds}s",
+        onValueChange = { seconds -> onUpdate { setPluginSearchTimeoutSeconds(seconds) } }
+    )
+
     SettingsToggleRow(
         title = stringResource(R.string.autoplay_reuse_last_link),
         subtitle = stringResource(R.string.autoplay_reuse_last_link_sub),
@@ -205,6 +229,21 @@ internal fun PlaybackStreamSelectionSection(
         checked = settings.speculativeStreamSearchEnabled,
         onToggle = { onUpdate { setSpeculativeStreamSearchEnabled(!settings.speculativeStreamSearchEnabled) } }
     )
+
+    if (settings.speculativeStreamSearchEnabled) {
+        SettingsToggleRow(
+            title = stringResource(R.string.playback_source_line_badges),
+            subtitle = stringResource(R.string.playback_source_line_badges_sub),
+            checked = settings.showSourceLineBadges,
+            onToggle = { onUpdate { setShowSourceLineBadges(!settings.showSourceLineBadges) } }
+        )
+        SettingsToggleRow(
+            title = stringResource(R.string.playback_source_line_release_group),
+            subtitle = stringResource(R.string.playback_source_line_release_group_sub),
+            checked = settings.showSourceLineReleaseGroup,
+            onToggle = { onUpdate { setShowSourceLineReleaseGroup(!settings.showSourceLineReleaseGroup) } }
+        )
+    }
 }
 
 @Composable
@@ -609,7 +648,11 @@ private fun StreamAutoPlayProviderSelectionDialog(
                 onClick = { selected = emptySet() },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (focusedItem == null) Modifier.focusRequester(focusRequester) else Modifier),
+                    .then(if (focusedItem == null) Modifier.focusRequester(focusRequester) else Modifier)
+                    .semantics {
+                        role = Role.RadioButton
+                        this.selected = selected.isEmpty()
+                    },
                 colors = CardDefaults.colors(
                     containerColor = if (selected.isEmpty()) NuvioTheme.colors.FocusBackground else NuvioTheme.colors.BackgroundCard,
                     focusedContainerColor = NuvioTheme.colors.FocusBackground
@@ -632,7 +675,7 @@ private fun StreamAutoPlayProviderSelectionDialog(
                     if (selected.isEmpty()) {
                         Icon(
                             imageVector = Icons.Default.Check,
-                            contentDescription = stringResource(R.string.cd_selected),
+                            contentDescription = null,
                             tint = NuvioTheme.colors.Primary,
                             modifier = Modifier.height(20.dp)
                         )
@@ -650,7 +693,7 @@ private fun StreamAutoPlayProviderSelectionDialog(
                 LazyColumn(
                     modifier = Modifier.heightIn(max = 300.dp),
                     verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = NuvioTheme.spacing.xs)
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = NuvioTheme.spacing.sm)
                 ) {
                     items(
                         items = items,
@@ -667,7 +710,11 @@ private fun StreamAutoPlayProviderSelectionDialog(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .then(if (item == focusedItem) Modifier.focusRequester(focusRequester) else Modifier),
+                                .then(if (item == focusedItem) Modifier.focusRequester(focusRequester) else Modifier)
+                                .semantics {
+                                    role = Role.Checkbox
+                                    toggleableState = if (isSelected) ToggleableState.On else ToggleableState.Off
+                                },
                             colors = CardDefaults.colors(
                                 containerColor = if (isSelected) NuvioTheme.colors.FocusBackground else NuvioTheme.colors.BackgroundCard,
                                 focusedContainerColor = NuvioTheme.colors.FocusBackground
@@ -690,7 +737,7 @@ private fun StreamAutoPlayProviderSelectionDialog(
                                 if (isSelected) {
                                     Icon(
                                         imageVector = Icons.Default.Check,
-                                        contentDescription = stringResource(R.string.cd_selected),
+                                        contentDescription = null,
                                         tint = NuvioTheme.colors.Primary,
                                         modifier = Modifier.height(18.dp)
                                     )

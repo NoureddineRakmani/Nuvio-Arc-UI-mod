@@ -64,6 +64,10 @@ import com.nuvio.tv.R
 import com.nuvio.tv.core.cloud.PremiumizeCloudLibraryPosterUrl
 import com.nuvio.tv.core.cloud.TorboxCloudLibraryPosterUrl
 import com.nuvio.tv.core.cloud.cloudLibraryDisplayArtworkUrl
+import com.nuvio.tv.ui.components.TVDB_NAME
+import com.nuvio.tv.ui.components.TVDB_URL
+import com.nuvio.tv.ui.components.tvdbCreditShown
+import com.nuvio.tv.ui.util.rememberRawSvgPainter
 
 private const val NuvioRepositoryUrl = "https://github.com/ysosrs123/NuvioTV-Fork"
 private const val TmdbUrl = "https://www.themoviedb.org"
@@ -73,11 +77,13 @@ private const val SimklUrl = "https://simkl.com"
 private const val PremiumizeUrl = "https://www.premiumize.me"
 private const val TorboxUrl = "https://torbox.app"
 private const val MdbListUrl = "https://mdblist.com"
+private const val WeTrakrUrl = "https://wetrakr.com"
 private const val IntroDbUrl = "https://introdb.app/"
 private const val ImdbDatasetsUrl = "https://developer.imdb.com/non-commercial-datasets/"
 private const val JellyfinUrl = "https://jellyfin.org"
 private const val TrashGuidesUrl = "https://github.com/TRaSH-Guides/Guides"
 private const val ApacheLicenseUrl = "https://www.apache.org/licenses/LICENSE-2.0"
+private const val SherpaOnnxUrl = "https://github.com/k2-fsa/sherpa-onnx"
 private const val HazeLicenseUrl = "https://github.com/chrisbanes/haze/blob/1.7.2/LICENSE"
 private const val LibMpvAndroidUrl = "https://github.com/jarnedemeulemeester/libmpv-android"
 private const val LibDoviUrl = "https://github.com/quietvoid/dovi_tool"
@@ -185,6 +191,7 @@ private fun LicensesAttributionsDetailsPanel(
                         item = appLicenseItem(),
                         modifier = Modifier.focusRequester(firstFocusRequester)
                     )
+                    AttributionDetailRow(item = sourcesNoticeItem())
                 }
 
                 AttributionSection(
@@ -218,6 +225,20 @@ private fun LicensesAttributionsDetailsPanel(
                             title = stringResource(R.string.licenses_attributions_avatars_title),
                             body = stringResource(R.string.licenses_attributions_avatars_body),
                             url = "https://www.dicebear.com/licenses/"
+                        )
+                    )
+                    AttributionDetailRow(
+                        item = LicenseAttributionItem(
+                            title = stringResource(R.string.licenses_attributions_subtitle_fonts_title),
+                            body = stringResource(R.string.licenses_attributions_subtitle_fonts_body),
+                            url = "https://openfontlicense.org"
+                        )
+                    )
+                    AttributionDetailRow(
+                        item = LicenseAttributionItem(
+                            title = stringResource(R.string.licenses_attributions_droid_fallback_title),
+                            body = stringResource(R.string.licenses_attributions_droid_fallback_body),
+                            url = "https://www.apache.org/licenses/LICENSE-2.0"
                         )
                     )
                 }
@@ -337,7 +358,7 @@ private fun AttributionLogo(
         Image(
             painter = when (logo) {
                 is LicenseLogo.Drawable -> painterResource(id = logo.resId)
-                is LicenseLogo.Raw -> rememberRawSvgPainter(rawIconRes = logo.resId)
+                is LicenseLogo.Raw -> rememberRawSvgPainter(rawIconRes = logo.resId, targetSize = NuvioTheme.spacing.xxxl)
                 is LicenseLogo.Url -> rememberUrlSvgPainter(url = logo.url)
             },
             contentDescription = null,
@@ -345,21 +366,6 @@ private fun AttributionLogo(
             contentScale = ContentScale.Fit
         )
     }
-}
-
-@Composable
-private fun rememberRawSvgPainter(@RawRes rawIconRes: Int): Painter {
-    val context = LocalContext.current
-    val density = LocalDensity.current
-    val sizePx = with(density) { NuvioTheme.spacing.xxxl.roundToPx() }
-    val request = remember(rawIconRes, context, sizePx) {
-        ImageRequest.Builder(context)
-            .data(rawIconRes)
-            .size(sizePx)
-            .crossfade(false)
-            .build()
-    }
-    return rememberAsyncImagePainter(model = request)
 }
 
 @Composable
@@ -385,7 +391,19 @@ private fun appLicenseItem() = LicenseAttributionItem(
 )
 
 @Composable
-private fun dataAttributionItems() = listOf(
+private fun sourcesNoticeItem() = LicenseAttributionItem(
+    title = stringResource(R.string.licenses_attributions_sources_title),
+    body = stringResource(R.string.licenses_attributions_sources_body),
+    url = "$NuvioRepositoryUrl#disclaimer"
+)
+
+@Composable
+private fun dataAttributionItems() = listOfNotNull(
+    if (com.nuvio.tv.domain.model.ScoutFeature.available) LicenseAttributionItem(
+        title = stringResource(R.string.scout_licence_icon_title),
+        body = stringResource(R.string.scout_licence_icon_body),
+        url = ApacheLicenseUrl
+    ) else null,
     LicenseAttributionItem(
         title = stringResource(R.string.licenses_attributions_tmdb_title),
         body = stringResource(R.string.licenses_attributions_tmdb_body),
@@ -403,6 +421,16 @@ private fun dataAttributionItems() = listOf(
         body = stringResource(R.string.calendar_credit),
         url = TvMazeUrl
     ),
+    if (tvdbCreditShown) {
+        LicenseAttributionItem(
+            title = TVDB_NAME,
+            body = stringResource(R.string.tvdb_metadata_credit, TVDB_NAME),
+            url = TVDB_URL,
+            logo = LicenseLogo.Drawable(R.drawable.tvdb_logo)
+        )
+    } else {
+        null
+    },
     LicenseAttributionItem(
         title = stringResource(R.string.licenses_attributions_simkl_title),
         body = stringResource(R.string.licenses_attributions_simkl_body),
@@ -426,6 +454,12 @@ private fun dataAttributionItems() = listOf(
         body = stringResource(R.string.licenses_attributions_mdblist_body),
         url = MdbListUrl,
         logo = LicenseLogo.Raw(R.raw.mdblist_logo)
+    ),
+    LicenseAttributionItem(
+        title = stringResource(R.string.wetrakr_name),
+        body = stringResource(R.string.licenses_attributions_wetrakr_body),
+        url = WeTrakrUrl,
+        logo = LicenseLogo.Raw(R.raw.wetrakr_icon)
     ),
     LicenseAttributionItem(
         title = stringResource(R.string.licenses_attributions_introdb_title),
@@ -488,5 +522,10 @@ private fun playbackLicenseItems() = listOf(
         title = stringResource(R.string.licenses_attributions_kodi_title),
         body = stringResource(R.string.licenses_attributions_kodi_body),
         url = KodiUrl
+    ),
+    LicenseAttributionItem(
+        title = stringResource(R.string.licenses_attributions_audio_sync_title),
+        body = stringResource(R.string.licenses_attributions_audio_sync_body),
+        url = SherpaOnnxUrl
     )
 )

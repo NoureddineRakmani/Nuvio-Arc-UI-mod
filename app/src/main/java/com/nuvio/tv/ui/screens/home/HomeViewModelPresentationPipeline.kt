@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import com.nuvio.tv.LocaleCache
 import com.nuvio.tv.core.build.AppFeaturePolicy
 import com.nuvio.tv.core.network.NetworkResult
+import com.nuvio.tv.core.poster.CustomPosterScreen
+import com.nuvio.tv.core.poster.patternForScreen
 import com.nuvio.tv.core.poster.withCustomPosterUrls
 import com.nuvio.tv.core.tmdb.TmdbEnrichment
 import com.nuvio.tv.data.mediaserver.ServerItemRef
@@ -15,10 +17,12 @@ import com.nuvio.tv.data.trailer.isTrailerPreviewLinkExpired
 import com.nuvio.tv.data.trailer.isTrailerPreviewMissFresh
 import com.nuvio.tv.data.trailer.lookupTrailerPreview
 import com.nuvio.tv.data.trailer.shouldRetryTrailerPreviewAfterFailure
+import com.nuvio.tv.data.trailer.trailerPreviewLookupSettleMs
 import com.nuvio.tv.data.trailer.trailerPreviewMissTimestamp
 import com.nuvio.tv.data.trailer.trailerPreviewYtIds
 import com.nuvio.tv.domain.model.FocusedPosterTrailerPlaybackTarget
 import com.nuvio.tv.domain.model.HomeImdbRatingsVisibility
+import com.nuvio.tv.domain.model.DetailImdbRatingsVisibility
 import com.nuvio.tv.domain.model.HomeLayout
 import com.nuvio.tv.domain.model.Meta
 import com.nuvio.tv.domain.model.MetaPreview
@@ -40,6 +44,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import com.nuvio.tv.data.repository.MetaCaller
 import kotlinx.coroutines.withContext
 import java.time.Instant
 
@@ -50,6 +55,7 @@ private data class CoreLayoutPrefs(
     val heroCatalogKeys: List<String>,
     val heroSectionEnabled: Boolean,
     val posterLabelsEnabled: Boolean,
+    val modernPosterLabelsEnabled: Boolean,
     val catalogAddonNameEnabled: Boolean,
     val catalogTypeSuffixEnabled: Boolean,
     val classicFocusGradientEnabled: Boolean,
@@ -70,6 +76,7 @@ private data class LayoutUiPrefs(
     val heroCatalogKeys: List<String>,
     val heroSectionEnabled: Boolean,
     val posterLabelsEnabled: Boolean,
+    val modernPosterLabelsEnabled: Boolean,
     val catalogAddonNameEnabled: Boolean,
     val catalogTypeSuffixEnabled: Boolean,
     val classicFocusGradientEnabled: Boolean,
@@ -77,8 +84,11 @@ private data class LayoutUiPrefs(
     val showFullReleaseDate: Boolean,
     val modernLandscapePostersEnabled: Boolean,
     val alwaysShowLandscapeClearlogo: Boolean = false,
+    val addonLandscapeBackdropLogo: Boolean = false,
+    val heroDescriptionAutoScrollEnabled: Boolean = false,
     val modernHeroFullScreenBackdropEnabled: Boolean,
     val homeImdbRatingsVisibility: HomeImdbRatingsVisibility,
+    val detailImdbRatingsVisibility: DetailImdbRatingsVisibility = DetailImdbRatingsVisibility.SHOW_ALL,
     val focusedBackdropExpandEnabled: Boolean,
     val focusedBackdropExpandDelaySeconds: Int,
     val focusedBackdropTrailerEnabled: Boolean,
@@ -94,6 +104,8 @@ private data class ModernLayoutPrefs(
     val fullScreenBackdrop: Boolean,
     val homeImdbRatingsVisibility: HomeImdbRatingsVisibility,
     val alwaysShowLandscapeClearlogo: Boolean,
+    val addonLandscapeBackdropLogo: Boolean,
+    val detailImdbRatingsVisibility: DetailImdbRatingsVisibility = DetailImdbRatingsVisibility.SHOW_ALL,
 )
 
 @OptIn(FlowPreview::class)
@@ -103,14 +115,19 @@ internal fun HomeViewModel.observeLayoutPreferencesPipeline() {
             layoutPreferenceDataStore.selectedLayout,
             layoutPreferenceDataStore.heroCatalogSelections,
             layoutPreferenceDataStore.heroSectionEnabled,
-            layoutPreferenceDataStore.posterLabelsEnabled,
+            combine(
+                layoutPreferenceDataStore.posterLabelsEnabled,
+                layoutPreferenceDataStore.modernPosterLabelsEnabled,
+                ::Pair
+            ),
             layoutPreferenceDataStore.catalogAddonNameEnabled
-        ) { layout, heroCatalogKeys, heroSectionEnabled, posterLabelsEnabled, catalogAddonNameEnabled ->
+        ) { layout, heroCatalogKeys, heroSectionEnabled, (posterLabelsEnabled, modernPosterLabelsEnabled), catalogAddonNameEnabled ->
             CoreLayoutPrefs(
                 layout = layout,
                 heroCatalogKeys = heroCatalogKeys,
                 heroSectionEnabled = heroSectionEnabled,
                 posterLabelsEnabled = posterLabelsEnabled,
+                modernPosterLabelsEnabled = modernPosterLabelsEnabled,
                 catalogAddonNameEnabled = catalogAddonNameEnabled,
                 catalogTypeSuffixEnabled = true,
                 classicFocusGradientEnabled = false,
@@ -151,13 +168,20 @@ internal fun HomeViewModel.observeLayoutPreferencesPipeline() {
         layoutPreferenceDataStore.modernLandscapePostersEnabled,
         layoutPreferenceDataStore.modernHeroFullScreenBackdropEnabled,
         layoutPreferenceDataStore.homeImdbRatingsVisibility,
-        layoutPreferenceDataStore.alwaysShowLandscapeClearlogo
-    ) { landscapePosters, fullScreenBackdrop, homeImdbRatingsVisibility, alwaysShowLandscapeClearlogo ->
+        combine(
+            layoutPreferenceDataStore.alwaysShowLandscapeClearlogo,
+            layoutPreferenceDataStore.addonLandscapeBackdropLogo,
+            ::Pair
+        ),
+        layoutPreferenceDataStore.detailImdbRatingsVisibility
+    ) { landscapePosters, fullScreenBackdrop, homeImdbRatingsVisibility, (alwaysShowLandscapeClearlogo, addonLandscapeBackdropLogo), detailImdbRatingsVisibility ->
         ModernLayoutPrefs(
             landscapePosters = landscapePosters,
             fullScreenBackdrop = fullScreenBackdrop,
             homeImdbRatingsVisibility = homeImdbRatingsVisibility,
             alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,
+            addonLandscapeBackdropLogo = addonLandscapeBackdropLogo,
+            detailImdbRatingsVisibility = detailImdbRatingsVisibility,
         )
     }
 
@@ -173,6 +197,7 @@ internal fun HomeViewModel.observeLayoutPreferencesPipeline() {
             heroCatalogKeys = corePrefs.heroCatalogKeys,
             heroSectionEnabled = corePrefs.heroSectionEnabled,
             posterLabelsEnabled = corePrefs.posterLabelsEnabled,
+            modernPosterLabelsEnabled = corePrefs.modernPosterLabelsEnabled,
             catalogAddonNameEnabled = corePrefs.catalogAddonNameEnabled,
             catalogTypeSuffixEnabled = corePrefs.catalogTypeSuffixEnabled,
             classicFocusGradientEnabled = corePrefs.classicFocusGradientEnabled,
@@ -196,20 +221,24 @@ internal fun HomeViewModel.observeLayoutPreferencesPipeline() {
     viewModelScope.launch {
         combine(
             baseLayoutUiPrefsFlow,
-            modernLayoutPrefsFlow
-        ) { basePrefs, modernPrefs ->
+            modernLayoutPrefsFlow,
+            layoutPreferenceDataStore.heroDescriptionAutoScrollEnabled
+        ) { basePrefs, modernPrefs, heroDescriptionAutoScrollEnabled ->
             basePrefs.copy(
                 modernLandscapePostersEnabled = modernPrefs.landscapePosters,
                 modernHeroFullScreenBackdropEnabled = modernPrefs.fullScreenBackdrop,
                 homeImdbRatingsVisibility = modernPrefs.homeImdbRatingsVisibility,
                 alwaysShowLandscapeClearlogo = modernPrefs.alwaysShowLandscapeClearlogo,
+                addonLandscapeBackdropLogo = modernPrefs.addonLandscapeBackdropLogo,
+                detailImdbRatingsVisibility = modernPrefs.detailImdbRatingsVisibility,
+                heroDescriptionAutoScrollEnabled = heroDescriptionAutoScrollEnabled,
             )
         }
             .distinctUntilChanged()
             .debounce(300)
             .collectLatest { prefs ->
                 val effectivePosterLabelsEnabled = if (prefs.layout == HomeLayout.MODERN) {
-                    false
+                    prefs.modernPosterLabelsEnabled
                 } else {
                     prefs.posterLabelsEnabled
                 }
@@ -247,8 +276,11 @@ internal fun HomeViewModel.observeLayoutPreferencesPipeline() {
                         showFullReleaseDate = prefs.showFullReleaseDate,
                         modernLandscapePostersEnabled = prefs.modernLandscapePostersEnabled,
                         alwaysShowLandscapeClearlogo = prefs.alwaysShowLandscapeClearlogo,
+                        addonLandscapeBackdropLogo = prefs.addonLandscapeBackdropLogo,
+                        heroDescriptionAutoScrollEnabled = prefs.heroDescriptionAutoScrollEnabled,
                         modernHeroFullScreenBackdropEnabled = prefs.modernHeroFullScreenBackdropEnabled,
                         homeImdbRatingsVisibility = prefs.homeImdbRatingsVisibility,
+                        detailImdbRatingsVisibility = prefs.detailImdbRatingsVisibility,
                         focusedPosterBackdropExpandEnabled = prefs.focusedBackdropExpandEnabled,
                         focusedPosterBackdropExpandDelaySeconds = prefs.focusedBackdropExpandDelaySeconds,
                         focusedPosterBackdropTrailerEnabled = prefs.focusedBackdropTrailerEnabled,
@@ -278,28 +310,74 @@ internal fun HomeViewModel.observeLayoutPreferencesPipeline() {
     }
 }
 
+private data class ContinueWatchingPosterInput(
+    val enabled: Boolean,
+    val pattern: String,
+    val screens: Set<CustomPosterScreen>,
+    val continueWatchingItems: List<ContinueWatchingItem>,
+    val upcomingItems: List<ContinueWatchingItem>,
+    val episodesLeft: Boolean = false,
+    val episodeLists: Map<String, Set<Pair<Int, Int>>> = emptyMap(),
+)
+
+private data class ContinueWatchingPosterOverlay(
+    val continueWatchingItems: List<ContinueWatchingItem>,
+    val upcomingItems: List<ContinueWatchingItem>,
+)
+
 @OptIn(FlowPreview::class)
 internal fun HomeViewModel.observeModernHomePresentationPipeline() {
     viewModelScope.launch {
-        combine(uiState, _currentLocaleTag) { state, localeTag ->
+        // Poster URLs are resolved only when the list or the pattern changes.
+        // uiState also emits on focus and catalog updates; resolving there
+        // reran placeholder replacement for every row on each scroll step.
+        val posterOverlay = uiState
+            .map { state ->
+                ContinueWatchingPosterInput(
+                    enabled = state.continueWatchingEnabled,
+                    pattern = state.customPosterUrlPattern,
+                    screens = state.customPosterEnabledScreens,
+                    continueWatchingItems = state.continueWatchingItems,
+                    upcomingItems = state.shownUpcomingItems,
+                )
+            }
+            .combine(layoutPreferenceDataStore.cwEpisodesLeftEnabled) { input, episodesLeft ->
+                input.copy(episodesLeft = episodesLeft)
+            }
+            .combine(cwEpisodeLists) { input, lists ->
+                if (input.episodesLeft) input.copy(episodeLists = lists) else input
+            }
+            .distinctUntilChanged()
+            .map { input ->
+                if (!input.enabled) {
+                    ContinueWatchingPosterOverlay(emptyList(), emptyList())
+                } else {
+                    val pattern = patternForScreen(
+                        input.pattern,
+                        CustomPosterScreen.CONTINUE_WATCHING,
+                        input.screens,
+                    )
+                    val main = input.continueWatchingItems.withCustomPosterUrls(pattern)
+                    ContinueWatchingPosterOverlay(
+                        continueWatchingItems = if (input.episodesLeft) main.withEpisodesLeft(input.episodeLists) else main,
+                        upcomingItems = input.upcomingItems.withCustomPosterUrls(pattern),
+                    )
+                }
+            }
+            .distinctUntilChanged()
+
+        combine(uiState, _currentLocaleTag, posterOverlay) { state, localeTag, overlay ->
                 ModernHomePresentationInput(
                     homeRows = state.homeRows,
                     catalogRows = state.catalogRows,
-                    continueWatchingItems = if (state.continueWatchingEnabled)
-                        state.continueWatchingItems.withCustomPosterUrls(
-                            com.nuvio.tv.core.poster.patternForScreen(state.customPosterUrlPattern, com.nuvio.tv.core.poster.CustomPosterScreen.CONTINUE_WATCHING, state.customPosterEnabledScreens)
-                        )
-                    else emptyList(),
-                    upcomingItems = if (state.continueWatchingEnabled)
-                        state.upcomingItems.withCustomPosterUrls(
-                            com.nuvio.tv.core.poster.patternForScreen(state.customPosterUrlPattern, com.nuvio.tv.core.poster.CustomPosterScreen.CONTINUE_WATCHING, state.customPosterEnabledScreens)
-                        )
-                    else emptyList(),
+                    continueWatchingItems = overlay.continueWatchingItems,
+                    upcomingItems = overlay.upcomingItems,
                     comingUpItems = state.comingUpItems,
                     useLandscapePosters = state.modernLandscapePostersEnabled,
                     showCatalogTypeSuffix = state.catalogTypeSuffixEnabled,
                     showFullReleaseDate = state.showFullReleaseDate,
                     showImdbRatings = state.homeImdbRatingsVisibility.showRatings,
+                    detailImdbRatingsVisibility = state.detailImdbRatingsVisibility,
                     localeTag = localeTag
                 )
             }
@@ -477,9 +555,9 @@ internal fun HomeViewModel.requestTrailerPreviewPipeline(
     // Keep bookkeeping on Main; repositories/extractors own their IO dispatchers.
     trailerPreviewJob = viewModelScope.launch {
         try {
-            // Debounce: wait for focus to settle before hitting network. 350ms starts prewarming
-            // ~250ms sooner than 600 on a deliberate pause, still past a scroll-flick (~<200ms).
-            delay(350)
+            // Wait for focus to settle before hitting network, as long as the trailer's own
+            // start delay allows.
+            delay(trailerPreviewLookupSettleMs(_uiState.value.focusedPosterBackdropExpandDelaySeconds * 1000L))
 
             // Only the LATEST request proceeds — all earlier ones are stale
             if (trailerPreviewRequestVersion != requestVersion) {
@@ -502,8 +580,12 @@ internal fun HomeViewModel.requestTrailerPreviewPipeline(
 
             withContext(Dispatchers.Main) {
                 if (trailerSource == null) {
-                    trailerPreviewNegativeCache[itemId] =
-                        trailerPreviewMissTimestamp(lookup.rememberMiss, System.currentTimeMillis())
+                    // A miss during a YouTube rate-limit pause is not remembered, so the trailer
+                    // comes back on a later focus once the pause is over.
+                    if (!trailerService.isRateLimited()) {
+                        trailerPreviewNegativeCache[itemId] =
+                            trailerPreviewMissTimestamp(lookup.rememberMiss, System.currentTimeMillis())
+                    }
                     trailerPreviewUrlsState.remove(itemId)
                     trailerPreviewAudioUrlsState.remove(itemId)
                 } else {
@@ -554,10 +636,28 @@ private sealed interface ExternalMetaOutcome {
 private fun HomeViewModel.externalEnrichmentOutstanding(itemId: String): Boolean =
     externalMetaPrefetchEnabled && itemId !in prefetchedExternalMetaIds
 
+/** The id to ask addons for, or null when none would know it and TMDB already fills the hero. */
+internal suspend fun addonLookupId(
+    item: MetaPreview,
+    claimedByAddon: suspend (String) -> Boolean,
+    cachedImdbId: (Int, String) -> String?
+): String? {
+    if (!item.id.startsWith("tmdb:")) return item.id
+    item.imdbId?.takeIf(String::isNotBlank)?.let { return it }
+    if (claimedByAddon(item.id)) return item.id
+    return item.id.substringAfter(':').substringBefore(':').toIntOrNull()?.let { cachedImdbId(it, item.apiType) }
+}
+
+private suspend fun HomeViewModel.addonLookupId(item: MetaPreview): String? =
+    addonLookupId(item, metaRepository::addonClaimsMeta, tmdbService::cachedImdbId)
+
 private suspend fun HomeViewModel.fetchExternalMetaOutcome(item: MetaPreview): ExternalMetaOutcome =
     try {
-        val result = metaRepository.getMetaFromAllAddons(item.apiType, item.id, item.sourceAddonBaseUrl)
-            .first { it is NetworkResult.Success || it is NetworkResult.Error }
+        val lookupId = addonLookupId(item) ?: return ExternalMetaOutcome.Final
+        val result = withContext(MetaCaller("home-enrich")) {
+            metaRepository.getMetaFromAllAddons(item.apiType, lookupId, item.sourceAddonBaseUrl)
+                .first { it is NetworkResult.Success || it is NetworkResult.Error }
+        }
         when {
             result is NetworkResult.Success -> ExternalMetaOutcome.Resolved(result.data)
             result is NetworkResult.Error &&
@@ -583,6 +683,8 @@ internal fun HomeViewModel.onItemFocusPipeline(item: MetaPreview) {
         deferredEnrichItem = item
         return
     }
+    val stepWaitMs = focusStepPace.onFocus(System.nanoTime() / 1_000_000L)
+    val focusSettledAtMs = android.os.SystemClock.elapsedRealtime()
     if (pendingTmdbEnrichItemId != item.id) {
         tmdbEnrichFocusJob?.cancel()
         pendingTmdbEnrichItemId = null
@@ -620,7 +722,7 @@ internal fun HomeViewModel.onItemFocusPipeline(item: MetaPreview) {
                 pendingTmdbEnrichItemId = item.id
                 tmdbEnrichFocusJob = viewModelScope.launch(Dispatchers.IO) {
                     delay(HomeViewModel.EXTERNAL_META_PREFETCH_FOCUS_DEBOUNCE_MS)
-                    prefetchDetailsMeta(item)
+                    prefetchFocusedDetails(item, focusSettledAtMs)
                 }
             }
             return
@@ -640,7 +742,9 @@ internal fun HomeViewModel.onItemFocusPipeline(item: MetaPreview) {
     pendingTmdbEnrichItemId = item.id
     tmdbEnrichFocusJob?.cancel()
     tmdbEnrichFocusJob = viewModelScope.launch(Dispatchers.IO) {
-        delay(HomeViewModel.EXTERNAL_META_PREFETCH_FOCUS_DEBOUNCE_MS)
+        if (_uiState.value.homeLayout != HomeLayout.MODERN)
+                    delay(HomeViewModel.EXTERNAL_META_PREFETCH_FOCUS_DEBOUNCE_MS)
+        else if (stepWaitMs > 0) delay(stepWaitMs)
         if (pendingTmdbEnrichItemId != item.id) {
             if (_enrichingItemId.value == item.id) setEnrichingItemId(null)
             return@launch
@@ -653,7 +757,7 @@ internal fun HomeViewModel.onItemFocusPipeline(item: MetaPreview) {
             if (!externalEnrichmentOutstanding(item.id)) {
                 if (_enrichingItemId.value == item.id) setEnrichingItemId(null)
                 // Still prefetch full meta in background for instant detail screen.
-                prefetchDetailsMeta(item)
+                prefetchFocusedDetails(item, focusSettledAtMs)
                 return@launch
             }
         }
@@ -663,17 +767,27 @@ internal fun HomeViewModel.onItemFocusPipeline(item: MetaPreview) {
             // Which sources are used depends on settings:
             // - tmdbEnabledForCurrentLayout: controls TMDB enrichment
             // - externalMetaPrefetchEnabled: controls external meta addon fetch
+            val earlyTmdb = java.util.concurrent.atomic.AtomicReference<TmdbEnrichment?>(null)
             val tmdbDeferred = if (tmdbEnabledForCurrentLayout && item.id !in prefetchedTmdbIds) {
                 async {
                     val tmdbId = runCatching { tmdbService.ensureTmdbId(item.id, item.apiType) }.getOrNull()
                         ?: return@async null
                     runCatching {
-                        tmdbMetadataService.fetchEnrichment(
+                        fetchFocusedHeroMetadata(
                             tmdbId = tmdbId,
                             contentType = item.type,
                             language = currentTmdbSettings.language
                         )
-                    }.getOrNull()
+                    }.getOrNull()?.also { core ->
+                        // Publish the preferred provider as soon as its core is ready, even if
+                        // an external addon is still pending. Final merge below keeps precedence.
+                        if (_uiState.value.homeLayout == HomeLayout.MODERN) {
+                            HeroSceneTrace.event("tmdb-core-ready", item.id)
+                            earlyTmdb.set(core)
+                            updateCatalogItemWithTmdb(item.id, core)
+                            if (_enrichingItemId.value == item.id) setEnrichingItemId(null)
+                        }
+                    }
                 }
             } else null
 
@@ -687,7 +801,16 @@ internal fun HomeViewModel.onItemFocusPipeline(item: MetaPreview) {
                 // the debounce cancels this job before the body runs, and a body that never runs
                 // never reaches its own finally, which would strand the id in the in-flight set
                 // and block every later fetch for that item.
-                async { fetchExternalMetaOutcome(item) }
+                async {
+                    fetchExternalMetaOutcome(item).also { outcome ->
+                        if (_uiState.value.homeLayout == HomeLayout.MODERN && outcome is ExternalMetaOutcome.Resolved) {
+                            HeroSceneTrace.event("external-core-ready", item.id)
+                            updateCatalogItemWithMeta(item.id, outcome.meta)
+                            earlyTmdb.get()?.let { updateCatalogItemWithTmdb(item.id, it) }
+                            if (tmdbDeferred == null && _enrichingItemId.value == item.id) setEnrichingItemId(null)
+                        }
+                    }
+                }
                     .also { d -> d.invokeOnCompletion { externalMetaPrefetchInFlightIds.remove(item.id) } }
             } else null
 
@@ -731,7 +854,7 @@ internal fun HomeViewModel.onItemFocusPipeline(item: MetaPreview) {
             }
 
             // Always prefetch full meta in background for instant detail screen loading.
-            prefetchDetailsMeta(item)
+            prefetchFocusedDetails(item, focusSettledAtMs)
 
             // Warm up watch progress pipeline so detail screen reads are fast.
             viewModelScope.launch {
@@ -760,16 +883,21 @@ internal fun HomeViewModel.onItemFocusPipeline(item: MetaPreview) {
  * succeeded is skipped here even when external metadata is outstanding. Adjacent prefetch is
  * opportunistic and the focused path retries anyway, so aligning the two would only add requests.
  */
-internal fun HomeViewModel.preloadAdjacentItemPipeline(item: MetaPreview) {
+internal fun HomeViewModel.preloadAdjacentItemPipeline(
+    item: MetaPreview,
+    jobs: AdjacentPrefetchJobs = adjacentItemPrefetchJobs,
+    warmDecode: Boolean = true
+) {
     if (startupGracePeriodActive) return
     if (pendingTmdbEnrichItemId == item.id) return
-    adjacentItemPrefetchJobs.launch(viewModelScope, item.id, Dispatchers.IO) {
+    val launchedAtMs = android.os.SystemClock.elapsedRealtime()
+    jobs.launch(viewModelScope, item.id, Dispatchers.IO) {
         val tmdbEnabledForCurrentLayout = currentTmdbSettings.enabled &&
             (_uiState.value.homeLayout != HomeLayout.MODERN || currentTmdbSettings.modernHomeEnabled)
-        delay(HomeViewModel.EXTERNAL_META_PREFETCH_ADJACENT_DEBOUNCE_MS)
+        delay(HomeViewModel.EXTERNAL_META_PREFETCH_ADJACENT_DEBOUNCE_MS + focusStepPace.extraWaitNowMs)
 
         val initialPreview = _enrichedPreviews.value[item.id] ?: item
-        val artworkWarmup = async { prefetchHeroArtwork(initialPreview) }
+        val artworkWarmup = async { prefetchHeroArtwork(initialPreview, warmDecode) }
         if (item.id in prefetchedTmdbIds || item.id in prefetchedExternalMetaIds) {
             artworkWarmup.await()
             return@launch
@@ -781,7 +909,7 @@ internal fun HomeViewModel.preloadAdjacentItemPipeline(item: MetaPreview) {
                 val tmdbId = runCatching { tmdbService.ensureTmdbId(item.id, item.apiType) }.getOrNull()
                     ?: return@async null
                 runCatching {
-                    tmdbMetadataService.fetchEnrichment(
+                    fetchFocusedHeroMetadata(
                         tmdbId = tmdbId,
                         contentType = item.type,
                         language = currentTmdbSettings.language
@@ -825,9 +953,10 @@ internal fun HomeViewModel.preloadAdjacentItemPipeline(item: MetaPreview) {
 
         val preview = _enrichedPreviews.value[item.id] ?: findCatalogItemById(item.id) ?: item
         artworkWarmup.await()
-        if (preview.backdropUrl != initialPreview.backdropUrl) prefetchHeroArtwork(preview)
+        if (preview.backdropUrl != initialPreview.backdropUrl || preview.logo != initialPreview.logo) prefetchHeroArtwork(preview, warmDecode)
 
         // Background prefetch for detail screen cache.
+        delay(DetailsPrefetchRest.remainingMs(launchedAtMs, android.os.SystemClock.elapsedRealtime()))
         prefetchDetailsMeta(item)
 
     }
@@ -837,27 +966,67 @@ internal fun HomeViewModel.preloadAdjacentItemPipeline(item: MetaPreview) {
  * reuse; a session-long attempted-id marker must not suppress retries or expired data.
  * Runs in the caller's bounded focus/neighbour job, not a detached ViewModel job.
  */
-internal suspend fun HomeViewModel.prefetchDetailsMeta(item: MetaPreview) {
+private suspend fun HomeViewModel.prefetchFocusedDetails(item: MetaPreview, settledAtMs: Long) {
+    try {
+    if (_uiState.value.homeLayout == HomeLayout.MODERN && currentTmdbSettings.enabled &&
+        currentTmdbSettings.modernHomeEnabled && currentTmdbSettings.useDetails &&
+        (_enrichedPreviews.value[item.id] ?: item).ageRating.isNullOrBlank()) {
+        val id = tmdbService.ensureTmdbId(item.id, item.apiType)
+        if (id != null) {
+            val rating = tmdbMetadataService.fetchHomeAgeRating(id, item.type, currentTmdbSettings.language)
+            if (rating != null) {
+                updateIndexedCatalogItem(item.id) { it.copy(ageRating = rating) }
+                val preview = findCatalogItemById(item.id) ?: _enrichedPreviews.value[item.id]
+                preview?.let { addEnrichedPreview(item.id, it.copy(ageRating = rating)) }
+            }
+        }
+    }
+    } catch (e: CancellationException) { throw e }
+    catch (e: Exception) { Log.w(HomeViewModel.TAG, "Optional Home age rating unavailable: ${e.javaClass.simpleName}") }
+    // The hero's age rating above keeps its timing; only the details page's own fetch waits for the rest.
+    delay(DetailsPrefetchRest.remainingMs(settledAtMs, android.os.SystemClock.elapsedRealtime()))
+    prefetchDetailsMeta(item)
+}
+
+internal suspend fun HomeViewModel.prefetchDetailsMeta(item: MetaPreview): Unit = withContext(MetaCaller("home-details")) {
+    val lookupId = addonLookupId(item) ?: return@withContext
     val source = item.sourceAddonBaseUrl?.takeIf(String::isNotBlank)
     val preferred = if (!externalMetaPrefetchEnabled && source != null) {
-        metaRepository.getMeta(source, item.apiType, item.id).first { it !is NetworkResult.Loading }
+        metaRepository.getMeta(source, item.apiType, lookupId).first { it !is NetworkResult.Loading }
     } else null
     val result = if (preferred is NetworkResult.Success) preferred else {
-        metaRepository.getMetaFromAllAddons(item.apiType, item.id).first { it !is NetworkResult.Loading }
+        metaRepository.getMetaFromAllAddons(item.apiType, lookupId).first { it !is NetworkResult.Loading }
     }
     if (result is NetworkResult.Success) backgroundMetaPrefetchedIds.add(item.id)
 }
 
-private suspend fun HomeViewModel.prefetchHeroArtwork(preview: MetaPreview) {
-    val url = preview.backdropUrl?.takeIf { it.isNotBlank() } ?: return
-    val metrics = appContext.resources.displayMetrics
-    appContext.imageLoader.execute(coil3.request.ImageRequest.Builder(appContext)
-        .data(url).size(metrics.widthPixels, metrics.heightPixels)
-        // Neighbours may never be displayed. Warm their existing encoded URL,
-        // without evicting visible posters with full-screen decoded bitmaps.
-        .memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
+private suspend fun HomeViewModel.fetchFocusedHeroMetadata(
+    tmdbId: String, contentType: com.nuvio.tv.domain.model.ContentType, language: String
+): TmdbEnrichment? = if (_uiState.value.homeLayout == HomeLayout.MODERN) {
+    tmdbMetadataService.fetchHomeHero(tmdbId, contentType, language)
+} else tmdbMetadataService.fetchEnrichment(tmdbId, contentType, language)
+
+private suspend fun HomeViewModel.prefetchHeroArtwork(preview: MetaPreview, warmDecode: Boolean = true) {
+    val candidates = landscapeHeroArtwork(preview.id, preview.poster, preview.background, preview.landscapePoster,
+        widePoster = preview.poster.takeIf { preview.posterShape == com.nuvio.tv.domain.model.PosterShape.LANDSCAPE })
+    val url = candidates.urls.firstOrNull() ?: return
+    val width = HeroImageRequests.width
+    val height = HeroImageRequests.height
+    if (width <= 0 || height <= 0) return
+    val manager = appContext.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+    val info = android.app.ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
+    val cache = appContext.imageLoader.memoryCache
+    val decode = warmDecode && !info.lowMemory && canWarmDecodedHero(manager.isLowRamDevice, info.totalMem, cache?.maxSize ?: 0, width, height)
+    val request = HeroImageRequests.backdrop(appContext, url, width, height)
+    if (!decode) request.memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
         .decoderFactory(coil3.decode.BlackholeDecoder.Factory())
-        .scale(coil3.size.Scale.FILL).build())
+    appContext.imageLoader.execute(request.build())
+    preview.logo?.takeIf(String::isNotBlank)?.let { logo ->
+        val logoRequest = HeroImageRequests.logo(appContext, logo)
+        if (!decode) logoRequest.memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
+            .decoderFactory(coil3.decode.BlackholeDecoder.Factory())
+        appContext.imageLoader.execute(logoRequest.build())
+    }
 }
 
 /**
@@ -1074,15 +1243,18 @@ private fun HomeViewModel.updateCatalogItemWithMeta(itemId: String, meta: Meta) 
 
     // If external meta brought new trailerYtIds and the item has no trailer resolved yet, retry.
     // Only retry if this item is currently focused — avoid prefetching trailers for adjacent items.
-    if ((incomingTrailerYtIds.isNotEmpty() || gainsImdbId) &&
-        !trailerPreviewUrlsState.containsKey(itemId) && activeTrailerPreviewItemId == itemId) {
-        trailerPreviewNegativeCache.remove(itemId)
-        trailerPreviewLoadingIds.remove(itemId)
-        // Bump version so any in-flight pipeline for this item treats itself as stale
-        // and won't overwrite the retry result with a negative cache entry.
-        trailerPreviewRequestVersion++
-        val currentItem = findCatalogItemById(itemId) ?: return
-        requestTrailerPreviewPipeline(currentItem)
+    // Callers run on IO; the trailer bookkeeping is only touched on the main thread.
+    viewModelScope.launch(Dispatchers.Main.immediate) {
+        if ((incomingTrailerYtIds.isNotEmpty() || gainsImdbId) &&
+            !trailerPreviewUrlsState.containsKey(itemId) && activeTrailerPreviewItemId == itemId) {
+            trailerPreviewNegativeCache.remove(itemId)
+            trailerPreviewLoadingIds.remove(itemId)
+            // Bump version so any in-flight pipeline for this item treats itself as stale
+            // and won't overwrite the retry result with a negative cache entry.
+            trailerPreviewRequestVersion++
+            val currentItem = findCatalogItemById(itemId) ?: return@launch
+            requestTrailerPreviewPipeline(currentItem)
+        }
     }
 }
 

@@ -6,6 +6,7 @@ import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection
 import androidx.media3.exoplayer.upstream.DefaultAllocator
 import com.nuvio.tv.core.player.thumbnail.PlaybackBufferReserve
@@ -43,12 +44,12 @@ internal class ReadAheadReserve(
             SystemClock.elapsedRealtime() - maxOf(cancelledAtMs, lastStallAtMs) < RETRY_QUIET_MS)
 
     /** Clamped again here because the budget can change while reserved. */
-    private fun effective(): Long = held.coerceAtMost(budget() * MAX_FRACTION_PERCENT / 100)
+    private fun effective(): Long = reservable(budget(), held)
 
     override fun reserve(bytes: Long) {
         if (cancelledByRebuffer || bytes <= 0L) return
         leaseUntilMs = SystemClock.elapsedRealtime() + LEASE_MS
-        held = bytes.coerceAtMost(budget() * MAX_FRACTION_PERCENT / 100)
+        held = reservable(budget(), bytes)
     }
 
     override fun giveBack(): Long {
@@ -66,6 +67,8 @@ internal class ReadAheadReserve(
     override fun yieldLoading(on: Boolean) {
         if (on) yieldGate.renew(SystemClock.elapsedRealtime()) else yieldGate.end()
     }
+
+    override val yieldHolding: Boolean get() = yieldGate.holding
 
     override fun release() {
         if (held <= 0L) return
@@ -113,8 +116,8 @@ internal class ReadAheadReserve(
         return holds
     }
 
-    private companion object {
-        const val TAG = "ThumbReserve"
+    internal companion object {
+        private const val TAG = "ThumbReserve"
         /** The cap never holds the read-ahead below this much buffered time. */
         const val MIN_AHEAD_US = 8_000_000L
         /** A stall this soon after the cap held loading back is blamed on the reserve. */
@@ -128,6 +131,16 @@ internal class ReadAheadReserve(
          * Half is often not enough for a cold 4K decode (~280 MB) on a Fire TV Stick.
          */
         const val MAX_FRACTION_PERCENT = 60L
+
+        /**
+         * What a reserve of [wantedBytes] may hold out of [budgetBytes]: [MAX_FRACTION_PERCENT] of the budget, and
+         * nothing from a budget already at the sizing minimum. A 2 GB box plays a 4K remux on the 50 MB minimum, and a
+         * 30 MB reserve on it left the film 20 MB (two seconds) right at its first frame.
+         */
+        fun reservable(budgetBytes: Long, wantedBytes: Long): Long {
+            if (budgetBytes <= BufferSizing.MIN_SIZED_BUFFER_MB * 1024L * 1024L) return 0L
+            return wantedBytes.coerceIn(0L, budgetBytes * MAX_FRACTION_PERCENT / 100)
+        }
     }
 }
 
@@ -146,6 +159,9 @@ class ReservableLoadControl(
     prioritizeTimeOverSizeThresholds: Boolean,
     backBufferDurationMs: Int,
     retainBackBufferFromKeyframe: Boolean,
+    topUpPieceBytes: Long = BufferTopUp.DEFAULT_PIECE_BYTES,
+    /** Set for buffers kept in the Java heap: loading never takes the buffer past it, whatever is buffered ahead. */
+    private val heapCeiling: StockBufferCeiling? = null,
 ) : DefaultLoadControl(
     allocator,
     minBufferMs,
@@ -156,21 +172,45 @@ class ReservableLoadControl(
     prioritizeTimeOverSizeThresholds,
     backBufferDurationMs,
     retainBackBufferFromKeyframe
-), PlaybackBufferReserve, BufferBudgetControl {
+), PlaybackBufferReserve, BufferBudgetControl, StartCushionControl {
     /** 0 until the first track selection. */
     @Volatile private var computedTargetBytes = 0
     @Volatile private var pressureCapBytes = -1L
+    @Volatile private var growthBytes = 0L
 
     override val bufferAllocator: DefaultAllocator = allocator
+
+    override val stopTrim: AllocatorStopTrim = AllocatorStopTrim(allocator)
+
+    override fun onStopped(playerId: PlayerId) {
+        super.onStopped(playerId)
+        stopTrim.onPlayerGone()
+    }
+
+    override fun onReleased(playerId: PlayerId) {
+        super.onReleased(playerId)
+        stopTrim.onPlayerGone()
+    }
+
+    override val maxBufferMs: Int = maxBufferMs
+
+    override val topUp: BufferTopUp = BufferTopUp(maxBufferMs, minBufferMs, topUpPieceBytes)
+    override val startCushion: StartCushion = StartCushion(bufferForPlaybackMs, maxBufferMs)
+
+    @Volatile override var backBufferBytes: Long = 0L
 
     override fun calculateTargetBufferBytes(trackSelectionArray: Array<out ExoTrackSelection?>): Int =
         super.calculateTargetBufferBytes(trackSelectionArray).also { computedTargetBytes = it }
 
     override val uncappedBudgetBytes: Long
-        get() = (if (targetBufferBytes != C.LENGTH_UNSET) targetBufferBytes else computedTargetBytes).toLong()
+        get() = (if (targetBufferBytes != C.LENGTH_UNSET) targetBufferBytes else computedTargetBytes).toLong() + growthBytes
 
     override fun setPressureCapBytes(bytes: Long) {
         pressureCapBytes = if (bytes < 0L) -1L else bytes
+    }
+
+    override fun setGrowthBytes(bytes: Long) {
+        growthBytes = bytes.coerceAtLeast(0L)
     }
 
     override fun allocatorTargetBytes(): Int =
@@ -205,18 +245,30 @@ class ReservableLoadControl(
     override fun giveBack(): Long = reserveCore.giveBack()
     override fun release() = reserveCore.release()
     override fun yieldLoading(on: Boolean) = reserveCore.yieldLoading(on)
+    override val yieldHolding: Boolean get() = reserveCore.yieldHolding
+
+    private fun atHeapCeiling(parameters: LoadControl.Parameters): Boolean = heapCeiling?.reached(
+        bufferAllocator.totalBytesAllocated.toLong(), bufferAllocator.memoryFootprint.toLong(),
+        lowAhead = parameters.bufferedDurationUs < minAheadUs) == true
 
     override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean =
-        if (reserveCore.holdsLoading(parameters) || overPressureCap(parameters)) false
-        else super.shouldContinueLoading(parameters) || parameters.bufferedDurationUs < minAheadUs
+        if (reserveCore.holdsLoading(parameters) || overPressureCap(parameters) || atHeapCeiling(parameters)) false
+        else super.shouldContinueLoading(parameters) || parameters.bufferedDurationUs < minAheadUs ||
+            topUp.wantsLoading(parameters.bufferedDurationUs, bufferAllocator.totalBytesAllocated.toLong(),
+                allocatorTargetBytes().toLong())
 
-    override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean =
-        super.shouldStartPlayback(parameters) || overPressureCap(parameters)
+    override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean = startCushion.shouldStart(
+        base = super.shouldStartPlayback(parameters) || overPressureCap(parameters) || atHeapCeiling(parameters),
+        rebuffering = parameters.rebuffering,
+        bufferedDurationUs = parameters.bufferedDurationUs,
+        allocatedBytes = bufferAllocator.totalBytesAllocated.toLong(),
+        targetBytes = allocatorTargetBytes().toLong(),
+    )
 
     companion object {
         /** Same as DefaultLoadControl.Builder().setBackBuffer(backBufferMs, true).build(). */
-        fun stock(backBufferMs: Int): ReservableLoadControl = ReservableLoadControl(
-            allocator = DefaultAllocator(/* trimOnReset= */ true, C.DEFAULT_BUFFER_SEGMENT_SIZE),
+        fun stock(backBufferMs: Int, heapCeiling: StockBufferCeiling? = null): ReservableLoadControl = ReservableLoadControl(
+            allocator = DefaultAllocator(/* trimOnReset= */ false, C.DEFAULT_BUFFER_SEGMENT_SIZE),
             minBufferMs = DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
             maxBufferMs = DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
             bufferForPlaybackMs = DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
@@ -225,6 +277,7 @@ class ReservableLoadControl(
             prioritizeTimeOverSizeThresholds = DefaultLoadControl.DEFAULT_PRIORITIZE_TIME_OVER_SIZE_THRESHOLDS,
             backBufferDurationMs = backBufferMs,
             retainBackBufferFromKeyframe = true,
+            heapCeiling = heapCeiling,
         )
     }
 }

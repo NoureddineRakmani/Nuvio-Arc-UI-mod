@@ -22,7 +22,7 @@ class StreamProviderLabelTest {
     @Test
     fun stremthruTorz_resolvesTorBox() = assertEquals(
         "TorBox",
-        provider("\u26a1 [TB]", "Torz\n4320p\nObsession (2025) 4320p HDR Ai Upscale -Mesc.mkv")
+        provider("\u26a1 [TB]", "Torz\n4320p\nExample Movie (2025) 4320p HDR Ai Upscale -Mesc.mkv")
     )
 
     @Test
@@ -38,11 +38,11 @@ class StreamProviderLabelTest {
     )
 
     @Test
-    fun torrentio_resolvesAllDebrid_notDebridLinkFromWebDl() = assertEquals(
+    fun tortoise_resolvesAllDebrid_notDebridLinkFromWebDl() = assertEquals(
         "AllDebrid",
         provider(
-            "[AD+] Torrentio",
-            "4k DV | HDR10+\nBackrooms.2026.2160p.iT.WEB-DL.DV.HDR10+.DDP5.1.Atmos.H265.MP4-BTM"
+            "[AD+] Tortoise",
+            "4k DV | HDR10+\nExample.Movie.2026.2160p.iT.WEB-DL.DV.HDR10+.DDP5.1.Atmos.H265.MP4-BTM"
         )
     )
 
@@ -75,6 +75,62 @@ class StreamProviderLabelTest {
     fun hdr_doesNotMatchDebrider() = assertEquals(
         "host.example",
         provider("Movie HDR HEVC", "2160p HDR10", host = "host.example")
+    )
+
+    @Test
+    fun packSizeInTerabytes_doesNotMatchTorBox() = assertEquals(
+        "Real-Debrid",
+        provider("[RD⚡] AIOStreams 2160p", "Example Show S01-S08\n1.7 TB · FraMeSToR")
+    )
+
+    @Test
+    fun packSizeAlone_fallsToHost() = assertEquals(
+        "192.168.0.29",
+        provider("AIOStreams 2160p", "1.7 TB · REMUX", host = "192.168.0.29")
+    )
+
+    @Test
+    fun torBoxTagAfterSize_stillMatches() = assertEquals(
+        "TorBox",
+        provider("[TB] 2160p", "1.7 TB", host = "192.168.0.29")
+    )
+
+    // --- Serving host ------------------------------------------------------------
+
+    @Test
+    fun servingHost_outranksLabel() = assertEquals(
+        "Real-Debrid",
+        resolveStreamProvider(
+            "[TB⚡] 2160p",
+            null,
+            "AIOStreams",
+            "192.168.0.29",
+            servingHost = "sgp1-4.download.real-debrid.com"
+        )
+    )
+
+    @Test
+    fun servingHost_namesStoreWhenLabelDoesNot() = assertEquals(
+        "Real-Debrid",
+        resolveStreamProvider(
+            "AIOStreams 2160p",
+            null,
+            "AIOStreams",
+            "192.168.0.29",
+            servingHost = "sgp1-4.download.real-debrid.com"
+        )
+    )
+
+    @Test
+    fun servingHost_unknownServerLeavesLabelInCharge() = assertEquals(
+        "TorBox",
+        resolveStreamProvider("[TB] 2160p", null, null, "192.168.0.29", servingHost = "192.168.0.29")
+    )
+
+    @Test
+    fun servingHost_nonStoreServiceLeavesLabelInCharge() = assertEquals(
+        "TorBox",
+        resolveStreamProvider("[TB] 2160p", null, null, null, servingHost = "stream.elfhosted.com")
     )
 
     // --- Fallback ----------------------------------------------------------------

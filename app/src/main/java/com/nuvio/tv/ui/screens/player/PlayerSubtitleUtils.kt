@@ -4,11 +4,21 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.text.Cue
+import java.util.concurrent.ConcurrentHashMap
 import com.nuvio.tv.ui.util.LANGUAGE_OVERRIDES
+import com.nuvio.tv.ui.util.LANGUAGE_WHITESPACE_RUN
 import com.nuvio.tv.ui.util.resolveLanguageNameAlias
 
 internal object PlayerSubtitleUtils {
+    private const val NORMALIZED_LANGUAGE_CACHE_LIMIT = 2_000
+    private val normalizedLanguageCache = ConcurrentHashMap<String, String>()
     fun normalizeLanguageCode(lang: String): String {
+        normalizedLanguageCache[lang]?.let { return it }
+        if (normalizedLanguageCache.size >= NORMALIZED_LANGUAGE_CACHE_LIMIT) normalizedLanguageCache.clear()
+        return computeNormalizedLanguageCode(lang).also { normalizedLanguageCache[lang] = it }
+    }
+
+    private fun computeNormalizedLanguageCode(lang: String): String {
         val code = lang.trim().lowercase()
         if (code.isBlank()) return ""
 
@@ -17,7 +27,7 @@ internal object PlayerSubtitleUtils {
             .replace('-', ' ')
             .replace('.', ' ')
             .replace('/', ' ')
-            .replace(Regex("\\s+"), " ")
+            .replace(LANGUAGE_WHITESPACE_RUN, " ")
             .trim()
 
         fun containsAny(vararg values: String): Boolean = values.any { value ->
@@ -48,12 +58,21 @@ internal object PlayerSubtitleUtils {
             return "ms"
         }
 
+        if (containsAny("hbs")) {
+            stripPrefixAndNormalizeLanguageCode(tokenized, "hbs")?.let { return it }
+        }
+
         resolveLanguageNameAlias(tokenized)?.let { return it }
 
         // LANGUAGE_OVERRIDES uses pt-BR (mixed case) — normalize to lowercase for consistency
         return LANGUAGE_OVERRIDES[code]?.lowercase()
             ?: LANGUAGE_OVERRIDES[normalizedCode]?.lowercase()
             ?: normalizedCode
+    }
+
+    private fun stripPrefixAndNormalizeLanguageCode(language: String, prefix: String): String? {
+        val stripped = language.replace(prefix,"").trim()
+        return LANGUAGE_OVERRIDES[stripped]?.lowercase()
     }
 
     fun matchesLanguageCode(language: String?, target: String): Boolean {
@@ -237,8 +256,12 @@ internal object PlayerSubtitleUtils {
      * to prevent Media3 SubtitlePainter from drawing colliding lines on top of each other.
      */
     fun mergeOverlappingCues(cues: List<Cue>): List<Cue> {
-        if (cues.size <= 1 || !cues.all { it.bitmap == null && it.line == Cue.DIMEN_UNSET }) {
-            return cues
+        if (cues.size <= 1) return cues
+        val unpositioned = cues.filter { it.bitmap == null && it.line == Cue.DIMEN_UNSET }
+        if (unpositioned.size <= 1) return cues
+        if (unpositioned.size < cues.size) {
+            val positioned = cues.filterNot { it.bitmap == null && it.line == Cue.DIMEN_UNSET }
+            return positioned + mergeOverlappingCues(unpositioned)
         }
         val validTexts = cues.mapNotNull { it.text }.filter { it.isNotBlank() }
         if (validTexts.isEmpty()) return emptyList()
@@ -254,6 +277,35 @@ internal object PlayerSubtitleUtils {
         } else {
             validTexts.distinct().joinToString("\n")
         }
-        return listOf(cues[0].buildUpon().setText(mergedText).build())
+        val first = cues[0]
+        val sharesPosition = cues.all { it.position == first.position && it.positionAnchor == first.positionAnchor }
+        val base = when {
+            sharesPosition -> first
+            else -> cues.firstOrNull { it.position == Cue.DIMEN_UNSET }
+                ?: first.buildUpon()
+                    .setPosition(Cue.DIMEN_UNSET)
+                    .setPositionAnchor(Cue.TYPE_UNSET)
+                    .setTextAlignment(null)
+                    .build()
+        }
+        return listOf(base.buildUpon().setText(mergedText).build())
     }
+
+    fun normalizeBottomCuePosition(cue: Cue): Cue {
+        if (cue.bitmap != null || cue.verticalType != Cue.TYPE_UNSET || cue.line == Cue.DIMEN_UNSET) {
+            return cue
+        }
+        val placedAwayFromBottom = when (cue.lineType) {
+            Cue.LINE_TYPE_FRACTION -> cue.line < BOTTOM_CUE_LINE_FRACTION
+            Cue.LINE_TYPE_NUMBER -> cue.line >= 0f
+            else -> false
+        }
+        if (placedAwayFromBottom) return cue
+        return cue.buildUpon()
+            .setLine(Cue.DIMEN_UNSET, Cue.TYPE_UNSET)
+            .setLineAnchor(Cue.TYPE_UNSET)
+            .build()
+    }
+
+    private const val BOTTOM_CUE_LINE_FRACTION = 0.6f
 }

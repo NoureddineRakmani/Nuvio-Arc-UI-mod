@@ -35,17 +35,28 @@ class ThumbRateLimitTest {
         fun waits(latched: Boolean, sinceHitMs: Long?, playing: Boolean, closed: Boolean = false) =
             ThumbRateLimit.waitsForPlayback(latched, sinceHitMs?.let { t - it } ?: 0L, t, playing, closed)
 
-        assertTrue(waits(latched = true, sinceHitMs = 120_000L, playing = true))
-        assertTrue(waits(latched = false, sinceHitMs = 59_999L, playing = true))
-        assertFalse(waits(latched = false, sinceHitMs = 60_000L, playing = true))
+        assertTrue(waits(latched = true, sinceHitMs = 180_000L, playing = true))
+        assertTrue(waits(latched = false, sinceHitMs = 119_999L, playing = true))
+        assertFalse(waits(latched = false, sinceHitMs = 120_000L, playing = true))
         assertFalse(waits(latched = false, sinceHitMs = null, playing = true))
 
         // Paused or held on the generating screen: playback reads nothing, so the latch alone never clears.
         assertTrue(waits(latched = true, sinceHitMs = 10_000L, playing = false))
-        assertFalse(waits(latched = true, sinceHitMs = 60_000L, playing = false))
+        assertFalse(waits(latched = true, sinceHitMs = 120_000L, playing = false))
         assertFalse(waits(latched = true, sinceHitMs = null, playing = false))
 
         assertFalse(waits(latched = true, sinceHitMs = 1_000L, playing = false, closed = true))
+    }
+
+    @Test fun aClampWithNoHitForTenMinutesIsNotWaitedOn() {
+        val t = 5_000_000L
+        assertTrue(ThumbRateLimit.playbackClamped(latched = true, lastHitAtMs = t - 9 * 60_000L, nowMs = t))
+        assertFalse(ThumbRateLimit.playbackClamped(latched = true, lastHitAtMs = t - 10 * 60_000L, nowMs = t))
+        assertFalse(ThumbRateLimit.playbackClamped(latched = false, lastHitAtMs = t - 1_000L, nowMs = t))
+        assertTrue(ThumbRateLimit.playbackClamped(latched = true, lastHitAtMs = 0L, nowMs = t))
+
+        assertTrue(ThumbRateLimit.waitsForPlayback(true, t - 9 * 60_000L, t, playing = true, playerClosed = false))
+        assertFalse(ThumbRateLimit.waitsForPlayback(true, t - 11 * 60_000L, t, playing = true, playerClosed = false))
     }
 
     @Test fun noUsableRetryAfterIsNull() {

@@ -9,7 +9,6 @@ import com.nuvio.tv.data.mediaserver.ServerPlayMethod
 import com.nuvio.tv.data.mediaserver.ServerPlaybackSession
 import com.nuvio.tv.data.mediaserver.ServerTrack
 import com.nuvio.tv.data.mediaserver.labelRes
-import com.nuvio.tv.data.mediaserver.mergeServerSkipIntervals
 import com.nuvio.tv.data.mediaserver.newerServerResume
 import com.nuvio.tv.data.mediaserver.readableTranscodeReason
 import com.nuvio.tv.data.mediaserver.serverPlaybackMessageRes
@@ -21,11 +20,13 @@ import com.nuvio.tv.domain.model.StreamBehaviorHints
 import com.nuvio.tv.domain.model.WatchProgress
 import com.nuvio.tv.domain.model.enabledAddons
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal fun PlayerRuntimeController.reportServerPlayback() {
     val url = currentStreamUrl
@@ -34,8 +35,11 @@ internal fun PlayerRuntimeController.reportServerPlayback() {
         reportedServerUrl = url.takeIf(serverPlayback::isServerSource)
         refreshServerTracks()
         if (reportedServerUrl == null) clearServerSkipIntervals()
+        clearServerChapters()
     }
     fetchServerSkipIntervals()
+    fetchServerChapters()
+    if (reportedServerUrl != null && isPlaceholderPlayback()) return
     val state = _uiState.value
     serverPlayback.onPlaybackSnapshot(
         url = reportedServerUrl,
@@ -58,7 +62,7 @@ internal fun PlayerRuntimeController.fetchServerSkipIntervals() {
         val intervals = serverPlayback.segments(url).toSkipIntervals(isMovie)
         if (!skipIntroEnabled || serverSkipFetchedKey != key) return@launch
         serverSkipIntervals = intervals
-        skipIntervals = mergeServerSkipIntervals(intervals, providerSkipIntervals)
+        recomputeMergedSkipIntervals()
     }
 }
 
@@ -66,7 +70,7 @@ internal fun PlayerRuntimeController.clearServerSkipIntervals() {
     serverSkipFetchedKey = null
     if (serverSkipIntervals.isEmpty()) return
     serverSkipIntervals = emptyList()
-    skipIntervals = providerSkipIntervals
+    recomputeMergedSkipIntervals()
 }
 
 internal fun PlayerRuntimeController.stopServerPlayback() {
@@ -137,18 +141,33 @@ internal fun PlayerRuntimeController.serverImdbId(contentId: String): String? =
 internal suspend fun PlayerRuntimeController.streamAddonsFor(videoId: String): List<Addon> =
     if (serverStreams.isNativeRequest(videoId)) emptyList() else addonRepository.getInstalledAddons().first().enabledAddons()
 
+/** [addons]' names in stream-source order, with built-in Usenet where the user placed it. */
+internal suspend fun PlayerRuntimeController.streamSourceOrder(addons: List<Addon>): List<String> {
+    val above = if (!usenetSourceSettings.available) null else withContext(Dispatchers.IO) {
+        runCatching { usenetSourceSettings.read(profileId).addonsAbove }.getOrNull()
+    }
+    return com.nuvio.tv.core.usenet.BuiltInUsenetOrder.sourceOrder(addons, above)
+}
+
 internal fun PlayerRuntimeController.serverSourceNames(type: String, videoId: String): List<String> =
     serverStreams.sources(type, videoId, season = null, episode = null).map { it.name }
 
-internal suspend fun PlayerRuntimeController.prepareServerStream(stream: Stream, quiet: Boolean = false): Stream? {
+/** With [replacing], the current server stream may be closed first when its server allows no more streams. */
+internal suspend fun PlayerRuntimeController.prepareServerStream(
+    stream: Stream,
+    quiet: Boolean = false,
+    replacing: Boolean = false
+): Stream? {
     val target = stream.serverTarget ?: return stream
     val session = try {
-        serverPlayback.prepare(target)
+        serverPlayback.prepare(target, replacing = if (replacing) reportedServerUrl ?: currentStreamUrl else null)
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {
         if (!quiet) {
-            Toast.makeText(context, context.getString(error.serverPlaybackMessageRes()), Toast.LENGTH_SHORT).show()
+            val message = error.serverPlaybackMessageRes()
+            val length = if (message == R.string.plex_remote_pass_needed) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+            Toast.makeText(context, context.getString(message), length).show()
         }
         return null
     }
@@ -267,6 +286,7 @@ private fun PlayerRuntimeController.restartServerStream(
 private fun PlayerRuntimeController.restartServerSession(session: ServerPlaybackSession, positionMs: Long) {
     currentStreamUrl = session.url
     currentHeaders = session.headers
+    currentClearKeys = null
     currentStreamMimeType = PlayerMediaSourceFactory.inferMimeType(
         url = session.url,
         filename = null,

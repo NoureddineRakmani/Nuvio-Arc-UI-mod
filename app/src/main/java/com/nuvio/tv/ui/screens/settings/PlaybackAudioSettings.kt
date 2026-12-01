@@ -14,12 +14,15 @@ import com.nuvio.tv.data.local.AVAILABLE_SUBTITLE_LANGUAGES
 import com.nuvio.tv.data.local.AudioLanguageOption
 import com.nuvio.tv.data.local.AudioOutputChannels
 import com.nuvio.tv.data.local.DeniedCodecHandling
+import com.nuvio.tv.data.local.NightModeLevel
 import com.nuvio.tv.data.local.PlayerPreference
 import com.nuvio.tv.data.local.PlayerSettings
 import com.nuvio.tv.data.local.SurroundChannelTarget
 import com.nuvio.tv.data.local.SurroundFormatMode
 import com.nuvio.tv.data.local.displayName
 import com.nuvio.tv.ui.screens.player.PlayerTunnelAvSyncPolicy
+import com.nuvio.tv.ui.screens.player.TvArcAudioOutput
+import com.nuvio.tv.ui.screens.player.nightModeLabelRes
 
 /** Format names in learned rejection entries ("route::GROUP"), in passthrough settings order. */
 internal fun learnedRejectionFormatLabels(entries: Set<String>): String {
@@ -52,6 +55,15 @@ internal fun PlaybackAudioSection(
     val isExoEngine = settings.usesExoPlayerEngine
 
     SettingsNote(text = stringResource(R.string.audio_passthrough_info))
+
+    SettingsSectionLabel(text = stringResource(R.string.audio_listening_section))
+    SettingsActionRow(
+        title = stringResource(R.string.audio_night_mode_label),
+        subtitle = stringResource(R.string.audio_night_mode_settings_sub),
+        value = stringResource(nightModeLabelRes(settings.nightMode)),
+        enabled = enabled,
+        onClick = { onOpenDialog(PlaybackDialog.NIGHT_MODE) }
+    )
 
     SettingsActionRow(
         title = stringResource(R.string.audio_preferred_lang),
@@ -234,6 +246,16 @@ private fun SurroundSettingsRows(
         onToggle = { onUpdate { setUseSystemPassthrough(!settings.useSystemPassthrough) } },
         enabled = enabled
     )
+    val tvArcOutput = remember { TvArcAudioOutput.isActive(context) }
+    if (tvArcOutput) {
+        SettingsActionRow(
+            title = stringResource(R.string.audio_dtshd_tv_passthrough),
+            subtitle = stringResource(R.string.audio_dtshd_tv_passthrough_sub),
+            value = dtsHdTvPassthroughLabel(settings.dtsHdTvPassthrough),
+            enabled = enabled && !settings.useSystemPassthrough,
+            onClick = { onOpenDialog(PlaybackDialog.DTS_HD_TV_PASSTHROUGH) }
+        )
+    }
     SettingsActionRow(
         title = stringResource(R.string.audio_surround_reset_iec_probe),
         subtitle = stringResource(R.string.audio_surround_reset_iec_probe_sub),
@@ -306,6 +328,11 @@ private fun surroundFormatModeLabel(mode: SurroundFormatMode): String = when (mo
 }
 
 @Composable
+private fun dtsHdTvPassthroughLabel(tvPassthrough: Boolean): String = stringResource(
+    if (tvPassthrough) R.string.audio_dtshd_tv_passthrough_tv else R.string.audio_dtshd_tv_passthrough_standard
+)
+
+@Composable
 private fun surroundChannelTargetLabel(target: SurroundChannelTarget): String = when (target) {
     SurroundChannelTarget.AUTO -> stringResource(R.string.audio_surround_channel_auto)
     SurroundChannelTarget.CH_2_0 -> stringResource(R.string.audio_surround_channel_2_0)
@@ -342,6 +369,14 @@ internal fun AudioSettingsDialogs(
             },
             onDismiss = onDismiss
         )
+        PlaybackDialog.NIGHT_MODE -> NightModeDialog(
+            selectedLevel = settings.nightMode,
+            onLevelSelected = { level ->
+                onUpdate { setNightMode(level) }
+                onDismiss()
+            },
+            onDismiss = onDismiss
+        )
         PlaybackDialog.AUDIO_OUTPUT_CHANNELS -> AudioOutputChannelsDialog(
             selectedChannels = settings.audioOutputChannels,
             onChannelsSelected = { channels ->
@@ -373,6 +408,19 @@ internal fun AudioSettingsDialogs(
                 onDismiss()
             },
             onDismiss = onDismiss
+        )
+        PlaybackDialog.DTS_HD_TV_PASSTHROUGH -> SettingsSingleChoiceDialog(
+            title = stringResource(R.string.audio_dtshd_tv_passthrough),
+            subtitle = stringResource(R.string.audio_dtshd_tv_passthrough_sub),
+            options = listOf(false, true).map { SettingsPickerOption(it, dtsHdTvPassthroughLabel(it)) },
+            selectedValue = settings.dtsHdTvPassthrough,
+            onOptionSelected = { tvPassthrough ->
+                onUpdate { setDtsHdTvPassthrough(tvPassthrough) }
+                onDismiss()
+            },
+            onDismiss = onDismiss,
+            width = 460.dp,
+            maxHeight = 320.dp
         )
         else -> Unit
     }
@@ -461,6 +509,47 @@ private fun SurroundFormatModeDialog(
         onDismiss = onDismiss,
         width = 460.dp,
         maxHeight = 320.dp
+    )
+}
+
+@Composable
+private fun NightModeDialog(
+    selectedLevel: NightModeLevel,
+    onLevelSelected: (NightModeLevel) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val options = listOf(
+        SettingsPickerOption(
+            NightModeLevel.OFF,
+            stringResource(R.string.audio_night_mode_off),
+            stringResource(R.string.audio_night_mode_off_desc)
+        ),
+        SettingsPickerOption(
+            NightModeLevel.LIGHT,
+            stringResource(R.string.audio_night_mode_light),
+            stringResource(R.string.audio_night_mode_light_desc)
+        ),
+        SettingsPickerOption(
+            NightModeLevel.MEDIUM,
+            stringResource(R.string.audio_night_mode_medium),
+            stringResource(R.string.audio_night_mode_medium_desc)
+        ),
+        SettingsPickerOption(
+            NightModeLevel.STRONG,
+            stringResource(R.string.audio_night_mode_strong),
+            stringResource(R.string.audio_night_mode_strong_desc)
+        )
+    )
+
+    SettingsSingleChoiceDialog(
+        title = stringResource(R.string.audio_night_mode_label),
+        subtitle = stringResource(R.string.audio_night_mode_dialog_subtitle),
+        options = options,
+        selectedValue = selectedLevel,
+        onOptionSelected = onLevelSelected,
+        onDismiss = onDismiss,
+        width = 460.dp,
+        maxHeight = 420.dp
     )
 }
 

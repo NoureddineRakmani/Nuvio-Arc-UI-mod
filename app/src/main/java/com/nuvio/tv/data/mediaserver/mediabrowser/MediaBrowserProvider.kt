@@ -6,9 +6,11 @@ import com.nuvio.tv.data.mediaserver.ServerCapability
 import com.nuvio.tv.data.mediaserver.ServerEpisode
 import com.nuvio.tv.data.mediaserver.ServerException
 import com.nuvio.tv.data.mediaserver.ServerFailure
+import com.nuvio.tv.data.mediaserver.ServerGenre
 import com.nuvio.tv.data.mediaserver.ServerIndexEntry
 import com.nuvio.tv.data.mediaserver.ServerItemDetails
 import com.nuvio.tv.data.mediaserver.ServerLibrary
+import com.nuvio.tv.data.mediaserver.ServerLibraryFilter
 import com.nuvio.tv.data.mediaserver.ServerLocation
 import com.nuvio.tv.data.mediaserver.ServerMediaKind
 import com.nuvio.tv.data.mediaserver.ServerPage
@@ -22,24 +24,29 @@ import com.nuvio.tv.data.mediaserver.ServerPlayerCapabilities
 import com.nuvio.tv.data.mediaserver.ServerProvider
 import com.nuvio.tv.data.mediaserver.ServerQuickConnect
 import com.nuvio.tv.data.mediaserver.ServerResumeEntry
+import com.nuvio.tv.data.mediaserver.ServerChapter
 import com.nuvio.tv.data.mediaserver.ServerSegment
 import com.nuvio.tv.data.mediaserver.ServerSegmentKind
 import com.nuvio.tv.data.mediaserver.ServerBytes
 import com.nuvio.tv.data.mediaserver.ServerSession
 import com.nuvio.tv.data.mediaserver.ServerSignIn
 import com.nuvio.tv.data.mediaserver.ServerSignInIssue
+import com.nuvio.tv.data.mediaserver.ServerSort
 import com.nuvio.tv.data.mediaserver.ServerThumbnailFormat
 import com.nuvio.tv.data.mediaserver.ServerTitle
 import com.nuvio.tv.data.mediaserver.ServerTitleQuery
 import com.nuvio.tv.data.mediaserver.ServerTrack
+import com.nuvio.tv.data.mediaserver.searchEach
 import com.nuvio.tv.data.mediaserver.ServerTrickplay
 import com.nuvio.tv.data.mediaserver.ServerTrickplaySet
 import com.nuvio.tv.data.mediaserver.ServerUserState
 import com.nuvio.tv.data.mediaserver.verifiedTitleMatches
 import com.nuvio.tv.domain.model.Subtitle
 import java.net.URLDecoder
+import java.util.concurrent.ConcurrentHashMap
 import okhttp3.OkHttpClient
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.DeserializationStrategy
 
 internal data class Endpoint(
@@ -56,6 +63,8 @@ internal abstract class MediaBrowserProvider(
     override val capabilities: Set<ServerCapability> = ServerCapability.entries.toSet() - ServerCapability.HOME_ROWS
 
     protected val client = MediaBrowserClient(authorizationHeader, http, identity)
+    private val fallbackGenres = ConcurrentHashMap<String, String>()
+    private val aioStreamsServers = ConcurrentHashMap<String, Boolean>()
 
     protected abstract fun viewsEndpoint(userId: String): Endpoint
 
@@ -215,7 +224,7 @@ internal abstract class MediaBrowserProvider(
         get(session, viewsEndpoint(session.userId), ItemsResult.serializer())
             .items
             .mapNotNull { view ->
-                val kind = libraryKind(view.collectionType) ?: return@mapNotNull null
+                val kind = libraryKind(view.collectionType, view.type) ?: return@mapNotNull null
                 ServerLibrary(id = view.id, name = view.name.orEmpty(), kind = kind)
             }
 
@@ -223,23 +232,67 @@ internal abstract class MediaBrowserProvider(
         session: ServerSession,
         library: ServerLibrary,
         start: Int,
-        limit: Int
+        limit: Int,
+        sort: ServerSort,
+        genreId: String?,
+        filter: ServerLibraryFilter
     ): ServerPage<ServerTitle> {
-        val result = get(
-            session,
-            itemsEndpoint(session.userId),
-            ItemsResult.serializer(),
-            itemQuery(library) + mapOf(
-                "sortBy" to if (library.kind == ServerMediaKind.COLLECTION) "SortName" else "DateCreated,SortName",
-                "sortOrder" to if (library.kind == ServerMediaKind.COLLECTION) "Ascending" else "Descending",
-                "startIndex" to start.toString(),
-                "limit" to limit.toString(),
-                "enableTotalRecordCount" to "true"
-            )
-        )
+        val key = "${session.connection.id}:${library.id}"
+        var result = libraryItems(session, library, start, limit, genreId ?: fallbackGenres[key], sort, filter)
+        if (genreId == null && filter == ServerLibraryFilter.NONE && result.items.isEmpty() && start == 0 && !fallbackGenres.containsKey(key) && library.kind != ServerMediaKind.COLLECTION) {
+            val genre = firstGenre(session, library).orEmpty()
+            fallbackGenres[key] = genre
+            if (genre.isNotEmpty()) result = libraryItems(session, library, start, limit, genre, sort, filter)
+        }
         val mapper = mapper(session)
         return ServerPage(result.items.mapNotNull(mapper::title), result.totalRecordCount)
     }
+
+    private suspend fun libraryItems(
+        session: ServerSession,
+        library: ServerLibrary,
+        start: Int,
+        limit: Int,
+        genreId: String?,
+        sort: ServerSort,
+        filter: ServerLibraryFilter
+    ): ItemsResult = get(
+        session,
+        itemsEndpoint(session.userId),
+        ItemsResult.serializer(),
+        itemQuery(library) + itemOrder(library, sort) + mapOf(
+            "genreIds" to genreId?.takeIf { it.isNotEmpty() },
+            "nameStartsWith" to filter.letter?.toString(),
+            "isPlayed" to "false".takeIf { filter.unwatched },
+            "startIndex" to start.toString(),
+            "limit" to limit.toString(),
+            "enableTotalRecordCount" to "true"
+        )
+    )
+
+    override suspend fun libraryGenres(session: ServerSession, library: ServerLibrary): List<ServerGenre> =
+        genres(session, library, limit = null)
+
+    /** Some libraries (AIOStreams catalogs) list nothing without a genre; their first genre opens them. */
+    private suspend fun firstGenre(session: ServerSession, library: ServerLibrary): String? =
+        try {
+            genres(session, library, limit = 1).firstOrNull()?.id
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+
+    private suspend fun genres(session: ServerSession, library: ServerLibrary, limit: Int?): List<ServerGenre> =
+        get(
+            session,
+            Endpoint("/Genres"),
+            ItemsResult.serializer(),
+            mapOf("parentId" to library.id, "userId" to session.userId, "sortBy" to "SortName", "limit" to limit?.toString())
+        ).items.mapNotNull { genre ->
+            val name = genre.name?.trim().orEmpty()
+            if (genre.id.isBlank() || name.isEmpty()) null else ServerGenre(genre.id, name)
+        }
 
     override suspend fun collectionPage(
         session: ServerSession,
@@ -266,20 +319,44 @@ internal abstract class MediaBrowserProvider(
 
     override suspend fun search(
         session: ServerSession,
-        library: ServerLibrary,
+        kind: ServerMediaKind,
+        libraries: List<ServerLibrary>,
         query: String,
         limit: Int
     ): List<ServerTitle> {
-        val result = get(
-            session,
-            itemsEndpoint(session.userId),
-            ItemsResult.serializer(),
-            itemQuery(library) + mapOf(
-                "searchTerm" to query,
-                "limit" to limit.toString()
-            )
-        )
-        return result.items.mapNotNull(mapper(session)::title)
+        val scopes = if (isAioStreams(session)) listOf(null) else libraries
+        val items = searchEach(scopes) { library ->
+            get(
+                session,
+                itemsEndpoint(session.userId),
+                ItemsResult.serializer(),
+                mapOf(
+                    "parentId" to library?.id,
+                    "recursive" to "true",
+                    "includeItemTypes" to kind.itemType(),
+                    "searchTerm" to query,
+                    "limit" to limit.toString(),
+                    "fields" to LIST_FIELDS,
+                    "imageTypeLimit" to "1",
+                    "enableImageTypes" to "Primary,Backdrop,Logo"
+                )
+            ).items
+        }
+        return items.mapNotNull(mapper(session)::title).distinctBy { it.preview.id }.take(limit)
+    }
+
+    /** AIOStreams answers a search the same in every catalog it lists, so it is searched once, without a library. */
+    private suspend fun isAioStreams(session: ServerSession): Boolean {
+        aioStreamsServers[session.apiRoot]?.let { return it }
+        val detected = try {
+            publicInfo(session.address).second.aioStreams != null
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            return false
+        }
+        aioStreamsServers[session.apiRoot] = detected
+        return detected
     }
 
     override suspend fun resumeItems(session: ServerSession, limit: Int): List<ServerResumeEntry> {
@@ -296,7 +373,7 @@ internal abstract class MediaBrowserProvider(
                 "enableUserData" to "true"
             )
         )
-        val allowed = session.connection.selectedLibraries.map { it.kind }.toSet()
+        val libraries = session.connection.selectedLibraries
         val mapper = mapper(session)
         return result.items
             .mapNotNull { item ->
@@ -304,12 +381,22 @@ internal abstract class MediaBrowserProvider(
                 val state = mapper.userState(item) ?: return@mapNotNull null
                 ServerResumeEntry(title, state)
             }
-            .filter { entry -> allowed.any { it.contentType == entry.title.preview.apiType } }
+            .filter { entry ->
+                val kind = ServerMediaKind.fromContentType(entry.title.preview.apiType)
+                kind != null && libraries.any { it.holds(kind) }
+            }
             .distinctBy { it.title.preview.id }
     }
 
     override suspend fun externalIds(session: ServerSession, itemId: String): TrackingExternalIds =
         item(session, itemId, "ProviderIds").externalIds()
+
+    override suspend fun titleExternalIds(session: ServerSession, itemId: String): TrackingExternalIds {
+        val item = item(session, itemId, "ProviderIds")
+        val seriesId = item.seriesId?.takeIf { item.type.equals("Episode", ignoreCase = true) && it.isNotBlank() }
+            ?: return item.externalIds()
+        return externalIds(session, seriesId)
+    }
 
     override suspend fun details(session: ServerSession, itemId: String): ServerItemDetails {
         val item = item(session, itemId, DETAIL_FIELDS)
@@ -362,7 +449,7 @@ internal abstract class MediaBrowserProvider(
             mapOf(
                 "parentId" to library.id,
                 "recursive" to "true",
-                "includeItemTypes" to library.itemType(),
+                "includeItemTypes" to library.kind.itemType(),
                 "fields" to "ProviderIds",
                 "enableImages" to "false",
                 "enableUserData" to "false",
@@ -407,7 +494,7 @@ internal abstract class MediaBrowserProvider(
             mapOf(
                 "parentId" to library.id,
                 "recursive" to "true",
-                "includeItemTypes" to library.itemType(),
+                "includeItemTypes" to library.kind.itemType(),
                 "fields" to "ProviderIds,ProductionYear",
                 "enableImages" to "false",
                 "enableUserData" to "false",
@@ -482,6 +569,20 @@ internal abstract class MediaBrowserProvider(
 
     protected open fun segmentItemId(itemId: String, mediaSourceId: String?): String = itemId
 
+    /** Emby also lists its intro and credits markers as chapters; only plain chapters are kept. */
+    override suspend fun chapters(session: ServerSession, itemId: String, mediaSourceId: String?): List<ServerChapter> =
+        try {
+            item(session, itemId, "Chapters").chapters.mapNotNull { chapter ->
+                if (chapter.markerType != null && !chapter.markerType.equals("Chapter", ignoreCase = true)) {
+                    return@mapNotNull null
+                }
+                val start = chapter.startPositionTicks ?: return@mapNotNull null
+                ServerChapter(start / TICKS_PER_MS, chapter.name?.trim()?.takeIf { it.isNotEmpty() })
+            }
+        } catch (_: ServerException) {
+            emptyList()
+        }
+
     override suspend fun trickplay(session: ServerSession, itemId: String, mediaSourceId: String): ServerTrickplaySet? {
         if (thumbnailFormat != ServerThumbnailFormat.TRICKPLAY) return null
         return trickplayLevels(item(session, itemId, "Trickplay").trickplay, itemId, mediaSourceId)
@@ -551,21 +652,25 @@ internal abstract class MediaBrowserProvider(
             enableDirectPlay = request.capabilities.allowDirectPlay,
             deviceProfile = deviceProfile(request.capabilities)
         )
-        val response = client.execute(
-            method = "POST",
-            baseUrl = session.apiRoot,
-            path = "/Items/${pathSegment(itemId)}/PlaybackInfo",
-            token = session.token,
-            query = mapOf(
-                "userId" to session.userId,
-                "mediaSourceId" to body.mediaSourceId,
-                "audioStreamIndex" to body.audioStreamIndex?.toString(),
-                "subtitleStreamIndex" to body.subtitleStreamIndex?.toString(),
-                "maxStreamingBitrate" to body.maxStreamingBitrate.toString(),
-                "enableDirectPlay" to body.enableDirectPlay.toString()
-            ),
-            body = client.json.encodeToString(PlaybackInfoRequest.serializer(), body)
-        )
+        val response = try {
+            client.execute(
+                method = "POST",
+                baseUrl = session.apiRoot,
+                path = "/Items/${pathSegment(itemId)}/PlaybackInfo",
+                token = session.token,
+                query = mapOf(
+                    "userId" to session.userId,
+                    "mediaSourceId" to body.mediaSourceId,
+                    "audioStreamIndex" to body.audioStreamIndex?.toString(),
+                    "subtitleStreamIndex" to body.subtitleStreamIndex?.toString(),
+                    "maxStreamingBitrate" to body.maxStreamingBitrate.toString(),
+                    "enableDirectPlay" to body.enableDirectPlay.toString()
+                ),
+                body = client.json.encodeToString(PlaybackInfoRequest.serializer(), body)
+            )
+        } catch (error: ServerException) {
+            throw playbackInfoFailure(error)
+        }
         val info = client.json.decodeFromString(PlaybackInfoResult.serializer(), response.body)
         return playbackSession(session, request, info, client.deviceId)
     }
@@ -580,10 +685,11 @@ internal abstract class MediaBrowserProvider(
         when (info.errorCode) {
             null -> Unit
             "NotAllowed" -> throw ServerException(ServerFailure.FORBIDDEN)
+            "RateLimitExceeded" -> throw ServerException(ServerFailure.STREAM_LIMIT, info.errorCode)
             else -> throw ServerException(ServerFailure.UNSUPPORTED, info.errorCode)
         }
         val source = info.mediaSources.firstOrNull { it.id == request.target.mediaSourceId }
-            ?: info.mediaSources.firstOrNull()
+            ?: info.mediaSources.firstOrNull { !it.isPlaceholder }
             ?: throw ServerException(ServerFailure.NOT_FOUND)
         val (url, method) = when {
             source.supportsDirectPlay && request.capabilities.allowDirectPlay -> buildUrl(
@@ -631,6 +737,20 @@ internal abstract class MediaBrowserProvider(
             transcodeOffered = source.transcodingUrl != null || source.supportsTranscoding
         )
     }
+
+    /** A play request refused with HTTP 429 for too many concurrent streams or transcodes. */
+    private fun playbackInfoFailure(error: ServerException): ServerException =
+        if (error.httpStatus != 429 || error.detail?.contains("concurrent", ignoreCase = true) != true) {
+            error
+        } else {
+            ServerException(
+                ServerFailure.STREAM_LIMIT,
+                error.message,
+                detail = error.detail,
+                httpStatus = error.httpStatus,
+                code = error.code
+            )
+        }
 
     private fun audioTracks(source: MediaSource, url: String, requestedIndex: Int?): List<ServerTrack> {
         val selected = queryValue(url, "AudioStreamIndex")?.toIntOrNull() ?: requestedIndex ?: source.defaultAudioStreamIndex
@@ -722,11 +842,17 @@ internal abstract class MediaBrowserProvider(
     private fun itemQuery(library: ServerLibrary): Map<String, String?> = mapOf(
         "parentId" to library.id,
         "recursive" to (library.kind != ServerMediaKind.COLLECTION).toString(),
-        "includeItemTypes" to library.itemType().takeUnless { library.kind == ServerMediaKind.COLLECTION },
+        "includeItemTypes" to library.kind.itemType().takeUnless { library.kind == ServerMediaKind.COLLECTION },
         "fields" to LIST_FIELDS,
         "imageTypeLimit" to "1",
         "enableImageTypes" to "Primary,Backdrop,Logo"
     )
+
+    private fun itemOrder(library: ServerLibrary, sort: ServerSort): Map<String, String> = when {
+        library.kind == ServerMediaKind.COLLECTION || sort == ServerSort.TITLE -> mapOf("sortBy" to "SortName", "sortOrder" to "Ascending")
+        sort == ServerSort.RELEASED -> mapOf("sortBy" to "PremiereDate,SortName", "sortOrder" to "Descending")
+        else -> mapOf("sortBy" to "DateCreated,SortName", "sortOrder" to "Descending")
+    }
 
     private val ServerSession.userId: String
         get() = connection.remoteUserId
@@ -741,10 +867,11 @@ internal abstract class MediaBrowserProvider(
             apiRoot + serverUrl
         }
 
-    private fun ServerLibrary.itemType(): String = when (kind) {
+    private fun ServerMediaKind.itemType(): String = when (this) {
         ServerMediaKind.MOVIE -> "Movie"
         ServerMediaKind.SERIES -> "Series"
         ServerMediaKind.COLLECTION -> "BoxSet"
+        ServerMediaKind.MIXED -> "Movie,Series"
     }
 
     private fun deviceProfile(capabilities: ServerPlayerCapabilities) = DeviceProfile(

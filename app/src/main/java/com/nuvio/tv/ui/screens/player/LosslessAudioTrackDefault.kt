@@ -1,5 +1,7 @@
 package com.nuvio.tv.ui.screens.player
 
+import androidx.media3.common.MimeTypes
+import com.nuvio.tv.core.player.AudioPassthroughPolicy
 import kotlinx.coroutines.flow.update
 
 /**
@@ -11,10 +13,16 @@ import kotlinx.coroutines.flow.update
  * an engine-failover carry-over, this default, then the engine's own default.
  *
  * The preference applies only within the first preferred language that has any
- * track; a lossless track is never chosen over the user's language. A track is
+ * track other than a commentary; a lossless track is never chosen over the user's
+ * language. When nothing lossless qualifies and the engine landed on a commentary,
+ * the main track is chosen instead. A track is
  * ranked only when its codec or name proves the tier (mpv reports plain "dts",
  * so it needs an MA / Master Audio hint; ExoPlayer's DTS-HD mime ranks as
  * lossless). The default is never persisted.
+ *
+ * Lossless that the app would only re-encode is not lossless at the receiver: when the top
+ * pick would be transcoded, a surround track of the same language that the output takes as it
+ * is goes first.
  */
 internal object LosslessAudioTrackDefault {
 
@@ -55,10 +63,26 @@ internal object LosslessAudioTrackDefault {
         return null
     }
 
+    fun isCommentaryRole(role: TrackRole?): Boolean =
+        role == TrackRole.COMMENTARY || role == TrackRole.AUDIO_DESCRIPTION
+
     fun isCommentaryLike(name: String?): Boolean {
         val n = name?.lowercase() ?: return false
         return commentaryHints.any { it in n }
     }
+
+    private fun isCommentary(track: TrackInfo): Boolean =
+        isCommentaryLike(track.name) || isCommentaryRole(track.role)
+
+    private fun languagePool(
+        tracks: List<TrackInfo>,
+        preferredLanguages: List<String>,
+        languageMatches: (String?, String) -> Boolean
+    ): List<TrackInfo> = preferredLanguages
+        .asSequence()
+        .map { lang -> tracks.filter { languageMatches(it.language, lang) && !isCommentary(it) } }
+        .firstOrNull { it.isNotEmpty() }
+        ?: tracks
 
     /**
      * Index of the track the default should select, or null when the engine's own pick
@@ -68,17 +92,14 @@ internal object LosslessAudioTrackDefault {
     fun pickDefaultIndex(
         tracks: List<TrackInfo>,
         preferredLanguages: List<String>,
-        languageMatches: (String?, String) -> Boolean
+        languageMatches: (String?, String) -> Boolean,
+        outputs: AudioTrackOutputs? = null
     ): Int? {
         if (tracks.isEmpty()) return null
 
-        // Candidate pool: the first preferred language that has any track; if no
-        // preferred language matches anything, the whole set.
-        val pool = preferredLanguages
-            .asSequence()
-            .map { lang -> tracks.filter { languageMatches(it.language, lang) } }
-            .firstOrNull { it.isNotEmpty() }
-            ?: tracks
+        // Candidate pool: the first preferred language that has a track other than a
+        // commentary; if no preferred language matches anything, the whole set.
+        val pool = languagePool(tracks, preferredLanguages, languageMatches)
 
         val ranked = pool.mapNotNull { track ->
             losslessTier(track.codec, track.name)?.let { tier -> track to tier }
@@ -90,18 +111,88 @@ internal object LosslessAudioTrackDefault {
         val byTierDesc = ranked.groupBy({ it.second }, { it.first })
             .toSortedMap(compareByDescending { it })
         for ((_, tierTracks) in byTierDesc) {
-            val clean = tierTracks.filterNot { isCommentaryLike(it.name) }
+            val clean = tierTracks.filterNot { isCommentary(it) }
             if (clean.isNotEmpty()) {
-                return clean
-                    .sortedWith(
-                        compareByDescending<TrackInfo> { it.channelCount ?: 0 }
-                            .thenBy { it.index }
-                    )
-                    .first()
-                    .index
+                val pick = mostChannels(clean)
+                val pickTrack = clean.first { it.index == pick }
+                if (outputs?.isTranscoded(pickTrack.codec) == true) {
+                    pickDirectSurround(pool, outputs)?.let { return it }
+                }
+                return pick
             }
         }
         return null
+    }
+
+    private fun pickDirectSurround(pool: List<TrackInfo>, outputs: AudioTrackOutputs): Int? {
+        val candidates = pool.filter {
+            !isCommentary(it) && (it.channelCount ?: 0) >= 6 && outputs.passesDirectly(it.codec)
+        }
+        val bestRank = candidates.maxOfOrNull(::directRank)?.takeIf { it > 0 } ?: return null
+        return mostChannels(candidates.filter { directRank(it) == bestRank })
+    }
+
+    private fun directRank(track: TrackInfo): Int = when (track.codec) {
+        "DTS-HD" -> 5
+        "E-AC-3-JOC" -> 4
+        "E-AC-3" -> if ("atmos" in track.name.lowercase()) 4 else 3
+        "DTS" -> 2
+        "AC-3" -> 1
+        else -> 0
+    }
+
+    /**
+     * Index of a main track to use instead of the engine's pick when that pick is a
+     * commentary, or null when the engine's pick should stand. Only used when
+     * [pickDefaultIndex] found nothing lossless.
+     */
+    fun pickInsteadOfCommentary(
+        tracks: List<TrackInfo>,
+        selectedIndex: Int,
+        preferredLanguages: List<String>,
+        languageMatches: (String?, String) -> Boolean
+    ): Int? {
+        val selected = tracks.firstOrNull { it.index == selectedIndex } ?: return null
+        if (!isCommentary(selected)) return null
+        val clean = tracks.filterNot { isCommentary(it) }
+        if (clean.isEmpty()) return null
+        return mostChannels(languagePool(clean, preferredLanguages, languageMatches))
+    }
+
+    private fun mostChannels(tracks: List<TrackInfo>): Int =
+        tracks
+            .sortedWith(
+                compareByDescending<TrackInfo> { it.channelCount ?: 0 }
+                    .thenBy { it.index }
+            )
+            .first()
+            .index
+}
+
+/** What the output does with a track, by the codec name the ExoPlayer track list shows. */
+internal class AudioTrackOutputs(
+    private val policy: AudioPassthroughPolicy,
+    private val transcodedMimes: Set<String>,
+    private val forceAc3: Boolean
+) {
+    fun isTranscoded(codec: String?): Boolean {
+        val mime = mimeOf(codec) ?: return false
+        return if (forceAc3) mime != MimeTypes.AUDIO_AC3 else mime in transcodedMimes
+    }
+
+    fun passesDirectly(codec: String?): Boolean {
+        val mime = mimeOf(codec) ?: return false
+        return !isTranscoded(codec) && !policy.deniesPassthrough(mime)
+    }
+
+    private fun mimeOf(codec: String?): String? = when (codec) {
+        "TrueHD" -> MimeTypes.AUDIO_TRUEHD
+        "DTS-HD" -> MimeTypes.AUDIO_DTS_HD
+        "DTS" -> MimeTypes.AUDIO_DTS
+        "E-AC-3" -> MimeTypes.AUDIO_E_AC3
+        "E-AC-3-JOC" -> MimeTypes.AUDIO_E_AC3_JOC
+        "AC-3" -> MimeTypes.AUDIO_AC3
+        else -> null
     }
 }
 
@@ -135,15 +226,26 @@ internal fun PlayerRuntimeController.applyLosslessAudioDefaultIfUnset(
 
     losslessAudioDefaultAppliedForStream = true
 
-    val pick = LosslessAudioTrackDefault.pickDefaultIndex(
+    val losslessPick = LosslessAudioTrackDefault.pickDefaultIndex(
         tracks = audioTracks,
+        preferredLanguages = mpvPreferredAudioLanguages,
+        languageMatches = { trackLanguage, preferred ->
+            PlayerSubtitleUtils.matchesLanguageCode(trackLanguage, preferred)
+        },
+        outputs = lastAppliedSurroundResolve
+            ?.takeUnless { isUsingMpvEngine() }
+            ?.let { AudioTrackOutputs(it.resolution.policy, it.deniedTranscodeMimes, it.forceAc3) }
+    )
+    val selectedIndex = audioTracks.indexOfFirst { it.isSelected }
+        .takeIf { it >= 0 } ?: _uiState.value.selectedAudioTrackIndex
+    val pick = losslessPick ?: LosslessAudioTrackDefault.pickInsteadOfCommentary(
+        tracks = audioTracks,
+        selectedIndex = selectedIndex,
         preferredLanguages = mpvPreferredAudioLanguages,
         languageMatches = { trackLanguage, preferred ->
             PlayerSubtitleUtils.matchesLanguageCode(trackLanguage, preferred)
         }
     )
-    val selectedIndex = audioTracks.indexOfFirst { it.isSelected }
-        .takeIf { it >= 0 } ?: _uiState.value.selectedAudioTrackIndex
     if (pick == null || pick == selectedIndex) {
         logSwitchTrace(
             stage = "lossless-default",
@@ -157,7 +259,8 @@ internal fun PlayerRuntimeController.applyLosslessAudioDefaultIfUnset(
     val target = audioTracks[pick]
     logSwitchTrace(
         stage = "lossless-default",
-        message = "result=apply index=$pick codec=${target.codec} lang=${target.language} " +
+        message = "result=apply reason=${if (losslessPick != null) "lossless" else "not-commentary"} " +
+            "index=$pick codec=${target.codec} lang=${target.language} " +
             "name=${target.name} channels=${target.channelCount} was=$selectedIndex"
     )
     selectAudioTrack(pick)

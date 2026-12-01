@@ -34,7 +34,7 @@ internal class MediaBrowserMapper(
             type = kind.domainType(),
             rawType = kind.contentType,
             name = item.name.orEmpty(),
-            poster = item.primaryImage(),
+            poster = rowPoster(item.id, item.imageTags["Primary"]),
             posterShape = PosterShape.POSTER,
             background = item.backdropImage(),
             logo = item.logoImage(),
@@ -61,7 +61,7 @@ internal class MediaBrowserMapper(
             id = ref(seriesId),
             type = ContentType.SERIES,
             name = item.seriesName ?: item.name.orEmpty(),
-            poster = item.seriesPrimaryImageTag?.let { image(seriesId, "Primary", it, maxHeight = 600) },
+            poster = rowPoster(seriesId, item.seriesPrimaryImageTag),
             posterShape = PosterShape.POSTER,
             background = item.backdropImage(),
             logo = item.logoImage(),
@@ -141,7 +141,7 @@ internal class MediaBrowserMapper(
     fun candidates(item: BaseItem): List<ServerCandidate> {
         if (item.isMissing) return emptyList()
         val itemRef = ServerItemRef(connectionId, item.id)
-        return item.mediaSources.map { source ->
+        return item.mediaSources.filterNot { it.isPlaceholder }.map { source ->
             val video = source.mediaStreams.firstOrNull { it.type.equals("Video", ignoreCase = true) }
             val filename = source.path?.substringAfterLast('/')?.substringAfterLast('\\')?.takeIf { it.isNotBlank() }
             ServerCandidate(
@@ -170,6 +170,13 @@ internal class MediaBrowserMapper(
                 "quality" to "90"
             )
         )
+
+    /** Row art at the size Home draws it; a title's own page keeps the larger size. */
+    private fun rowPoster(itemId: String, tag: String?): String? {
+        tag ?: return null
+        val width = com.nuvio.tv.data.mediaserver.DrawnArtworkWidths.current?.poster
+        return if (width != null) image(itemId, "Primary", tag, maxWidth = width) else image(itemId, "Primary", tag, maxHeight = 600)
+    }
 
     private fun BaseItem.primaryImage(): String? =
         imageTags["Primary"]?.let { image(id, "Primary", it, maxHeight = 600) }
@@ -216,10 +223,11 @@ private fun providerNamespace(key: String): String = when (val name = key.trim()
     else -> name
 }
 
-internal fun libraryKind(collectionType: String?): ServerMediaKind? = when (collectionType?.lowercase()) {
+internal fun libraryKind(collectionType: String?, type: String? = null): ServerMediaKind? = when (collectionType?.lowercase()) {
     "movies" -> ServerMediaKind.MOVIE
     "tvshows" -> ServerMediaKind.SERIES
     "boxsets" -> ServerMediaKind.COLLECTION
+    null, "", "mixed" -> ServerMediaKind.MIXED.takeIf { type.equals("CollectionFolder", ignoreCase = true) }
     else -> null
 }
 

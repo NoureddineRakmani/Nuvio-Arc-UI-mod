@@ -12,6 +12,7 @@ import com.nuvio.tv.core.tracking.TrackingMembershipApplyResult
 import com.nuvio.tv.core.tracking.TrackingProviderId
 import com.nuvio.tv.core.tracking.LOCAL_LIBRARY_LIST_KEY
 import com.nuvio.tv.core.tracking.TrackingMembershipMutationException
+import com.nuvio.tv.core.tracking.defaultToggleAdds
 import com.nuvio.tv.core.tracking.dispatchTrackingMembershipChanges
 import com.nuvio.tv.core.tracking.TrackingRefreshIntent
 import com.nuvio.tv.core.tracking.effectiveLibrarySourceMode
@@ -62,6 +63,7 @@ class LibraryRepositoryImpl @Inject constructor(
     private val trackingProviders: TrackingLibraryProviderRegistry,
     private val profileManager: ProfileManager,
     private val genreFill: LibraryGenreFill,
+    private val addonEventDispatcher: AddonEventDispatcher,
 ) : LibraryRepository {
 
     private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -159,7 +161,7 @@ class LibraryRepositoryImpl @Inject constructor(
             val provider = mode.providerId?.let(trackingProviders::provider)
             if (provider != null) {
                 provider.observeMembership(itemId, itemType)
-                    .map { memberships -> memberships.isNotEmpty() }
+                    .map { memberships -> memberships.any(provider::countsAsInLibrary) }
             } else {
                 libraryPreferences.isInLibrary(itemId = itemId, itemType = itemType)
             }
@@ -187,11 +189,18 @@ class LibraryRepositoryImpl @Inject constructor(
     override suspend fun toggleDefault(
         item: LibraryEntryInput,
         confirmedRemovalProviders: Set<TrackingProviderId>
+    ): TrackingMembershipApplyResult = withAddonLibraryEvent(item) {
+        toggleDefaultInternal(item, confirmedRemovalProviders)
+    }
+
+    private suspend fun toggleDefaultInternal(
+        item: LibraryEntryInput,
+        confirmedRemovalProviders: Set<TrackingProviderId>
     ): TrackingMembershipApplyResult {
         val provider = sourceMode.first().providerId?.let(trackingProviders::provider)
         if (provider != null) {
             if (item.isServerItem) throw IllegalStateException(appContext.getString(R.string.library_server_title_unsupported))
-            val currentMembership = provider.getMembershipSnapshot(item).listMembership
+            val currentMembership = provider.getDefaultMembershipSnapshot(item).listMembership
             val changes = ListMembershipChanges(
                 provider.toggledDefaultMembership(currentMembership)
             )
@@ -207,7 +216,7 @@ class LibraryRepositoryImpl @Inject constructor(
                 changes = changes,
                 destructiveRemovalConfirmed = provider.providerId in confirmedRemovalProviders
             )
-            return TrackingMembershipApplyResult()
+            return TrackingMembershipApplyResult(added = defaultToggleAdds(currentMembership, changes.desiredMembership))
         }
 
         val profileId = profileManager.activeProfileId.value
@@ -229,7 +238,7 @@ class LibraryRepositoryImpl @Inject constructor(
             )
         }
         triggerRemoteSync(profileId)
-        return TrackingMembershipApplyResult()
+        return TrackingMembershipApplyResult(added = !isInLocal)
     }
 
     override suspend fun getMembershipSnapshot(item: LibraryEntryInput): ListMembershipSnapshot {
@@ -255,6 +264,33 @@ class LibraryRepositoryImpl @Inject constructor(
     }
 
     override suspend fun applyMembershipChanges(
+        item: LibraryEntryInput,
+        changes: ListMembershipChanges,
+        confirmedRemovalProviders: Set<TrackingProviderId>
+    ): TrackingMembershipApplyResult = withAddonLibraryEvent(item) {
+        applyMembershipChangesInternal(item, changes, confirmedRemovalProviders)
+    }
+
+    private suspend inline fun withAddonLibraryEvent(
+        item: LibraryEntryInput,
+        mutation: () -> TrackingMembershipApplyResult
+    ): TrackingMembershipApplyResult {
+        if (!addonEventDispatcher.hasEnabledAddonFor(ADDON_LIBRARY_RESOURCE)) return mutation()
+        val wasInLibrary = isInLibrary(item.itemId, item.itemType).first()
+        val result = mutation()
+        if (result.requiresRemovalConfirmation) return result
+        val isInLibraryNow = isInLibrary(item.itemId, item.itemType).first()
+        if (wasInLibrary != isInLibraryNow) {
+            addonEventDispatcher.library(
+                type = item.itemType,
+                id = item.itemId,
+                action = if (isInLibraryNow) AddonLibraryAction.LIBRARY_ADD else AddonLibraryAction.LIBRARY_REMOVE
+            )
+        }
+        return result
+    }
+
+    private suspend fun applyMembershipChangesInternal(
         item: LibraryEntryInput,
         changes: ListMembershipChanges,
         confirmedRemovalProviders: Set<TrackingProviderId>

@@ -1,6 +1,5 @@
 package com.nuvio.tv.ui.components
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
@@ -10,7 +9,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
@@ -22,6 +20,7 @@ import com.nuvio.tv.domain.model.RottenTomatoesStatus
 import com.nuvio.tv.ui.theme.NuvioTheme
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
+import kotlin.math.roundToInt
 
 @Composable
 fun MDBListRatingsRow(
@@ -62,59 +61,43 @@ private fun RatingBadge(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        when (provider) {
-            "audience" -> {
-                Image(
-                    painter = painterResource(
-                        id = when (ratings.audienceStatus) {
-                            RottenTomatoesStatus.VERIFIED_HOT -> R.drawable.mdblist_audience_verified_hot
-                            RottenTomatoesStatus.STALE -> R.drawable.mdblist_audience_stale
-                            else -> R.drawable.mdblist_audience
-                        }
-                    ),
-                    contentDescription = null,
-                    modifier = Modifier.size(squareIconSize)
-                )
+        val iconRes = when (provider) {
+            "audience" -> when (ratings.audienceStatus) {
+                RottenTomatoesStatus.VERIFIED_HOT -> R.drawable.mdblist_audience_verified_hot
+                RottenTomatoesStatus.STALE -> R.drawable.mdblist_audience_stale
+                else -> R.drawable.mdblist_audience
             }
-            "metacritic" -> {
-                Image(
-                    painter = painterResource(id = R.drawable.mdblist_metacritic),
-                    contentDescription = null,
-                    modifier = Modifier.size(squareIconSize)
-                )
+            "metacritic" -> R.drawable.mdblist_metacritic
+            "trakt" -> R.raw.mdblist_trakt
+            "imdb" -> R.raw.imdb_logo_2016
+            "tmdb" -> R.raw.mdblist_tmdb
+            "letterboxd" -> R.raw.mdblist_letterboxd
+            "mal" -> R.raw.mdblist_mal
+            "tomatoes" -> when (ratings.tomatoesStatus) {
+                RottenTomatoesStatus.CERTIFIED_FRESH -> R.raw.mdblist_tomatoes_certified
+                RottenTomatoesStatus.ROTTEN -> R.raw.mdblist_tomatoes_rotten
+                else -> R.raw.mdblist_tomatoes
             }
-            else -> {
-                val isImdb = provider == "imdb"
-                val rawRes = when (provider) {
-                    "trakt" -> R.raw.mdblist_trakt
-                    "imdb" -> R.raw.imdb_logo_2016
-                    "tmdb" -> R.raw.mdblist_tmdb
-                    "letterboxd" -> R.raw.mdblist_letterboxd
-                    "mal" -> R.raw.mdblist_mal
-                    "tomatoes" -> when (ratings.tomatoesStatus) {
-                        RottenTomatoesStatus.CERTIFIED_FRESH -> R.raw.mdblist_tomatoes_certified
-                        RottenTomatoesStatus.ROTTEN -> R.raw.mdblist_tomatoes_rotten
-                        else -> R.raw.mdblist_tomatoes
-                    }
-                    else -> return
-                }
-                val model = remember(context, rawRes) {
-                    ImageRequest.Builder(context)
-                        .data(rawRes)
-                        .build()
-                }
-                AsyncImage(
-                    model = model,
-                    contentDescription = null,
-                    modifier = Modifier.size(if (isImdb) iconSize else squareIconSize),
-                    contentScale = ContentScale.Fit
-                )
-            }
+            else -> return
         }
+        // Every badge goes through Coil, which decodes off the main thread and keeps the icon in memory.
+        val model = remember(context, iconRes) {
+            ImageRequest.Builder(context)
+                .data(iconRes)
+                .build()
+        }
+        AsyncImage(
+            model = model,
+            contentDescription = null,
+            modifier = Modifier.size(if (provider == "imdb") iconSize else squareIconSize),
+            contentScale = ContentScale.Fit
+        )
         Text(
             text = formatMDBListRating(provider, rating),
             style = MaterialTheme.typography.labelMedium,
-            color = NuvioTheme.extendedColors.textSecondary
+            color = NuvioTheme.extendedColors.textSecondary,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
@@ -131,9 +114,11 @@ private fun getRatingValue(ratings: MDBListRatings, provider: String): Double? =
     else -> null
 }
 
-private fun formatMDBListRating(provider: String, rating: Double): String {
+internal fun formatMDBListRating(provider: String, rating: Double): String {
     return when (provider) {
-        "imdb", "tmdb", "letterboxd" -> String.format("%.1f", rating)
+        // MDBList sends TMDB out of 100; a fractional value under 10 is out of 10. Whole number like the details hero.
+        "tmdb" -> (if (rating < 10.0 && rating % 1.0 != 0.0) rating * 10.0 else rating).roundToInt().toString()
+        "imdb", "letterboxd" -> String.format("%.1f", rating)
         else -> {
             if (rating % 1.0 == 0.0) rating.toInt().toString() else String.format("%.1f", rating)
         }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
@@ -73,6 +74,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 
 // Vertical poster prefetch: rows just outside the viewport on BOTH flanks get their
 // leading posters decoded ahead of arrival (symmetric, direction-agnostic -- the return
@@ -81,6 +84,11 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 private const val VERTICAL_POSTER_PREFETCH_AHEAD_ROWS = 2
 private const val VERTICAL_POSTER_PREFETCH_ITEMS_PER_ROW = 8
 private const val VERTICAL_POSTER_PREFETCH_MAX_IN_FLIGHT = 32
+private const val VERTICAL_POSTER_PREFETCH_MAX_IN_FLIGHT_SCROLLING = 8
+
+/** Poster requests the vertical pre-load may have running; the rest start when the list stops. */
+internal fun verticalPosterPrefetchInFlightLimit(scrolling: Boolean): Int =
+    if (scrolling) VERTICAL_POSTER_PREFETCH_MAX_IN_FLIGHT_SCROLLING else VERTICAL_POSTER_PREFETCH_MAX_IN_FLIGHT
 
 @OptIn(
     ExperimentalFoundationApi::class,
@@ -91,6 +99,7 @@ private const val VERTICAL_POSTER_PREFETCH_MAX_IN_FLIGHT = 32
 @Composable
 internal fun ModernHomeRowsList(
     isVerticalRowsScrollingState: State<Boolean>,
+    verticalMoveInFlight: VerticalMoveInFlight,
     carouselRows: StableList<HeroCarouselRow>,
     verticalRowListState: LazyListState,
     focusedItemByRow: StableRef<MutableMap<String, Int>>,
@@ -109,7 +118,9 @@ internal fun ModernHomeRowsList(
     onRowItemFocusedInternal: (String, Int, Boolean) -> Unit,
     onNavigateToDetail: (String, String, String) -> Unit,
     onNavigateToFolderDetail: (String, String) -> Unit,
+    onNavigateToCatalogSeeAll: (String, String, String) -> Unit = { _, _, _ -> },
     onLoadMoreCatalog: (String, String, String) -> Unit,
+    onServerArtworkWindow: (List<Pair<String, List<MetaPreview>>>) -> Unit = {},
     onContinueWatchingClick: (ContinueWatchingItem) -> Unit,
     onContinueWatchingOptions: (ContinueWatchingItem) -> Unit,
     onRequestLazyCatalogLoad: (String) -> Unit,
@@ -117,6 +128,7 @@ internal fun ModernHomeRowsList(
     onExpandedCatalogFocusKeyChange: (String?) -> Unit,
     isCatalogItemWatched: (MetaPreview) -> Boolean,
     onCatalogItemLongPress: (MetaPreview, String) -> Unit,
+    onFolderLongPress: (collectionId: String, folderId: String) -> Unit = { _, _ -> },
     onItemFocus: (MetaPreview) -> Unit,
     onPreloadAdjacentItem: (MetaPreview) -> Unit,
     enrichedPreviews: State<StableMap<String, MetaPreview>>,
@@ -124,6 +136,7 @@ internal fun ModernHomeRowsList(
     trailerPreviewAudioUrls: StableMap<String, String>,
     useLandscapePosters: Boolean,
     alwaysShowLandscapeClearlogo: Boolean = false,
+    addonLandscapeBackdropLogo: Boolean = false,
     showLabels: Boolean,
     posterCardCornerRadius: Dp,
     focusedPosterBackdropTrailerMuted: Boolean,
@@ -176,6 +189,12 @@ internal fun ModernHomeRowsList(
     var verticalFocusJob by remember { mutableStateOf<Job?>(null) }
     val stableItemFocusRequestersByRow = remember { mutableMapOf<String, StableRef<MutableMap<Int, FocusRequester>>>() }
     val verticalHeading = remember { VerticalHeading() }
+    val rowPinGates = remember { HashMap<String, RowPinGate>() }
+    val rowKeySet = remember(carouselRows) { carouselRows.list.mapTo(HashSet()) { it.key } }
+    androidx.compose.runtime.SideEffect { syncRowPinGates(rowPinGates, rowKeySet) }
+    val rowsMovingState = remember(isVerticalRowsScrollingState) {
+        derivedStateOf { homeRowsMoving(isVerticalRowsScrollingState.value, verticalMoveInFlight) }
+    }
     // Up and Down keep the column, in the item coordinates every Home row shares.
     fun focusedCardCenter(): Int? {
         val rowKey = activeRowKey.value ?: return null
@@ -225,23 +244,71 @@ internal fun ModernHomeRowsList(
         return (focusedItemByRowMap[row.key] ?: 0).coerceIn(0, last) to "remembered"
     }
     fun logColumnMove(from: String?, centerPx: Int?, to: String, index: Int, reason: String) {
+        if (!android.util.Log.isLoggable("HomeColumn", android.util.Log.DEBUG)) return
         android.util.Log.d("HomeColumn", "move from=$from col=${centerPx ?: "none"}px to=$to index=$index reason=$reason")
     }
 
     val density = LocalDensity.current
+    val rowRestInsetPx = with(density) { MODERN_ROW_HEADER_FOCUS_INSET.roundToPx() }
     val context = LocalContext.current
     val layoutDirection = LocalLayoutDirection.current
     val verticalPrefetchImageLoader = context.imageLoader
-    val imageViewport = remember { com.nuvio.tv.core.image.HomePosterViewport() }
+    val imageViewport = remember {
+        com.nuvio.tv.core.image.HomeStartCalm.begin()
+        com.nuvio.tv.core.image.HomePosterViewport()
+    }
     com.nuvio.tv.core.image.HomePosterVisit(imageViewport)
+    // First and last visible row, -1 when nothing is laid out. The collectors below read it, so only one of them
+    // runs on every scroll frame.
+    val visibleRowRange = remember(verticalRowListState) { mutableStateOf(-1 to -1) }
     LaunchedEffect(verticalRowListState) {
-        snapshotFlow { verticalRowListState.layoutInfo.visibleItemsInfo.map { it.index } to verticalRowListState.isScrollInProgress }.collect { (visible, scrolling) ->
+        snapshotFlow {
+            val visible = verticalRowListState.layoutInfo.visibleItemsInfo
+            Triple(
+                visible.firstOrNull()?.index ?: -1,
+                visible.lastOrNull()?.index ?: -1,
+                verticalRowListState.isScrollInProgress
+            )
+        }.collect { (first, last, scrolling) ->
             imageViewport.scrolling = scrolling
-            imageViewport.firstRow = visible.firstOrNull() ?: 0
-            imageViewport.lastRow = visible.lastOrNull() ?: 1
+            imageViewport.firstRow = if (first >= 0) first else 0
+            imageViewport.lastRow = if (last >= 0) last else 1
+            visibleRowRange.value = first to last
         }
     }
+    LaunchedEffect(verticalRowListState) {
+        snapshotFlow {
+            verticalRowListState.isScrollInProgress || rowListStatesMap.values.any { it.isScrollInProgress }
+        }.collectLatest { scrolling ->
+            if (scrolling) {
+                while (true) {
+                    com.nuvio.tv.core.image.HomePosterScroll.reportScrolling()
+                    delay(com.nuvio.tv.core.image.HOME_SCROLL_REPORT_EVERY_MS)
+                }
+            } else {
+                delay(com.nuvio.tv.core.image.HOME_SCROLL_LANES_RESTORE_MS)
+                com.nuvio.tv.core.image.HomePosterScroll.reportStopped()
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { com.nuvio.tv.core.image.HomePosterScroll.reportStopped() }
+    }
     val latestCarouselRowsForImagePrefetch = rememberUpdatedState(carouselRows)
+    val latestOnServerArtworkWindow = rememberUpdatedState(onServerArtworkWindow)
+    LaunchedEffect(verticalRowListState) {
+        snapshotFlow {
+            val visible = verticalRowListState.layoutInfo.visibleItemsInfo
+            val rows = visible.firstOrNull()?.index?.let { it..visible.last().index } ?: IntRange.EMPTY
+            serverArtworkWindow(latestCarouselRowsForImagePrefetch.value.list, rows) { key ->
+                rowListStatesMap[key]?.layoutInfo?.visibleItemsInfo?.takeIf { it.isNotEmpty() }
+                    ?.let { it.first().index..it.last().index }
+            }
+        }
+            .distinctUntilChanged()
+            .debounce(150L)
+            .collect { window -> if (window.isNotEmpty()) latestOnServerArtworkWindow.value(window) }
+    }
     ProgressiveHomePosterWarmup(
         rows = latestCarouselRowsForImagePrefetch,
         viewport = imageViewport,
@@ -249,6 +316,7 @@ internal fun ModernHomeRowsList(
         verticalScrolling = isVerticalRowsScrollingState,
         useLandscapePosters = useLandscapePosters,
         alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,
+        addonLandscapeBackdropLogo = addonLandscapeBackdropLogo,
         portraitWidth = portraitCatalogCardWidth,
         portraitHeight = portraitCatalogCardHeight,
         landscapeWidth = landscapeCatalogCardWidth,
@@ -260,6 +328,8 @@ internal fun ModernHomeRowsList(
         verticalRowListState,
         density,
         useLandscapePosters,
+        alwaysShowLandscapeClearlogo,
+        addonLandscapeBackdropLogo,
         effectiveExpandEnabled,
         portraitCatalogCardWidth,
         portraitCatalogCardHeight,
@@ -268,10 +338,9 @@ internal fun ModernHomeRowsList(
     ) {
         var previousFirstRow = -1
         val inFlight = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Job>>()
+        val prefetchScope = this
         snapshotFlow {
-            val visible = verticalRowListState.layoutInfo.visibleItemsInfo
-            val first = visible.firstOrNull()?.index ?: -1
-            val last = visible.lastOrNull()?.index ?: -1
+            val (first, last) = visibleRowRange.value
             // Retry warming when nearby catalogue placeholders become real items,
             // even if the viewport itself has not moved.
             val nearby = latestCarouselRowsForImagePrefetch.value.list
@@ -281,7 +350,8 @@ internal fun ModernHomeRowsList(
         }
             .distinctUntilChanged()
             .debounce(120L) // VERTICAL_PREFETCH_DEBOUNCE_MS
-            .collect { (firstVisibleRowIndex, lastVisibleRowIndex, _) ->
+            .collectLatest { (firstVisibleRowIndex, lastVisibleRowIndex, _) ->
+                com.nuvio.tv.core.image.HomeStartCalm.awaitEnd { imageViewport.visibleRequests.get() > 0 }
                 val warmRows = com.nuvio.tv.core.image.homePosterPrefetchRows(
                     firstVisibleRowIndex, lastVisibleRowIndex, previousFirstRow, VERTICAL_POSTER_PREFETCH_AHEAD_ROWS
                 )
@@ -298,33 +368,13 @@ internal fun ModernHomeRowsList(
                 val viewportWidth = verticalRowListState.layoutInfo.viewportSize.width
                 // Visible cards own their requests. Warm upcoming rows in order,
                 // then the preceding row, without launching a second copy of visible artwork.
-                for (index in warmRows) {
-                    val row = rows.getOrNull(index) ?: continue
-                    val leadingItem = row.items.list.firstOrNull() ?: continue
-                    if (leadingItem.payload is ModernPayload.ContinueWatching) continue
-                    val leadingMetrics = leadingItem.catalogCardRequestMetrics(
-                        useLandscapePosters = useLandscapePosters,
-                        portraitCardWidth = portraitCatalogCardWidth,
-                        portraitCardHeight = portraitCatalogCardHeight,
-                        landscapeCardWidth = landscapeCatalogCardWidth,
-                        landscapeCardHeight = landscapeCatalogCardHeight,
-                        expandEnabled = false
-                    )
-                    val leadingWidth = with(density) { leadingMetrics.width.roundToPx() }.coerceAtLeast(1)
-                    val warmCount = if (viewportWidth > 0)
-                        (kotlin.math.ceil(viewportWidth.toDouble() / leadingWidth).toInt() + 1).coerceIn(4, 16)
-                    else VERTICAL_POSTER_PREFETCH_ITEMS_PER_ROW
-                    for (i in 0 until minOf(warmCount, row.items.list.size)) {
-                        if (inFlight.size >= VERTICAL_POSTER_PREFETCH_MAX_IN_FLIGHT) break
-                        val item = row.items.list[i]
-                        // CW request parity is not reproducible here (see ModernHomeRows): skip.
-                        if (item.payload is ModernPayload.ContinueWatching) continue
-                        val url = item.collapsedArtworkUrl(
-                            useLandscapePosters,
-                            alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo
-                        )?.takeUnless { it.isPlaceholder() } ?: continue
-                        val extras = item.customPosterCacheExtras(url, useLandscapePosters)
-                        val metrics = item.catalogCardRequestMetrics(
+                val candidates = withContext(Dispatchers.Default) {
+                    val found = ArrayList<VerticalPosterPrefetch>()
+                    for (index in warmRows) {
+                        val row = rows.getOrNull(index) ?: continue
+                        val leadingItem = row.items.list.firstOrNull() ?: continue
+                        if (leadingItem.payload is ModernPayload.ContinueWatching) continue
+                        val leadingMetrics = leadingItem.catalogCardRequestMetrics(
                             useLandscapePosters = useLandscapePosters,
                             portraitCardWidth = portraitCatalogCardWidth,
                             portraitCardHeight = portraitCatalogCardHeight,
@@ -332,29 +382,66 @@ internal fun ModernHomeRowsList(
                             landscapeCardHeight = landscapeCatalogCardHeight,
                             expandEnabled = false
                         )
-                        val wPx = with(density) { metrics.width.roundToPx() }
-                        val hPx = with(density) { metrics.height.roundToPx() }
-                        if (wPx <= 0 || hPx <= 0) continue
-                        val cacheKey = homePosterCacheKey(url, wPx, hPx)
-                        if (inFlight.containsKey(cacheKey)) continue
-                        if (verticalPrefetchImageLoader.memoryCache?.get(MemoryCache.Key(cacheKey, extras)) != null) continue
-                        val job = launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
-                            verticalPrefetchImageLoader.execute(
-                                ImageRequest.Builder(context)
-                                    .data(url)
-                                    .homePosterPriority(com.nuvio.tv.core.image.HomePosterPriority(imageViewport, index, prefetch = true))
-                                    .memoryCacheKey(cacheKey)
-                                    .memoryCacheKeyExtras(extras)
-                                    .scale(coil3.size.Scale.FILL)
-                                    .size(width = wPx, height = hPx)
-                                    .build()
+                        val leadingWidth = with(density) { leadingMetrics.width.roundToPx() }.coerceAtLeast(1)
+                        val warmCount = if (viewportWidth > 0)
+                            (kotlin.math.ceil(viewportWidth.toDouble() / leadingWidth).toInt() + 1).coerceIn(4, 16)
+                        else VERTICAL_POSTER_PREFETCH_ITEMS_PER_ROW
+                        for (i in 0 until minOf(warmCount, row.items.list.size)) {
+                            if (inFlight.size + found.size >= VERTICAL_POSTER_PREFETCH_MAX_IN_FLIGHT) break
+                            val item = row.items.list[i]
+                            // CW request parity is not reproducible here (see ModernHomeRows): skip.
+                            if (item.payload is ModernPayload.ContinueWatching) continue
+                            val landscape =
+                                item.usesLandscapeCardTreatment(useLandscapePosters, addonLandscapeBackdropLogo)
+                            val url = item.collapsedArtworkUrl(
+                                landscape,
+                                alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo
+                            )?.takeUnless { it.isPlaceholder() } ?: continue
+                            val extras = item.customPosterCacheExtras(url, landscape)
+                            val metrics = item.catalogCardRequestMetrics(
+                                useLandscapePosters = useLandscapePosters,
+                                portraitCardWidth = portraitCatalogCardWidth,
+                                portraitCardHeight = portraitCatalogCardHeight,
+                                landscapeCardWidth = landscapeCatalogCardWidth,
+                                landscapeCardHeight = landscapeCatalogCardHeight,
+                                expandEnabled = false
                             )
+                            val wPx = with(density) { metrics.width.roundToPx() }
+                            val hPx = with(density) { metrics.height.roundToPx() }
+                            if (wPx <= 0 || hPx <= 0) continue
+                            val cacheKey = homePosterCacheKey(url, wPx, hPx)
+                            if (inFlight.containsKey(cacheKey) || found.any { it.cacheKey == cacheKey }) continue
+                            val memoryKey = MemoryCache.Key(cacheKey, extras)
+                            if (verticalPrefetchImageLoader.memoryCache?.get(memoryKey) != null) continue
+                            found += VerticalPosterPrefetch(index, url, extras, wPx, hPx, cacheKey)
                         }
-                        val entry = index to job
-                        inFlight[cacheKey] = entry
-                        job.invokeOnCompletion { inFlight.remove(cacheKey, entry) }
-                        job.start()
                     }
+                    found
+                }
+                for (candidate in candidates) {
+                    if (inFlight.containsKey(candidate.cacheKey)) continue
+                    if (inFlight.size >= verticalPosterPrefetchInFlightLimit(verticalRowListState.isScrollInProgress)) {
+                        snapshotFlow { verticalRowListState.isScrollInProgress }.first { !it }
+                        if (inFlight.size >= verticalPosterPrefetchInFlightLimit(scrolling = false)) break
+                    }
+                    val priority =
+                        com.nuvio.tv.core.image.HomePosterPriority(imageViewport, candidate.row, prefetch = true)
+                    val job = prefetchScope.launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                        verticalPrefetchImageLoader.execute(
+                            ImageRequest.Builder(context)
+                                .data(candidate.url)
+                                .homePosterPriority(priority)
+                                .memoryCacheKey(candidate.cacheKey)
+                                .memoryCacheKeyExtras(candidate.extras)
+                                .scale(coil3.size.Scale.FILL)
+                                .size(width = candidate.width, height = candidate.height)
+                                .build()
+                        )
+                    }
+                    val entry = candidate.row to job
+                    inFlight[candidate.cacheKey] = entry
+                    job.invokeOnCompletion { inFlight.remove(candidate.cacheKey, entry) }
+                    job.start()
                 }
             }
     }
@@ -363,12 +450,7 @@ internal fun ModernHomeRowsList(
     val latestCarouselRowsForLazy = rememberUpdatedState(carouselRows)
     LaunchedEffect(verticalRowListState) {
         val prefetchAheadForLazy = 2
-        snapshotFlow {
-            val info = verticalRowListState.layoutInfo
-            val firstVisible = info.visibleItemsInfo.firstOrNull()?.index ?: -1
-            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-            firstVisible to lastVisible
-        }.collectLatest { (firstVisible, lastVisible) ->
+        snapshotFlow { visibleRowRange.value }.collectLatest { (firstVisible, lastVisible) ->
             if (lastVisible < 0) return@collectLatest
             // Request visible catalogue data immediately. Debouncing this during
             // fast navigation left entire rows empty until the user stopped.
@@ -419,7 +501,7 @@ internal fun ModernHomeRowsList(
     CompositionLocalProvider(
         LocalBringIntoViewSpec provides verticalRowBringIntoViewSpec,
         LocalFastScrollActive provides isFastScrolling,
-        LocalVerticalRowsScrolling provides isVerticalRowsScrollingState
+        LocalVerticalRowsScrolling provides rowsMovingState
     ) {
         LazyColumn(
             state = verticalRowListState,
@@ -453,32 +535,40 @@ internal fun ModernHomeRowsList(
                             verticalHeading.rowKey = target.key
                             verticalHeading.column = column
                             verticalHeading.atMs = android.os.SystemClock.uptimeMillis()
+                            val moveToken = verticalMoveInFlight.begin()
+                            // The viewer has taken over: a card saved from before must not pull focus back mid-move.
+                            if (pendingRowFocusKey.value != null) onPendingRowFocusCleared()
                             verticalFocusJob?.cancel()
                             verticalFocusJob = navigationScope.launch {
-                                val attached = verticalRowListState.layoutInfo.visibleItemsInfo.any { it.index == targetIndex }
-                                if (!attached) {
-                                    verticalRowListState.scrollToItem(targetIndex)
-                                    withFrameNanos { }
+                                try {
+                                    val attached = verticalRowListState.layoutInfo.visibleItemsInfo.any { it.index == targetIndex }
+                                    if (!attached) {
+                                        // Glide to where the row rests rather than jumping it to the top edge.
+                                        verticalRowListState.animateScrollToItem(targetIndex, -rowRestInsetPx)
+                                        withFrameNanos { }
+                                    }
+                                    // Wait for the row to be laid out, so its own scroll decides which card is in the spot.
+                                    for (frame in 0 until 6) {
+                                        if (rowListStatesMap[target.key]?.layoutInfo?.visibleItemsInfo?.isNotEmpty() == true) break
+                                        withFrameNanos { }
+                                    }
+                                    val (saved, reason) = columnTarget(target, column)
+                                    // The row remembers this card too, so nothing that restores a row's card takes focus elsewhere.
+                                    focusedItemByRowMap[target.key] = saved
+                                    var itemTarget = stableItemFocusRequestersByRow[target.key]?.value?.get(saved)
+                                    if (itemTarget == null || rowListStatesMap[target.key]?.layoutInfo?.visibleItemsInfo?.none { it.index == saved } == true) {
+                                        // Off screen: bring it in under the column rather than to the row's start.
+                                        val start = column?.let { it - (rowCardWidthPx(target) ?: 0) / 2 }?.coerceAtLeast(0) ?: 0
+                                        rowListStatesMap[target.key]?.requestScrollToItem(saved, -start)
+                                        repeat(2) { withFrameNanos { } }
+                                        itemTarget = stableItemFocusRequestersByRow[target.key]?.value?.get(saved)
+                                    }
+                                    val moved = runCatching { itemTarget?.requestFocus() == true }.getOrDefault(false)
+                                    logColumnMove(fromRow, column, target.key, saved, if (moved) reason else "$reason+row")
+                                    if (!moved) runCatching { rowFocusRequesters[target.key]?.requestFocus() }
+                                } finally {
+                                    verticalMoveInFlight.end(moveToken)
                                 }
-                                // Wait for the row to be laid out, so its own scroll decides which card is in the spot.
-                                for (frame in 0 until 6) {
-                                    if (rowListStatesMap[target.key]?.layoutInfo?.visibleItemsInfo?.isNotEmpty() == true) break
-                                    withFrameNanos { }
-                                }
-                                val (saved, reason) = columnTarget(target, column)
-                                // The row remembers this card too, so nothing that restores a row's card takes focus elsewhere.
-                                focusedItemByRowMap[target.key] = saved
-                                var itemTarget = stableItemFocusRequestersByRow[target.key]?.value?.get(saved)
-                                if (itemTarget == null || rowListStatesMap[target.key]?.layoutInfo?.visibleItemsInfo?.none { it.index == saved } == true) {
-                                    // Off screen: bring it in under the column rather than to the row's start.
-                                    val start = column?.let { it - (rowCardWidthPx(target) ?: 0) / 2 }?.coerceAtLeast(0) ?: 0
-                                    rowListStatesMap[target.key]?.scrollToItem(saved, -start)
-                                    repeat(2) { withFrameNanos { } }
-                                    itemTarget = stableItemFocusRequestersByRow[target.key]?.value?.get(saved)
-                                }
-                                val moved = runCatching { itemTarget?.requestFocus() == true }.getOrDefault(false)
-                                logColumnMove(fromRow, column, target.key, saved, if (moved) reason else "$reason+row")
-                                if (!moved) runCatching { rowFocusRequesters[target.key]?.requestFocus() }
                             }
                             return@onPreviewKeyEvent true
                         }
@@ -579,13 +669,8 @@ internal fun ModernHomeRowsList(
                         
                         if (rowBecameActive || itemChanged) {
                             val now = System.currentTimeMillis()
-                            val timeSinceLastHeroNav = now - lastHeroNavigationAtMs.value
-                            onHeroFocusSettleDelayChange(
-                                if (lastHeroNavigationAtMs.value != 0L &&
-                                    timeSinceLastHeroNav in 1 until 130L // MODERN_HERO_RAPID_NAV_THRESHOLD_MS
-                                ) 400L // MODERN_HERO_RAPID_NAV_SETTLE_MS
-                                else 450L // MODERN_HERO_FOCUS_DEBOUNCE_MS
-                            )
+                            onHeroFocusSettleDelayChange(heroSettleDelayMs(now - lastHeroNavigationAtMs.value))
+                            imageViewport.lastFocusMoveAtMs = android.os.SystemClock.uptimeMillis()
                             onLastHeroNavigationAtMsChange(now)
                             onActiveRowKeyChange(rowKey)
                             onActiveItemIndexChange(index)
@@ -624,6 +709,7 @@ internal fun ModernHomeRowsList(
                         }
                     }
                 }
+                HomeRowPinScope(row.key, rowIndex, rowPinGates) {
                 androidx.compose.runtime.CompositionLocalProvider(
                     com.nuvio.tv.core.image.LocalHomePosterPriority provides
                         com.nuvio.tv.core.image.HomePosterPriority(imageViewport, rowIndex)
@@ -647,6 +733,7 @@ internal fun ModernHomeRowsList(
                     onRowItemFocused = stableOnRowItemFocused,
                     useLandscapePosters = useLandscapePosters,
                     alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,
+                    addonLandscapeBackdropLogo = addonLandscapeBackdropLogo,
                     showLabels = showLabels,
                     posterCardCornerRadius = posterCardCornerRadius,
                     focusedPosterBackdropTrailerMuted = focusedPosterBackdropTrailerMuted,
@@ -670,12 +757,14 @@ internal fun ModernHomeRowsList(
                     onContinueWatchingOptions = stableOnContinueWatchingOptions,
                     isCatalogItemWatched = isCatalogItemWatched,
                     onCatalogItemLongPress = onCatalogItemLongPress,
+                    onFolderLongPress = onFolderLongPress,
                     onItemFocus = onItemFocus,
                     onPreloadAdjacentItem = onPreloadAdjacentItem,
                     enrichedPreviews = enrichedPreviews,
                     onCatalogSelectionFocused = stableOnCatalogSelectionFocused,
                     onNavigateToDetail = onNavigateToDetail,
                     onNavigateToFolderDetail = onNavigateToFolderDetail,
+                    onNavigateToCatalogSeeAll = onNavigateToCatalogSeeAll,
                     onLoadMoreCatalog = onLoadMoreCatalog,
                     onBackdropInteraction = onBackdropInteraction,
                     onExpandedCatalogFocusKeyChange = onExpandedCatalogFocusKeyChange,
@@ -686,10 +775,20 @@ internal fun ModernHomeRowsList(
                     }
                 )
                 }
+                }
             }
         }
     }
 }
+
+private class VerticalPosterPrefetch(
+    val row: Int,
+    val url: String,
+    val extras: Map<String, String>,
+    val width: Int,
+    val height: Int,
+    val cacheKey: String
+)
 
 /** Where the last Up or Down is heading while focus has not arrived there yet. */
 private class VerticalHeading {

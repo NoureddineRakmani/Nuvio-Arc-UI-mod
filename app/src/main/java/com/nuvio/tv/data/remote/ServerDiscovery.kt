@@ -1,6 +1,8 @@
 package com.nuvio.tv.data.remote
 
 import com.nuvio.tv.BuildConfig
+import com.nuvio.tv.core.network.ArcDns
+import com.nuvio.tv.core.network.IPv4FirstDns
 import com.nuvio.tv.core.network.NoDelaySocketFactory
 import com.nuvio.tv.domain.model.ServerCapabilities
 import com.nuvio.tv.domain.model.ServerConfiguration
@@ -52,7 +54,8 @@ private data class DiscoveryDocument(
 @Serializable
 private data class DiscoveryCapabilities(
     @SerialName("email_password_auth") val emailPasswordAuth: Boolean = false,
-    @SerialName("tv_login") val tvLogin: Boolean = false
+    @SerialName("tv_login") val tvLogin: Boolean = false,
+    @SerialName("watch_party") val watchParty: Boolean = false
 )
 
 internal object ServerDiscoveryPolicy {
@@ -101,7 +104,8 @@ internal object ServerDiscoveryPolicy {
             publishableKey = publishableKey,
             capabilities = ServerCapabilities(
                 emailPasswordAuth = payload.capabilities.emailPasswordAuth,
-                tvLogin = payload.capabilities.tvLogin
+                tvLogin = payload.capabilities.tvLogin,
+                watchParty = payload.capabilities.watchParty
             ),
             isCustom = true,
             discoveryUrl = discoveryUrl,
@@ -138,6 +142,7 @@ internal object ServerDiscoveryPolicy {
 @Singleton
 class ServerDiscoveryService @Inject constructor() {
     private val client = OkHttpClient.Builder()
+        .dns(IPv4FirstDns(ArcDns.withSystemRetry))
         .socketFactory(NoDelaySocketFactory)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)

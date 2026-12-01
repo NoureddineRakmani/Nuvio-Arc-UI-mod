@@ -7,8 +7,33 @@ import com.nuvio.tv.core.util.parseEpisodeReleaseLocalDate
 import com.nuvio.tv.domain.model.Video
 import java.time.Clock
 import java.time.LocalDate
+import kotlinx.coroutines.delay
 
 object PlayerNextEpisodeRules {
+    enum class MixCardStep { KEEP, STOP_COUNTING, HIDE }
+
+    /** Leaving the window hides the card until playback is back in it; rewinding inside the window only stops the count. */
+    fun mixCardStep(inWindow: Boolean, counting: Boolean, previousPositionMs: Long, positionMs: Long): MixCardStep = when {
+        !inWindow -> MixCardStep.HIDE
+        counting && positionMs < previousPositionMs - MIX_REWIND_TOLERANCE_MS -> MixCardStep.STOP_COUNTING
+        else -> MixCardStep.KEEP
+    }
+
+    /** Only playing time counts, so a pause or a rebuffer holds the number. */
+    suspend fun countMixDown(seconds: Int, running: () -> Boolean, onSecond: (Int) -> Unit) {
+        for (left in seconds downTo 1) {
+            onSecond(left)
+            var played = 0L
+            while (played < 1_000L) {
+                delay(MIX_COUNT_STEP_MS)
+                if (running()) played += MIX_COUNT_STEP_MS
+            }
+        }
+    }
+
+    private const val MIX_REWIND_TOLERANCE_MS = 1_500L
+    private const val MIX_COUNT_STEP_MS = 250L
+
     fun resolveNextEpisode(
         videos: List<Video>,
         currentSeason: Int?,
@@ -63,7 +88,12 @@ object PlayerNextEpisodeRules {
                 val userTriggerMs = userThresholdPositionMs(
                     durationMs, thresholdMode, thresholdPercent, thresholdMinutesBeforeEnd
                 )
-                return positionMs >= maxOf(sceneEndMs, userTriggerMs)
+                // A guessed scene is only the time left after the credits, so the user's threshold decides.
+                return if (postCreditsScene.provider == "heuristic") {
+                    positionMs >= userTriggerMs
+                } else {
+                    positionMs >= maxOf(sceneEndMs, userTriggerMs)
+                }
             }
 
             val latestOutroEndMs = (outroSegments.maxOf { it.endTime } * 1_000.0).toLong()
@@ -94,8 +124,8 @@ object PlayerNextEpisodeRules {
                     }
                 }
             } else {
-                // Outro ends close to the file end — fire at earliest outro start.
-                positionMs / 1_000.0 >= outroSegments.minOf { it.startTime }
+                // Outro ends close to the file end: fire at the start of the last outro.
+                positionMs / 1_000.0 >= outroSegments.maxBy { it.endTime }.startTime
             }
         }
 

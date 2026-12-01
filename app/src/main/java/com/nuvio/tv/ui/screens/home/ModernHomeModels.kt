@@ -7,7 +7,9 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.nuvio.tv.ui.theme.NuvioSpacing
 import com.nuvio.tv.domain.model.CatalogRow
 import com.nuvio.tv.domain.model.Collection
 import com.nuvio.tv.domain.model.CollectionFolder
@@ -32,17 +34,41 @@ internal val YEAR_REGEX = Regex("""\b(19|20)\d{2}\b""")
 internal const val MODERN_HERO_TEXT_WIDTH_FRACTION = 0.42f
 internal const val MODERN_HERO_MEDIA_WIDTH_FRACTION = 0.72f
 internal const val MODERN_TRAILER_OVERSCAN_ZOOM = 1.0f
-internal const val MODERN_HERO_FOCUS_DEBOUNCE_MS = 450L
+internal const val MODERN_HERO_FOCUS_DEBOUNCE_MS = 300L
+internal const val MODERN_HERO_QUICK_KEYS_GAP_MS = 450L
+internal const val MODERN_HERO_QUICK_KEYS_SETTLE_MS = 550L
+
+/** While keys follow each other quickly the hero waits longer, so its rebuild does not land on the next press. */
+internal fun heroSettleDelayMs(gapSinceLastMoveMs: Long): Long =
+    if (gapSinceLastMoveMs in 0 until MODERN_HERO_QUICK_KEYS_GAP_MS) MODERN_HERO_QUICK_KEYS_SETTLE_MS
+    else MODERN_HERO_FOCUS_DEBOUNCE_MS
 internal val MODERN_ROW_HEADER_FOCUS_INSET = 40.dp
+private val MODERN_ROW_CARD_BOTTOM_ROOM = 8.dp
+private const val MODERN_ROWS_VIEWPORT_MAX_FRACTION = 0.6f
+
+/** Rows keep their share of the screen, but grow into the hero when the tallest card would not fit below the header. */
+internal fun modernRowsViewportHeight(screenHeight: Dp, fraction: Float, tallestCardHeight: Dp): Dp {
+    val base = screenHeight * fraction
+    val needed = MODERN_ROW_HEADER_FOCUS_INSET + tallestCardHeight + MODERN_ROW_CARD_BOTTOM_ROOM
+    return maxOf(base, minOf(needed, screenHeight * MODERN_ROWS_VIEWPORT_MAX_FRACTION))
+}
+/** Height the hero text block may take: the space above the rows, less a thin margin at the screen edge. */
+internal fun modernHeroTextMaxHeight(screenHeight: Dp, rowsViewportHeight: Dp): Dp =
+    (screenHeight - rowsViewportHeight - NuvioSpacing.tokens.lg - NuvioSpacing.tokens.xs).coerceAtLeast(0.dp)
 internal const val MODERN_CONTINUE_WATCHING_ROW_KEY = "continue_watching"
 internal const val MODERN_UPCOMING_ROW_KEY = "upcoming_section"
+internal const val MODERN_LANDSCAPE_LOGO_SHADE_START = 0.58f
+internal val MODERN_LANDSCAPE_LOGO_SHADE_END = Color.Black.copy(alpha = 0.75f)
 internal val MODERN_LANDSCAPE_LOGO_GRADIENT = Brush.verticalGradient(
     colorStops = arrayOf(
         0.0f to Color.Transparent,
-        0.58f to Color.Transparent,
-        1.0f to Color.Black.copy(alpha = 0.75f)
+        MODERN_LANDSCAPE_LOGO_SHADE_START to Color.Transparent,
+        1.0f to MODERN_LANDSCAPE_LOGO_SHADE_END
     )
 )
+
+/** The same shade drawn only over the card's lower part, where it is not fully transparent. */
+internal fun modernLandscapeLogoShadeTop(height: Float): Float = height * MODERN_LANDSCAPE_LOGO_SHADE_START
 
 @Immutable
 data class HeroPreview(
@@ -70,7 +96,9 @@ data class HeroPreview(
      *  even after navigation away and back. */
     val frozenBackdropUrl: String? = null,
     /** Same idea for the logo URL. */
-    val frozenLogoUrl: String? = null
+    val frozenLogoUrl: String? = null,
+    /** Several shows' logos in a row, for a hero that stands for more than one title. */
+    val logos: StableList<String> = emptyList<String>().asStable()
 )
 
 @Immutable
@@ -97,7 +125,8 @@ sealed class ModernPayload {
         val heroBackdropUrl: String?,
         val heroVideoUrl: String?,
         val titleLogoUrl: String?,
-        val coverEmoji: String? = null
+        val coverEmoji: String? = null,
+        val scoutMix: com.nuvio.tv.domain.model.ScoutMixTile? = null
     ) : ModernPayload()
 }
 
@@ -131,7 +160,8 @@ data class HeroCarouselRow(
     val apiType: String? = null,
     val supportsSkip: Boolean = false,
     val hasMore: Boolean = false,
-    val isLoading: Boolean = false
+    val isLoading: Boolean = false,
+    val seeAll: Boolean = false
 )
 
 @Immutable
@@ -176,7 +206,11 @@ internal data class ModernHeroSceneState(
     val trailerPlaybackKey: String?,
     val trailerMuted: Boolean,
     val fullScreenBackdrop: Boolean,
-    val featheredTrailer: Boolean = false
+    val featheredTrailer: Boolean = false,
+    val preparedImage: coil3.Image? = null,
+    val preparedLogo: coil3.Image? = null,
+    /** The title has a logo that is still loading: its slot stays empty instead of showing text first. */
+    val logoPending: Boolean = false
 )
 
 internal data class ModernCatalogRowBuildCacheEntry(
@@ -300,6 +334,8 @@ internal fun buildContinueWatchingItem(
     item: ContinueWatchingItem,
     useLandscapePosters: Boolean,
     showImdbRatings: Boolean,
+    detailImdbRatingsVisibility: com.nuvio.tv.domain.model.DetailImdbRatingsVisibility =
+        com.nuvio.tv.domain.model.DetailImdbRatingsVisibility.SHOW_ALL,
     airsDateTemplate: String,
     upcomingLabel: String,
     context: android.content.Context
@@ -353,12 +389,13 @@ internal fun buildContinueWatchingItem(
             HeroPreview(
                 title = item.progress.name,
                 logo = item.progress.logo,
-                description = item.episodeDescription ?: item.progress.episodeTitle?.localizeEpisodeTitle(context),
+                description = item.episodeDescription?.takeIf { it.isNotBlank() },
                 contentTypeText = episodeLabel,
                 isSeries = isSeries,
                 yearText = extractYearOrRange(item.releaseInfo),
                 secondaryHighlightText = secondaryHighlightText,
                 imdbText = item.episodeImdbRating
+                    ?.takeIf { !isSeries || detailImdbRatingsVisibility.showEpisodeRating(isWatched = item.progress.isCompleted()) }
                     ?.let { String.format("%.1f", it) },
                 genres = item.genres.asStable(),
                 poster = item.progress.poster,
@@ -389,15 +426,13 @@ internal fun buildContinueWatchingItem(
             HeroPreview(
                 title = item.info.name,
                 logo = item.info.logo,
-                description = item.info.episodeDescription ?: if (item.info.badgeLabel != null) null else {
-                    item.info.episodeTitle?.localizeEpisodeTitle(context)
-                        ?: item.info.airDateLabel?.let { airsDateTemplate.format(it) }
-                },
+                description = item.info.episodeDescription?.takeIf { it.isNotBlank() },
                 contentTypeText = episodeLabel,
                 isSeries = !film,
                 yearText = extractYearOrRange(item.info.releaseInfo),
                 secondaryHighlightText = secondaryHighlightText,
                 imdbText = item.info.imdbRating
+                    ?.takeIf { detailImdbRatingsVisibility.showEpisodeRating(isWatched = false) }
                     ?.let { String.format("%.1f", it) },
                 genres = item.info.genres.asStable(),
                 poster = item.info.poster,
@@ -514,6 +549,7 @@ internal fun buildCatalogItem(
         isSeries = isSeriesType(item.apiType),
         yearText = extractYearText(item.type, item.releaseInfo, item.released, showFullReleaseDate),
         runtimeText = formatHeroRuntime(item.runtime),
+        secondaryHighlightText = item.scoutReason,
         imdbText = item.imdbRating
             ?.let { String.format("%.1f", it) },
         ageRatingText = item.ageRating,
@@ -573,6 +609,7 @@ internal fun buildCollectionFolderItem(
     // Don't use it as a static poster — it would still animate via Coil's GIF decoder.
     val imageUrl = firstNonBlank(folder.coverImageUrl, collection.backdropImageUrl)
     val heroBackdrop = firstNonBlank(folder.heroBackdropUrl, folder.coverImageUrl, collection.backdropImageUrl)
+    val mix = folder.scoutMix
 
     return ModernCarouselItem(
         key = "collection_${collection.id}_${folder.id}_$occurrence",
@@ -582,14 +619,16 @@ internal fun buildCollectionFolderItem(
         heroPreview = HeroPreview(
             title = if (folder.hideTitle) "" else title,
             logo = folder.titleLogoUrl,
-            description = null,
-            contentTypeText = null,
+            description = mix?.about?.takeIf(String::isNotBlank),
+            contentTypeText = mix?.kind,
             yearText = null,
+            runtimeText = mix?.shows,
             imdbText = null,
-            genres = emptyList<String>().asStable(),
+            genres = listOfNotNull(mix?.genre).asStable(),
             poster = imageUrl,
             backdrop = heroBackdrop,
-            imageUrl = imageUrl
+            imageUrl = imageUrl,
+            logos = mix?.logos.orEmpty().asStable()
         ),
         payload = ModernPayload.CollectionFolder(
             focusKey = "collection_${collection.id}::${folder.id}",
@@ -603,18 +642,24 @@ internal fun buildCollectionFolderItem(
             heroBackdropUrl = folder.heroBackdropUrl,
             heroVideoUrl = folder.heroVideoUrl,
             titleLogoUrl = folder.titleLogoUrl,
-            coverEmoji = folder.coverEmoji
+            coverEmoji = folder.coverEmoji,
+            scoutMix = mix
         )
     )
 }
 
+// One key per show, like the shuffle key: when its card moves to another episode it stays the
+// same row item, so focus stays on it instead of passing to the next card.
+/** One key per show, so a card that moves on to the next episode keeps its place and focus. */
 internal fun continueWatchingItemKey(item: ContinueWatchingItem): String {
-    return item.shuffleFocusKey ?: when (item) {
-        is ContinueWatchingItem.InProgress ->
-            "cw_inprogress_${item.progress.contentId}_${item.progress.season ?: -1}_${item.progress.episode ?: -1}"
-        is ContinueWatchingItem.NextUp ->
-            "cw_nextup_${item.info.contentId}_${item.info.season}_${item.info.episode}"
-    }
+    item.shuffleFocusKey?.let { return it }
+    val id = item.contentId().ifBlank { "untitled_${item.contentType()}_${item.title()}" }
+    return "cw_$id"
+}
+
+private fun ContinueWatchingItem.title(): String = when (this) {
+    is ContinueWatchingItem.InProgress -> progress.name
+    is ContinueWatchingItem.NextUp -> info.name
 }
 
 /** Two entries with one key would crash the row: every list the home rows get passes through here. */
@@ -728,6 +773,15 @@ internal fun ContinueWatchingItem.episode(): Int? {
     }
 }
 
+internal fun ModernCarouselItem.isAddonLandscapeCard(): Boolean =
+    payload is ModernPayload.Catalog && metaPreview?.posterShape == PosterShape.LANDSCAPE
+
+/** Global landscape posters; a card the add-on marks landscape keeps its own picture unless its switch is on. */
+internal fun ModernCarouselItem.usesLandscapeCardTreatment(
+    useLandscapePosters: Boolean,
+    addonLandscapeBackdropLogo: Boolean
+): Boolean = if (isAddonLandscapeCard()) addonLandscapeBackdropLogo else useLandscapePosters
+
 /** Collapsed-card artwork shared by rendering and all poster warmers. */
 internal fun ModernCarouselItem.collapsedArtworkUrl(
     landscape: Boolean,
@@ -738,8 +792,11 @@ internal fun ModernCarouselItem.collapsedArtworkUrl(
     landscape && payload !is ModernPayload.CollectionFolder ->
         landscapePosterUrl(alwaysShowLandscapeClearlogo) ?: backdrop ?: heroPreview.poster
     payload is ModernPayload.CollectionFolder && !payload.coverEmoji.isNullOrBlank() -> imageUrl
-    else -> imageUrl ?: heroPreview.poster ?: heroPreview.backdrop
+    else -> addonWidePosterUrl() ?: imageUrl ?: heroPreview.poster ?: heroPreview.backdrop
 }
+
+private fun ModernCarouselItem.addonWidePosterUrl(): String? =
+    metaPreview?.poster?.takeIf { isAddonLandscapeCard() && it.isNotBlank() }
 
 internal fun ModernCarouselItem.landscapePosterUrl(alwaysShowLandscapeClearlogo: Boolean): String? {
     val preview = metaPreview ?: return null

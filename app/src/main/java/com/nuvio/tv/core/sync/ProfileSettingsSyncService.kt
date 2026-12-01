@@ -1,5 +1,6 @@
 package com.nuvio.tv.core.sync
 
+import com.nuvio.tv.core.logging.forLog
 import com.nuvio.tv.core.util.StartupLatencyTrace
 
 import android.os.SystemClock
@@ -15,7 +16,10 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.nuvio.tv.core.auth.AuthManager
+import com.nuvio.tv.core.calendar.CalendarSettingsDataStore
 import com.nuvio.tv.core.profile.ProfileManager
+import com.nuvio.tv.data.local.AmbientModeDataStore
+import com.nuvio.tv.data.local.AtmosphereDataStore
 import com.nuvio.tv.data.local.ContinueWatchingEnrichmentCache
 import com.nuvio.tv.data.local.ExperienceModeDataStore
 import com.nuvio.tv.data.local.PluginDataStore
@@ -24,6 +28,7 @@ import com.nuvio.tv.data.local.StreamBadgeSettingsDataStore
 import com.nuvio.tv.data.local.TmdbSettingsDataStore
 import com.nuvio.tv.data.remote.supabase.SupabaseProfileSetupCopyResult
 import com.nuvio.tv.data.remote.supabase.SupabaseProfileSettingsBlob
+import com.nuvio.tv.domain.model.AuthState
 import com.nuvio.tv.domain.model.DiscoverLocation
 import com.nuvio.tv.domain.repository.MetaRepository
 import io.github.jan.supabase.postgrest.Postgrest
@@ -40,6 +45,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -79,7 +85,7 @@ private val localOnlyLayoutProfileSettingsKeys = setOf(
     "last_non_off_discover_location"
 )
 
-private val localOnlyPlayerProfileSettingsKeys = setOf(
+internal val localOnlyPlayerProfileSettingsKeys = setOf(
     "player_preference",
     "internal_player_engine",
     "auto_switch_internal_player_on_error",
@@ -94,6 +100,8 @@ private val localOnlyPlayerProfileSettingsKeys = setOf(
     "audio_amplification_db",
     "center_mix_level_db",
     "persist_audio_amplification",
+    "night_mode",
+    "night_mode_last_on",
     "remember_audio_delay_per_device",
     "force_optical_passthrough",
     "allow_ac3_passthrough",
@@ -105,6 +113,7 @@ private val localOnlyPlayerProfileSettingsKeys = setOf(
     "denied_codec_handling",
     "mat_passthrough_enabled",
     "use_system_passthrough",
+    "dts_hd_tv_passthrough",
     "surround_format_mode",
     "surround_channel_target",
     "surround_tv_arc_soundbar",
@@ -117,7 +126,9 @@ private val localOnlyPlayerProfileSettingsKeys = setOf(
     "map_dv7_to_hevc",
     "dv7_libdovi_mode_override",
     "strip_hdr10plus_sei",
+    "subtitle_font_id",
     "mpv_hardware_decode_mode",
+    "mpv_direct_decode_mode",
     "frame_rate_matching",
     "frame_rate_matching_mode",
     "resolution_matching_enabled",
@@ -129,6 +140,7 @@ private val localOnlyPlayerProfileSettingsKeys = setOf(
     "use_parallel_connections",
     "buffer_engine_enabled",
     "parallel_network_enabled",
+    "auto_speedup_enabled",
     "allow_large_target_buffer",
     "buffer_budget_managed",
     "parallel_connection_count",
@@ -167,11 +179,17 @@ private val localOnlyPlayerProfileSettingsKeys = setOf(
     "inject_hdr10_metadata_on_strip"
 )
 
+// 4K trailers depend on the device's RAM, so a choice made on one device must not reach another.
+private val localOnlyTrailerProfileSettingsKeys = setOf(
+    "trailer_allow_4k"
+)
+
 private val credentialProfileSettingsKeys = mapOf(
     "debrid_settings" to setOf(
         "torbox_api_key",
         "premiumize_api_key",
-        "real_debrid_api_key"
+        "real_debrid_api_key",
+        "all_debrid_api_key"
     ),
     "mdblist_settings" to setOf("mdblist_api_key"),
     "animeskip_settings" to setOf("animeskip_client_id")
@@ -183,6 +201,7 @@ internal fun shouldExcludePreferenceFromProfileSettingsSync(feature: String, key
         feature == "layout_settings" && keyName in localOnlyLayoutProfileSettingsKeys -> true
         feature == "layout_settings" && keyName == "search_discover_enabled" -> true
         feature == PLAYER_SETTINGS_FEATURE && keyName in localOnlyPlayerProfileSettingsKeys -> true
+        feature == "trailer_settings" && keyName in localOnlyTrailerProfileSettingsKeys -> true
         feature == PluginDataStore.FEATURE && keyName != PluginDataStore.GROUP_STREAMS_BY_REPOSITORY -> true
         keyName in credentialProfileSettingsKeys[feature].orEmpty() -> true
         else -> false
@@ -200,7 +219,8 @@ class ProfileSettingsSyncService @Inject constructor(
     private val mediaServerSyncService: MediaServerSyncService,
     private val tmdbSettingsDataStore: TmdbSettingsDataStore,
     private val metaRepository: MetaRepository,
-    private val cwEnrichmentCache: ContinueWatchingEnrichmentCache
+    private val cwEnrichmentCache: ContinueWatchingEnrichmentCache,
+    private val syncStateStore: ProfileSettingsSyncStateStore
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
@@ -212,6 +232,8 @@ class ProfileSettingsSyncService @Inject constructor(
     private var skipNextPushSignature: String? = null
     private var foregroundPullJob: Job? = null
     private var lastForegroundPullAtMs: Long = 0L
+    private var pushRetryJob: Job? = null
+    private var pushRetryProfileId: Int? = null
 
     private val syncedFeatures = listOf(
         "theme_settings",
@@ -225,7 +247,17 @@ class ProfileSettingsSyncService @Inject constructor(
         "mdblist_settings",
         "trakt_settings",
         "debrid_settings",
-        "track_preference"
+        "track_preference",
+        CalendarSettingsDataStore.FEATURE,
+        AmbientModeDataStore.FEATURE,
+        AtmosphereDataStore.FEATURE
+    )
+
+    // A device that never opened these settings uploads them empty; that must not clear another device's choices.
+    private val featuresAddedLater = setOf(
+        CalendarSettingsDataStore.FEATURE,
+        AmbientModeDataStore.FEATURE,
+        AtmosphereDataStore.FEATURE
     )
 
     init {
@@ -241,15 +273,19 @@ class ProfileSettingsSyncService @Inject constructor(
         }
     }
 
-    suspend fun pushCurrentProfileToRemote(): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun pushCurrentProfileToRemote(): Result<Unit> =
+        pushProfileSettingsToRemote(profileManager.activeProfileId.value)
+
+    private suspend fun pushProfileSettingsToRemote(profileId: Int): Result<Unit> = withContext(Dispatchers.IO) {
         syncMutex.withLock {
             try {
-                val profileId = profileManager.activeProfileId.value
+                val pushedSequence = syncStateStore.currentSequence(profileId)
                 pushProfileToRemote(profileId)
+                syncStateStore.clearPending(profileId, pushedSequence)
                 Log.d(TAG, "Pushed profile settings blob for profile $profileId")
                 Result.success(Unit)
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to push profile settings blob", e)
+                Log.e(TAG, "Failed to push profile settings blob", e.forLog())
                 Result.failure(e)
             }
         }
@@ -261,6 +297,25 @@ class ProfileSettingsSyncService @Inject constructor(
                 StartupLatencyTrace.mark("settings_pull_start")
                 val profileId = profileManager.activeProfileId.value
                 val inheritedPluginSettingsApplied = pullInheritedPluginSettings(profileId)
+                val pending = syncStateStore.pending(profileId)
+                val currentUserId = currentUserIdOrNull()
+                if (pending != null && currentUserId != null) {
+                    if (shouldPushPendingInsteadOfApplyingRemote(pending, currentUserId)) {
+                        try {
+                            pushProfileToRemote(profileId)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            schedulePushRetry(profileId)
+                            throw e
+                        }
+                        syncStateStore.clearPending(profileId, pending.sequence)
+                        lastForegroundPullAtMs = SystemClock.elapsedRealtime()
+                        Log.d(TAG, "Pushed pending local settings for profile $profileId instead of applying the remote blob")
+                        return@withLock Result.success(inheritedPluginSettingsApplied)
+                    }
+                    syncStateStore.clearPending(profileId)
+                }
                 val blob = pullProfileFromRemote(profileId)
                 lastForegroundPullAtMs = SystemClock.elapsedRealtime()
                 StartupLatencyTrace.mark("settings_pull_response")
@@ -282,7 +337,7 @@ class ProfileSettingsSyncService @Inject constructor(
                 Log.d(TAG, "Applied remote profile settings blob for profile $profileId")
                 Result.success(true)
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to pull profile settings blob", e)
+                Log.e(TAG, "Failed to pull profile settings blob", e.forLog())
                 Result.failure(e)
             }
         }
@@ -362,6 +417,9 @@ class ProfileSettingsSyncService @Inject constructor(
                         featuresJson = targetFeatures,
                         signature = buildSettingsSignature(targetFeatures)
                     )
+                    if (authManager.isAuthenticated) {
+                        syncStateStore.clearPending(targetProfileId)
+                    }
                     if (copyProviderCredentials) {
                         if (authManager.isAuthenticated) {
                             if (profileManager.activeProfileId.value == targetProfileId) {
@@ -376,7 +434,7 @@ class ProfileSettingsSyncService @Inject constructor(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Log.e(TAG, "Failed to copy profile setup from $sourceProfileId to $targetProfileId", e)
+                    Log.e(TAG, "Failed to copy profile setup from $sourceProfileId to $targetProfileId", e.forLog())
                     Result.failure(e)
                 }
             }
@@ -435,9 +493,59 @@ class ProfileSettingsSyncService @Inject constructor(
         signature: String
     ) {
         val isActiveProfile = profileManager.activeProfileId.value == profileId
+        if (!isActiveProfile) {
+            importSettingsBlob(profileId, featuresJson)
+            return
+        }
+        val localSignatureBefore = buildSettingsSignature(profileId)
+        skipNextPushSignature = signature
         importSettingsBlob(profileId, featuresJson)
-        if (isActiveProfile) {
-            skipNextPushSignature = signature
+        if (buildSettingsSignature(profileId) == localSignatureBefore) {
+            skipNextPushSignature = null
+        }
+    }
+
+    private fun currentUserIdOrNull(): String? = authManager.currentUserId?.takeIf { it.isNotEmpty() }
+
+    private fun localEditOwnerUserId(): String? {
+        currentUserIdOrNull()?.let { userId ->
+            syncStateStore.lastUserId = userId
+            return userId
+        }
+        // A session still being restored at startup belongs to the account that was signed in last.
+        if (authManager.authState.value is AuthState.Loading) return syncStateStore.lastUserId
+        syncStateStore.lastUserId = null
+        return null
+    }
+
+    private fun markLocalEdit(profileId: Int) {
+        syncStateStore.markPending(profileId, localEditOwnerUserId())
+    }
+
+    private suspend fun pushLocalEdit(profileId: Int) {
+        if (pushProfileSettingsToRemote(profileId).isSuccess) {
+            if (pushRetryProfileId == profileId) {
+                pushRetryJob?.cancel()
+                pushRetryJob = null
+            }
+        } else {
+            schedulePushRetry(profileId)
+        }
+    }
+
+    private fun schedulePushRetry(profileId: Int) {
+        pushRetryJob?.cancel()
+        pushRetryProfileId = profileId
+        pushRetryJob = scope.launch {
+            var attempt = 0
+            while (true) {
+                val delayMs = profileSettingsPushRetryDelayMs(attempt++) ?: break
+                delay(delayMs)
+                if (profileManager.activeProfileId.value != profileId) break
+                val pending = syncStateStore.pending(profileId)
+                if (!shouldPushPendingInsteadOfApplyingRemote(pending, currentUserIdOrNull())) break
+                if (pushProfileSettingsToRemote(profileId).isSuccess) break
+            }
         }
     }
 
@@ -506,6 +614,7 @@ class ProfileSettingsSyncService @Inject constructor(
         try {
             syncedFeatures.forEach { feature ->
                 val featureJson = featuresJson[feature]?.jsonObject ?: return@forEach
+                if (featureJson.isEmpty() && feature in featuresAddedLater) return@forEach
                 if (feature == PluginDataStore.FEATURE) {
                     importPluginSettings(profileId, featureJson)
                     return@forEach
@@ -589,26 +698,42 @@ class ProfileSettingsSyncService @Inject constructor(
                             }
                     }
                     combine(featureFlows) { signatures ->
-                        signatures.joinToString(separator = "||")
+                        profileId to signatures.joinToString(separator = "||")
                     }
+                        .distinctUntilChanged()
+                        // The first value is the profile's stored state, not a local edit. On a
+                        // profile switch it can be older than the cloud copy that is about to be
+                        // pulled, so pushing it would overwrite newer settings.
+                        .drop(1)
+                        // Recorded before the debounce so an edit survives the app being closed right after it.
+                        .onEach { (profileId, _) ->
+                            if (
+                                !applyingRemoteBlob &&
+                                skipNextPushSignature == null &&
+                                profileDataStoreFactory.corruptedFileNames.isEmpty()
+                            ) {
+                                markLocalEdit(profileId)
+                            }
+                        }
                 }
-                .distinctUntilChanged()
-                .drop(1)
                 .debounce(SETTINGS_PUSH_DEBOUNCE_MS)
-                .collect { signature ->
-                    if (!authManager.isAuthenticated) return@collect
+                .collect { (profileId, signature) ->
                     if (applyingRemoteBlob) return@collect
                     if (profileDataStoreFactory.corruptedFileNames.isNotEmpty()) {
+                        if (!authManager.isAuthenticated) return@collect
                         Log.w(TAG, "DataStore corruption detected (${profileDataStoreFactory.corruptedFileNames}) — pulling from remote instead of pushing")
                         profileDataStoreFactory.corruptedFileNames.clear()
+                        syncStateStore.clearPending(profileId)
                         pullCurrentProfileFromRemote()
                         return@collect
                     }
-                    if (signature == skipNextPushSignature) {
-                        skipNextPushSignature = null
-                        return@collect
-                    }
-                    pushCurrentProfileToRemote()
+                    val expectedRemoteEcho = skipNextPushSignature
+                    skipNextPushSignature = null
+                    if (signature == expectedRemoteEcho) return@collect
+                    markLocalEdit(profileId)
+                    if (!authManager.isAuthenticated) return@collect
+                    // A change debounced across a profile switch still belongs to the profile it was made on.
+                    pushLocalEdit(profileId)
                 }
         }
     }
@@ -704,6 +829,7 @@ class ProfileSettingsSyncService @Inject constructor(
         val keyNames = when (feature) {
             "layout_settings" -> catalogKeysExcludedFromProfileSettingsBlob + localOnlyLayoutProfileSettingsKeys
             PLAYER_SETTINGS_FEATURE -> localOnlyPlayerProfileSettingsKeys
+            "trailer_settings" -> localOnlyTrailerProfileSettingsKeys
             else -> credentialProfileSettingsKeys[feature].orEmpty()
         }
         if (keyNames.isEmpty()) return emptyMap()

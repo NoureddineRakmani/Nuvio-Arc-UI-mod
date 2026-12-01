@@ -23,13 +23,33 @@ import java.util.concurrent.ConcurrentHashMap
 object DirectDebridStreamFilter {
     const val FALLBACK_SOURCE_NAME = "Direct Debrid"
 
-    private val tokenRegexCache = ConcurrentHashMap<String, Regex>()
+    private const val FACTS_CACHE_SIZE = 4096
+    private const val TITLE_PATTERN_CACHE_SIZE = 256
+
+    /** Facts that do not depend on preferences, by stream value: ranking the same list again costs a lookup. */
+    private val baseFactsCache = object : LinkedHashMap<Stream, BaseFacts>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Stream, BaseFacts>?): Boolean =
+            size > FACTS_CACHE_SIZE
+    }
+    private val titlePatternCache = ConcurrentHashMap<String, TitlePattern>()
+    private val RESOLUTION_TOKENS = listOf(
+        resolutionRegex("2160p?", "4k", "uhd") to DebridStreamResolution.P2160,
+        resolutionRegex("1440p?", "2k") to DebridStreamResolution.P1440,
+        resolutionRegex("1080p?", "fhd") to DebridStreamResolution.P1080,
+        resolutionRegex("720p?", "hd") to DebridStreamResolution.P720,
+        resolutionRegex("576p?") to DebridStreamResolution.P576,
+        resolutionRegex("480p?", "sd") to DebridStreamResolution.P480,
+        resolutionRegex("360p?") to DebridStreamResolution.P360
+    )
     private val DV_TEXT_REGEX = Regex("(^|[^a-z0-9])(dv|dovi|dolby[ ._-]?vision)([^a-z0-9]|$)")
     private val HDR_TEXT_REGEX = Regex("(^|[^a-z0-9])(hdr|hdr10|hdr10plus|hdr10\\+|hlg)([^a-z0-9]|$)")
     private val CONTAINER_EXTENSION_REGEX = Regex("\\.(mkv|mp4|m4v|avi|ts|m2ts|webm|mov)$", RegexOption.IGNORE_CASE)
     private val LEADING_GROUP_TOKEN_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._]{0,23}")
     private val BRACKET_GROUP_REGEX = Regex("^\\[([A-Za-z0-9][A-Za-z0-9._-]{1,23})\\]")
     private val CHANNEL_TOKEN_REGEX = Regex("^\\d\\.\\d$")
+    private val NON_ALPHANUMERIC_RUN_REGEX = Regex("[^a-z0-9]+")
+    private val NON_ALPHANUMERIC_REGEX = Regex("[^a-z0-9]")
+    private val NON_ALPHANUMERIC_OR_PLUS_REGEX = Regex("[^a-z0-9+]")
 
     /** Hyphen-suffixed tokens in release names that are never the group. */
     private val NON_GROUP_TOKENS = setOf(
@@ -46,6 +66,39 @@ object DirectDebridStreamFilter {
         "(?<![A-Za-z0-9])(VISIONPLUSHDR\\-X|BR\\-GuyZo|Pahe\\.in|Pahe\\.ph|D\\-Z0N3|YTS\\.LT|YTS\\.MX|YTS\\.AG|C\\.A\\.A)(?![A-Za-z0-9])",
         RegexOption.IGNORE_CASE
     )
+
+    // Words release names use for each language besides its code. Short words that are common in
+    // titles ("por", "chi", "fra") are left out so a title is not read as a language.
+    private val languageAliases = mapOf(
+        DebridStreamLanguage.EN to listOf("eng", "english"),
+        DebridStreamLanguage.HI to listOf("hin", "hindi"),
+        DebridStreamLanguage.IT to listOf("ita", "italian", "italiano"),
+        DebridStreamLanguage.ES to listOf("spa", "esp", "spanish", "espanol", "castellano"),
+        DebridStreamLanguage.FR to listOf("fre", "french", "truefrench"),
+        DebridStreamLanguage.DE to listOf("ger", "deu", "german", "deutsch"),
+        DebridStreamLanguage.PT to listOf("portuguese", "portugues"),
+        DebridStreamLanguage.PL to listOf("pol", "polish"),
+        DebridStreamLanguage.CS to listOf("cze", "czech"),
+        DebridStreamLanguage.LA to listOf("latino"),
+        DebridStreamLanguage.JA to listOf("jpn", "japanese"),
+        DebridStreamLanguage.KO to listOf("kor", "korean"),
+        DebridStreamLanguage.ZH to listOf("chinese"),
+        DebridStreamLanguage.HE to listOf("heb", "hebrew")
+    )
+    private val languageMatchers = DebridStreamLanguage.entries.map { language ->
+        val tokens = listOf(language.code) + languageAliases[language].orEmpty()
+        LanguageMatcher(language, tokens.map { it.lowercase() }, languageRegex(tokens))
+    }
+
+    private class LanguageMatcher(
+        val language: DebridStreamLanguage,
+        val tokens: List<String>,
+        val regex: Regex
+    ) {
+        fun matches(text: String): Boolean = tokens.any { text.contains(it) } && regex.containsMatchIn(text)
+    }
+
+    private class TitlePattern(val regex: Regex?)
 
     fun filterInstant(streams: List<Stream>, settings: DebridSettings? = null): List<Stream> {
         val instantStreams = streams
@@ -84,11 +137,20 @@ object DirectDebridStreamFilter {
     fun applyPreferences(streams: List<Stream>, settings: DebridSettings): List<Stream> =
         presentWithCopies(streams, settings).shown
 
+    /** Same as [applyPreferences], but keeps each stream's facts so callers don't recompute them. */
+    fun applyPreferencesWithFacts(
+        streams: List<Stream>,
+        settings: DebridSettings
+    ): List<Pair<Stream, StreamFacts>> = presentWithCopies(streams, settings).shownWithFacts
+
     class Presented(
-        val shown: List<Stream>,
+        val shownWithFacts: List<Pair<Stream, StreamFacts>>,
         /** Left out by the resolution rules only: offered as thumbnail copies, never listed or played. */
-        val thumbnailCopies: List<Stream>
-    )
+        val thumbnailCopiesWithFacts: List<Pair<Stream, StreamFacts>>
+    ) {
+        val shown: List<Stream> get() = shownWithFacts.map { it.first }
+        val thumbnailCopies: List<Stream> get() = thumbnailCopiesWithFacts.map { it.first }
+    }
 
     fun presentWithCopies(streams: List<Stream>, settings: DebridSettings): Presented {
         val preferences = effectivePreferences(settings)
@@ -101,15 +163,15 @@ object DirectDebridStreamFilter {
             unmatched.filter { (_, facts) -> facts.matchesFilters(anyResolution) }
         }
         return Presented(
-            shown = orderAndLimit(matched, preferences),
-            thumbnailCopies = orderAndLimit(copies, preferences)
+            shownWithFacts = orderAndLimit(matched, preferences),
+            thumbnailCopiesWithFacts = orderAndLimit(copies, preferences)
         )
     }
 
     private fun orderAndLimit(
         matchedStreams: List<Pair<Stream, StreamFacts>>,
         preferences: DebridStreamPreferences
-    ): List<Stream> {
+    ): List<Pair<Stream, StreamFacts>> {
         // Cached streams always sort above CHECKING/UNKNOWN entries; the sort
         // is stable, so relative order within each cache bucket is preserved.
         val orderedStreams = if (preferences.sortCriteria.isEmpty()) {
@@ -123,7 +185,6 @@ object DirectDebridStreamFilter {
         }
 
         return applyLimits(orderedStreams, preferences)
-            .map { it.first }
     }
 
     fun facts(stream: Stream, settings: DebridSettings): StreamFacts =
@@ -235,37 +296,65 @@ object DirectDebridStreamFilter {
         }
     }
 
+    private class BaseFacts(
+        val resolution: DebridStreamResolution,
+        val quality: DebridStreamQuality,
+        val visualTags: List<DebridStreamVisualTag>,
+        val audioTags: List<DebridStreamAudioTag>,
+        val audioChannels: List<DebridStreamAudioChannel>,
+        val encode: DebridStreamEncode,
+        val languages: List<DebridStreamLanguage>,
+        val releaseGroup: String,
+        val size: Long?
+    )
+
     private fun streamFacts(stream: Stream, preferences: DebridStreamPreferences): StreamFacts {
+        val base = baseFacts(stream)
+        return StreamFacts(
+            resolution = base.resolution,
+            quality = base.quality,
+            visualTags = base.visualTags,
+            audioTags = base.audioTags,
+            audioChannels = base.audioChannels,
+            encode = base.encode,
+            languages = base.languages,
+            releaseGroup = base.releaseGroup,
+            size = base.size,
+            resolutionRank = rank(base.resolution, preferences.preferredResolutions),
+            qualityRank = rank(base.quality, preferences.preferredQualities),
+            visualRank = rankAny(base.visualTags, preferences.preferredVisualTags),
+            audioRank = rankAny(base.audioTags, preferences.preferredAudioTags),
+            channelRank = rankAny(base.audioChannels, preferences.preferredAudioChannels),
+            encodeRank = rank(base.encode, preferences.preferredEncodes),
+            languageRank = if (base.languages.isEmpty()) Int.MAX_VALUE else base.languages.minOf { rank(it, preferences.preferredLanguages) },
+            groupRank = releaseGroupRank(base.releaseGroup, preferences.preferredReleaseGroups)
+        )
+    }
+
+    private fun baseFacts(stream: Stream): BaseFacts {
+        synchronized(baseFactsCache) { baseFactsCache[stream] }?.let { return it }
+        val computed = computeBaseFacts(stream)
+        synchronized(baseFactsCache) { baseFactsCache[stream] = computed }
+        return computed
+    }
+
+    private fun computeBaseFacts(stream: Stream): BaseFacts {
         val parsed = stream.clientResolve?.stream?.raw?.parsed
         val searchText = streamSearchText(stream)
-        val resolution = streamResolution(parsed?.resolution, parsed?.quality, stream.quality, searchText)
-        val quality = streamQuality(parsed?.quality, searchText)
-        val visualTags = streamVisualTags(parsed?.hdr.orEmpty(), searchText)
-        val audioTags = streamAudioTags(parsed?.audio.orEmpty(), searchText)
-        val audioChannels = streamAudioChannels(parsed?.channels.orEmpty(), searchText)
-        val encode = streamEncode(parsed?.codec, searchText)
         val languages = parsed?.languages.orEmpty().mapNotNull { languageFor(it) }.ifEmpty {
-            DebridStreamLanguage.entries.filter { searchText.hasToken(it.code) }
+            val languageText = languageSearchText(stream)
+            languageMatchers.filter { it.matches(languageText) }.map { it.language }
         }
-        val releaseGroup = releaseGroupOf(stream)
-        return StreamFacts(
-            resolution = resolution,
-            quality = quality,
-            visualTags = visualTags,
-            audioTags = audioTags,
-            audioChannels = audioChannels,
-            encode = encode,
+        return BaseFacts(
+            resolution = streamResolution(parsed?.resolution, parsed?.quality, stream.quality, searchText),
+            quality = streamQuality(parsed?.quality, searchText),
+            visualTags = streamVisualTags(parsed?.hdr.orEmpty(), searchText),
+            audioTags = streamAudioTags(parsed?.audio.orEmpty(), searchText),
+            audioChannels = streamAudioChannels(parsed?.channels.orEmpty(), searchText),
+            encode = streamEncode(parsed?.codec, searchText),
             languages = languages,
-            releaseGroup = releaseGroup,
-            size = streamSize(stream),
-            resolutionRank = rank(resolution, preferences.preferredResolutions),
-            qualityRank = rank(quality, preferences.preferredQualities),
-            visualRank = rankAny(visualTags, preferences.preferredVisualTags),
-            audioRank = rankAny(audioTags, preferences.preferredAudioTags),
-            channelRank = rankAny(audioChannels, preferences.preferredAudioChannels),
-            encodeRank = rank(encode, preferences.preferredEncodes),
-            languageRank = if (languages.isEmpty()) Int.MAX_VALUE else languages.minOf { rank(it, preferences.preferredLanguages) },
-            groupRank = releaseGroupRank(releaseGroup, preferences.preferredReleaseGroups)
+            releaseGroup = releaseGroupOf(stream),
+            size = streamSize(stream)
         )
     }
 
@@ -275,16 +364,7 @@ object DirectDebridStreamFilter {
 
     private fun resolutionValue(value: String?): DebridStreamResolution? {
         val normalized = value?.lowercase().orEmpty()
-        return when {
-            normalized.hasResolutionToken("2160p?", "4k", "uhd") -> DebridStreamResolution.P2160
-            normalized.hasResolutionToken("1440p?", "2k") -> DebridStreamResolution.P1440
-            normalized.hasResolutionToken("1080p?", "fhd") -> DebridStreamResolution.P1080
-            normalized.hasResolutionToken("720p?", "hd") -> DebridStreamResolution.P720
-            normalized.hasResolutionToken("576p?") -> DebridStreamResolution.P576
-            normalized.hasResolutionToken("480p?", "sd") -> DebridStreamResolution.P480
-            normalized.hasResolutionToken("360p?") -> DebridStreamResolution.P360
-            else -> null
-        }
+        return RESOLUTION_TOKENS.firstOrNull { (regex, _) -> regex.containsMatchIn(normalized) }?.second
     }
 
     private fun streamQuality(parsedQuality: String?, searchText: String): DebridStreamQuality {
@@ -370,9 +450,11 @@ object DirectDebridStreamFilter {
     }
 
     private fun languageFor(value: String): DebridStreamLanguage? {
-        val normalized = value.lowercase()
+        val normalized = value.trim().lowercase()
         return DebridStreamLanguage.entries.firstOrNull {
-            normalized == it.code || normalized == it.label.lowercase()
+            normalized == it.code ||
+                normalized == it.label.lowercase() ||
+                normalized in languageAliases[it].orEmpty()
         }
     }
 
@@ -451,23 +533,33 @@ object DirectDebridStreamFilter {
         return values.minOfOrNull { rank(it, preferred) } ?: Int.MAX_VALUE
     }
 
-    private fun String.hasResolutionToken(vararg tokens: String): Boolean {
-        val pattern = "(^|[^a-z0-9])(${tokens.joinToString("|")})([^a-z0-9]|\$)"
-        return tokenRegexCache.getOrPut(pattern) { Regex(pattern) }.containsMatchIn(this)
+    private fun resolutionRegex(vararg tokens: String): Regex =
+        Regex("(^|[^a-z0-9])(${tokens.joinToString("|")})([^a-z0-9]|\$)")
+
+    private fun languageRegex(tokens: List<String>): Regex =
+        Regex("(^|[^a-z0-9])(${tokens.joinToString("|") { Regex.escape(it) }})([^a-z0-9]|\$)")
+
+    /** [token] as a whole word: no letter or digit right before or after it. The receiver is lower case. */
+    private fun String.hasToken(token: String): Boolean {
+        var from = 0
+        while (true) {
+            val at = indexOf(token, from)
+            if (at < 0) return false
+            val end = at + token.length
+            if ((at == 0 || !this[at - 1].isWordChar()) && (end == length || !this[end].isWordChar())) return true
+            from = at + 1
+        }
     }
 
-    private fun String.hasToken(token: String): Boolean {
-        val pattern = "(^|[^a-z0-9])${Regex.escape(token.lowercase())}([^a-z0-9]|\$)"
-        return tokenRegexCache.getOrPut(pattern) { Regex(pattern) }.containsMatchIn(lowercase())
-    }
+    private fun Char.isWordChar(): Boolean = this in 'a'..'z' || this in '0'..'9'
 
     private fun String.isDolbyVisionToken(): Boolean {
-        val normalized = lowercase().replace(Regex("[^a-z0-9]"), "")
+        val normalized = lowercase().replace(NON_ALPHANUMERIC_REGEX, "")
         return normalized == "dv" || normalized == "dovi" || normalized == "dolbyvision"
     }
 
     private fun String.isHdrToken(): Boolean {
-        val normalized = lowercase().replace(Regex("[^a-z0-9+]"), "")
+        val normalized = lowercase().replace(NON_ALPHANUMERIC_OR_PLUS_REGEX, "")
         return normalized == "hdr" ||
             normalized == "hdr10" ||
             normalized == "hdr10+" ||
@@ -479,9 +571,20 @@ object DirectDebridStreamFilter {
         StreamTextSizeParser.effectiveSizeBytes(stream)
 
     private fun streamSearchText(stream: Stream): String {
+        val parsed = stream.clientResolve?.stream?.raw?.parsed
+        val parsedTexts = listOfNotNull(
+            parsed?.resolution,
+            parsed?.quality,
+            parsed?.codec,
+            parsed?.hdr?.joinToString(" "),
+            parsed?.audio?.joinToString(" ")
+        )
+        return (streamTexts(stream) + parsedTexts).joinToString(" ").lowercase()
+    }
+
+    private fun streamTexts(stream: Stream): List<String> {
         val resolve = stream.clientResolve
         val raw = resolve?.stream?.raw
-        val parsed = raw?.parsed
         return listOfNotNull(
             stream.name,
             stream.title,
@@ -492,13 +595,34 @@ object DirectDebridStreamFilter {
             resolve?.filename,
             raw?.torrentName,
             raw?.filename,
-            stream.debridCacheStatus?.cachedName,
-            parsed?.resolution,
-            parsed?.quality,
-            parsed?.codec,
-            parsed?.hdr?.joinToString(" "),
-            parsed?.audio?.joinToString(" ")
-        ).joinToString(" ").lowercase()
+            stream.debridCacheStatus?.cachedName
+        )
+    }
+
+    // Removes the media title from each text before languages are matched, so title words
+    // ("The French Dispatch", "The Italian Job") are not read as the stream language. Only the
+    // first match per text is removed: a release name repeats the title only as a language word.
+    private fun languageSearchText(stream: Stream): String {
+        val resolve = stream.clientResolve
+        val titleRegexes = listOfNotNull(resolve?.stream?.raw?.parsed?.parsedTitle, resolve?.title)
+            .mapNotNull { titlePattern(it) }
+            .distinctBy { it.pattern }
+            .sortedByDescending { it.pattern.length }
+        return streamTexts(stream).joinToString(" ") { text ->
+            titleRegexes.fold(text.lowercase()) { remaining, regex -> regex.replaceFirst(remaining, " ") }
+        }
+    }
+
+    private fun titlePattern(title: String): Regex? {
+        titlePatternCache[title]?.let { return it.regex }
+        if (titlePatternCache.size >= TITLE_PATTERN_CACHE_SIZE) titlePatternCache.clear()
+        return TitlePattern(titleRegex(title)).also { titlePatternCache[title] = it }.regex
+    }
+
+    private fun titleRegex(title: String): Regex? {
+        val words = title.lowercase().split(NON_ALPHANUMERIC_RUN_REGEX).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return null
+        return Regex("(^|[^a-z0-9])${words.joinToString("[^a-z0-9]+")}(?=[^a-z0-9]|\$)")
     }
 
     private fun cachedRank(stream: Stream): Int {

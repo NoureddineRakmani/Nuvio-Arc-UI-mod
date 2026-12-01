@@ -36,6 +36,8 @@ jobs:
       RELEASE_KEY_ALIAS: ${{ secrets.NUVIO_RELEASE_KEY_ALIAS }}
       RELEASE_KEY_PASSWORD: ${{ secrets.NUVIO_RELEASE_KEY_PASSWORD }}
       RELEASE_STORE_PASSWORD: ${{ secrets.NUVIO_RELEASE_STORE_PASSWORD }}
+      ARC_REPORTS_BASE_URL: ${{ secrets.ARC_REPORTS_BASE_URL }}
+      ARC_REPORTS_SIGNING_KEY: ${{ secrets.ARC_REPORTS_SIGNING_KEY }}
 
     steps:
       - name: Check out full history
@@ -207,6 +209,8 @@ jobs:
           set_property NUVIO_RELEASE_KEY_ALIAS "${RELEASE_KEY_ALIAS}"
           set_property NUVIO_RELEASE_KEY_PASSWORD "${RELEASE_KEY_PASSWORD}"
           set_property NUVIO_RELEASE_STORE_PASSWORD "${RELEASE_STORE_PASSWORD}"
+          set_property PLAYBACK_REPORTS_BASE_URL "${ARC_REPORTS_BASE_URL}"
+          set_property REPORTS_SIGNING_KEY "${ARC_REPORTS_SIGNING_KEY}"
 
           required_properties=(
             NUVIO_RELEASE_STORE_PASSWORD
@@ -222,9 +226,16 @@ jobs:
             fi
           done
 
-      - name: Test updater and build full release APKs
+      - name: Verify Usenet Android sidecars
         if: inputs.mode != 'dry-run'
-        run: ./gradlew :app:testFullReleaseUnitTest --tests 'com.nuvio.tv.updater.*' :app:assembleFullRelease --stacktrace
+        run: |
+          python3 -m unittest discover -s tests -p 'usenet_prebuilts_test.py'
+          python3 native/usenet/scripts/fetch_prebuilts.py
+          python3 native/usenet/scripts/check_prebuilts.py
+
+      - name: Test updater and Usenet and build full release APKs
+        if: inputs.mode != 'dry-run'
+        run: ./gradlew :app:testFullReleaseUnitTest --tests 'com.nuvio.tv.updater.*' --tests '*Usenet*' --tests 'com.nuvio.tv.core.player.StreamFallbackSessionTest' :app:assembleFullRelease --stacktrace
 
       - name: Verify native playback features
         if: inputs.mode != 'dry-run'

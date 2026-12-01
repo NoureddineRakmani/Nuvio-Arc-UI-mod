@@ -67,7 +67,7 @@ internal fun PlayerControlDeck(
     val deckAvailable = playerControlDeckAvailable(layout, available, false)
     val include = if (preview) PlayerControlAction.offered() else layout.focusOrder(deckAvailable).toSet()
     val actions = PlayerControlAction.entries.filter { it in include }
-    val ghostLabel = stringResource(R.string.player_layout_hidden_buttons)
+    val ghostLabel = stringResource(R.string.player_layout_hidden)
     val menuLabel = stringResource(R.string.player_layout_more_buttons)
     val gap = if (layout.style == PlayerControlButtonStyle.PREVIOUS && v2) 12.dp else 8.dp
     Layout(modifier = modifier, content = {
@@ -160,7 +160,7 @@ internal fun PlayerControlChrome(v2: Boolean, modifier: Modifier = Modifier, rig
 @Composable
 private fun PlayerStyledControlButton(action: PlayerControlAction, style: PlayerControlButtonStyle, playing: Boolean, label: String, onClick: () -> Unit, modifier: Modifier) {
     val v2 = LocalV2Appearance.current != null
-    val transport = action in setOf(PlayerControlAction.PLAY_PAUSE, PlayerControlAction.RESTART, PlayerControlAction.NEXT_EPISODE) || (!v2 && action == PlayerControlAction.EPISODES)
+    val transport = action in setOf(PlayerControlAction.PLAY_PAUSE, PlayerControlAction.RESTART, PlayerControlAction.NEXT_EPISODE) || (!v2 && (action == PlayerControlAction.EPISODES || action == PlayerControlAction.CHAPTERS))
     val icon = playerControlIcon(action, playing)
     if (style == PlayerControlButtonStyle.LABELLED) {
         PillControlButton(icon, playerControlPainter(action, playing), label, onClick,

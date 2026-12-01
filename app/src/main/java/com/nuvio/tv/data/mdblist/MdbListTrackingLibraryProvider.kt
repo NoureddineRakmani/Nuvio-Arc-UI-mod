@@ -22,8 +22,9 @@ class MdbListTrackingLibraryProvider @Inject constructor(
     override val tabs = service.tabs
 
     override fun recognizesListKey(key: String): Boolean =
-        key == MDBLIST_WATCHLIST_KEY || key.startsWith(MDBLIST_LIST_KEY_PREFIX) ||
-            key.startsWith(MDBLIST_EXTERNAL_LIST_KEY_PREFIX)
+        key == MDBLIST_WATCHLIST_KEY || key.startsWith(MDBLIST_LIST_KEY_PREFIX) || isMdbListReadOnlyListKey(key)
+
+    override fun countsAsInLibrary(listKey: String): Boolean = !isMdbListReadOnlyListKey(listKey)
 
     override fun observeMembership(itemId: String, itemType: String) = service.observeMembership(itemId, itemType)
 
@@ -31,6 +32,8 @@ class MdbListTrackingLibraryProvider @Inject constructor(
         currentMembership + (MDBLIST_WATCHLIST_KEY to (currentMembership[MDBLIST_WATCHLIST_KEY] != true))
 
     override suspend fun getMembershipSnapshot(item: LibraryEntryInput) = service.getMembershipSnapshot(item)
+
+    override suspend fun getDefaultMembershipSnapshot(item: LibraryEntryInput) = service.getDefaultMembershipSnapshot(item)
 
     override suspend fun applyMembershipChanges(item: LibraryEntryInput, changes: ListMembershipChanges, destructiveRemovalConfirmed: Boolean) =
         service.applyMembershipChanges(item, changes)

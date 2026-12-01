@@ -1,5 +1,7 @@
 package com.nuvio.tv.data.mediaserver
 
+import android.util.Log
+import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.core.tmdb.TmdbMetadataService
 import com.nuvio.tv.core.tmdb.TmdbService
 import com.nuvio.tv.core.tracking.TrackingExternalIds
@@ -19,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -60,6 +63,7 @@ class ServerMatcher internal constructor(
     private val repository: ServerRepository,
     private val tmdbService: TmdbService,
     private val metaRepository: MetaRepository,
+    private val origins: ServerOrigins = ServerOrigins.inMemory(),
     private val originalTitle: (tmdbId: Long, kind: ServerMediaKind) -> String? = { _, _ -> null }
 ) {
     @Inject
@@ -67,14 +71,16 @@ class ServerMatcher internal constructor(
         repository: ServerRepository,
         tmdbService: TmdbService,
         metaRepository: MetaRepository,
-        tmdbMetadata: TmdbMetadataService
+        tmdbMetadata: TmdbMetadataService,
+        origins: ServerOrigins
     ) : this(
         repository = repository,
         tmdbService = tmdbService,
         metaRepository = metaRepository,
         originalTitle = { tmdbId, kind ->
             tmdbMetadata.cachedOriginalTitle(tmdbId.toString(), ContentType.fromString(kind.contentType))
-        }
+        },
+        origins = origins
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -84,7 +90,12 @@ class ServerMatcher internal constructor(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<LookupKey, TitleLookup>): Boolean =
             size > LOOKUP_CACHE_SIZE
     }
-    private val convertedImdb = mutableMapOf<Long, String>()
+    /** TMDB film and show ids overlap, so the kind is part of the key. */
+    private val convertedImdb = mutableMapOf<String, String>()
+    private val titleNames = object : LinkedHashMap<String, TitleName>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TitleName>): Boolean =
+            size > TITLE_NAME_CACHE_SIZE
+    }
 
     fun request(type: String, videoId: String, season: Int?, episode: Int?): MatchRequest? {
         val title = titleRequest(type, videoId) ?: return null
@@ -103,7 +114,10 @@ class ServerMatcher internal constructor(
         val metaImdb = meta?.imdbId?.takeIf { it.startsWith("tt") }
         val ids = parseTrackingExternalIds(parentId).mergeMissing(TrackingExternalIds(imdb = metaImdb))
         if (ids.catalogIds().isEmpty()) return null
-        return MatchRequest(kind, parentId, ids, name = meta?.name?.takeIf { it.isNotBlank() }, year = meta?.releaseYear())
+        val nameKey = "${kind.contentType}:$parentId"
+        val title = meta?.titleName()?.also { synchronized(lock) { titleNames[nameKey] = it } }
+            ?: synchronized(lock) { titleNames[nameKey] }
+        return MatchRequest(kind, parentId, ids, name = title?.name, year = title?.year)
     }
 
     private fun parentSize(id: String): Int = if (id.startsWith("tt")) 1 else 2
@@ -112,7 +126,7 @@ class ServerMatcher internal constructor(
         titleItemIds(connection, request, forceRefresh = false).map { ServerItemRef(connection.id, it) }
 
     fun supports(connection: ServerConnection, kind: ServerMediaKind): Boolean =
-        connection.selectedLibraries(kind).isNotEmpty() &&
+        connection.librariesHolding(kind).isNotEmpty() &&
             repository.provider(connection)?.supports(ServerCapability.EXTERNAL_ID_LOOKUP) == true
 
     suspend fun match(connection: ServerConnection, request: MatchRequest, forceRefresh: Boolean): List<ServerItemRef> {
@@ -124,20 +138,62 @@ class ServerMatcher internal constructor(
             ?.videos
             ?.firstOrNull { it.season == season && it.episode == episode }
             ?.released
+        if (itemIds.isEmpty()) Log.i(TAG, "MATCH ${connection.providerId}: no series found for ${request.describe()}")
+        val remembered = rememberedItemId(connection, request)
         return itemIds.mapNotNull { seriesId ->
-            val match = repository.call(connection.id) { provider, session ->
-                provider.findEpisode(session, seriesId, season, episode)
-            } ?: return@mapNotNull null
-            match.takeIf { datesCompatible(catalogDate, it.premiereDate) }?.let { ServerItemRef(connection.id, it.itemId) }
+            val match = try {
+                repository.call(connection.id) { provider, session ->
+                    provider.findEpisode(session, seriesId, season, episode)
+                }
+            } catch (error: ServerException) {
+                if (seriesId != remembered || error.serverFailure() != ServerFailure.NOT_FOUND) throw error
+                Log.i(TAG, "MATCH ${connection.providerId}: remembered series $seriesId is gone")
+                forgetOrigin(connection, request)
+                null
+            }
+            if (match == null) {
+                Log.i(TAG, "MATCH ${connection.providerId}: series $seriesId has no S${season}E$episode")
+                return@mapNotNull null
+            }
+            if (!datesCompatible(catalogDate, match.premiereDate)) {
+                Log.i(TAG, "MATCH ${connection.providerId}: S${season}E$episode of $seriesId aired ${match.premiereDate}, " +
+                    "catalog says $catalogDate - not taken")
+                return@mapNotNull null
+            }
+            ServerItemRef(connection.id, match.itemId)
         }
     }
 
+    fun forgetOrigin(connection: ServerConnection, request: MatchRequest): Boolean =
+        origins.forget(connection.id, request.kind.contentType, request.originIds())
+
+    /** A row's remembered item is added to the lookup, never in place of it: other copies and seasons still count. */
     private suspend fun titleItemIds(connection: ServerConnection, request: MatchRequest, forceRefresh: Boolean): List<String> {
+        val remembered = rememberedItemId(connection, request)
+        val found = try {
+            lookedUpItemIds(connection, request, forceRefresh)
+        } catch (error: ServerException) {
+            if (remembered == null) throw error
+            emptyList()
+        }
+        return (listOfNotNull(remembered) + found).distinct()
+    }
+
+    private fun rememberedItemId(connection: ServerConnection, request: MatchRequest): String? =
+        origins.itemId(connection.id, request.kind.contentType, request.originIds())
+
+    private suspend fun lookedUpItemIds(connection: ServerConnection, request: MatchRequest, forceRefresh: Boolean): List<String> {
         val ids = withConvertedIds(request)
-        val libraries = connection.selectedLibraries(request.kind)
+        val libraries = connection.librariesHolding(request.kind)
         val original = ids.tmdb?.let { originalTitle(it, request.kind) }?.takeIf { it.isNotBlank() }
         val query = ServerTitleQuery(ids, request.name, request.year, original)
         lookupItemIds(connection, request.kind, query, libraries, forceRefresh)?.let { return it }
+        if (request.name == null) {
+            fetchTitleName(request)?.let { title ->
+                val named = query.copy(name = title.name, year = title.year)
+                lookupItemIds(connection, request.kind, named, libraries, forceRefresh)?.let { return it }
+            }
+        }
         return libraries
             .flatMap { library -> index(connection, library, forceRefresh).lookup(ids) }
             .distinct()
@@ -194,17 +250,25 @@ class ServerMatcher internal constructor(
             async { repository.call(connection.id) { provider, session -> provider.lookupTitle(session, library, query) } }
         }.awaitAll()
         if (found.any { it == null }) return@coroutineScope null
+        found.zip(libraries).forEach { (entries, library) ->
+            val kept = verifiedTitleMatches(entries.orEmpty(), query)
+            Log.i(TAG, "MATCH ${connection.providerId} ${library.name}: ${entries.orEmpty().size} answers for " +
+                "${query.describe()}, kept ${kept.size}" +
+                entries.orEmpty().take(3).joinToString("") { " [${it.itemId} ${it.ids.describe()} ${it.year}]" })
+        }
         found.flatMap { verifiedTitleMatches(it.orEmpty(), query) }.distinct()
     }
 
     private suspend fun index(connection: ServerConnection, library: ServerLibrary, forceRefresh: Boolean): LibraryIndex {
         val build = build(connection, library, forceRefresh)
-        return withTimeoutOrNull(INDEX_WAIT_MS) { build.result.await() }
-            ?: throw ServerException(ServerFailure.INCOMPLETE)
+        return withTimeoutOrNull(INDEX_WAIT_MS) { build.result.await() } ?: run {
+            Log.w(TAG, "${connection.providerId} library ${library.name} was not indexed within ${INDEX_WAIT_MS}ms")
+            throw ServerException(ServerFailure.INCOMPLETE)
+        }
     }
 
     private fun build(connection: ServerConnection, library: ServerLibrary, forceRefresh: Boolean): IndexBuild {
-        val key = "${connection.id}:${library.id}"
+        val key = "${connection.id}:${library.id}:${library.kind}"
         val revision = repository.uiState.value.revision
         val now = System.currentTimeMillis()
         val build = synchronized(lock) {
@@ -216,11 +280,14 @@ class ServerMatcher internal constructor(
         }
         scope.launch {
             try {
-                build.result.complete(LibraryIndex(fetchEntries(connection, library)))
+                val entries = fetchEntries(connection, library)
+                Log.i(TAG, "Indexed ${entries.size} items in ${connection.providerId} library ${library.name} in ${System.currentTimeMillis() - now}ms")
+                build.result.complete(LibraryIndex(entries))
             } catch (error: Throwable) {
                 build.failed = true
                 build.result.completeExceptionally(error)
                 if (error is CancellationException) throw error
+                Log.w(TAG, "Indexing ${connection.providerId} library ${library.name} failed: ${error.forLog()}")
             }
         }
         return build
@@ -238,25 +305,61 @@ class ServerMatcher internal constructor(
         }
     }
 
+    private suspend fun fetchTitleName(request: MatchRequest): TitleName? {
+        val type = request.kind.contentType
+        val result = withTimeoutOrNull(META_WAIT_MS) {
+            runCatching { metaRepository.getMetaFromAllAddons(type, request.parentId).first { it !is NetworkResult.Loading } }.getOrNull()
+        }
+        val title = (result as? NetworkResult.Success)?.data?.titleName() ?: return null
+        synchronized(lock) { titleNames["$type:${request.parentId}"] = title }
+        return title
+    }
+
     private suspend fun withConvertedIds(request: MatchRequest): TrackingExternalIds {
         val ids = withConvertedImdb(request)
-        if (ids.tmdb != null) return ids
-        val imdb = ids.imdb ?: return ids
-        val tmdb = withTimeoutOrNull(CONVERSION_TIMEOUT_MS) {
-            runCatching { tmdbService.ensureTmdbId(imdb, request.kind.contentType) }.getOrNull()
-        }?.toLongOrNull() ?: return ids
-        return ids.copy(tmdb = tmdb)
+        val withTmdb = if (ids.tmdb != null) ids else {
+            val imdb = ids.imdb ?: return ids
+            val tmdb = withTimeoutOrNull(CONVERSION_TIMEOUT_MS) {
+                runCatching { tmdbService.ensureTmdbId(imdb, request.kind.contentType) }.getOrNull()
+            }?.toLongOrNull() ?: return ids
+            ids.copy(tmdb = tmdb)
+        }
+        return withTvdb(request.kind, withTmdb)
+    }
+
+    /** A server that tags a show only by its TVDB id (Silo does) is matched on it too. */
+    private suspend fun withTvdb(kind: ServerMediaKind, ids: TrackingExternalIds): TrackingExternalIds {
+        if (kind == ServerMediaKind.MOVIE || ids.tvdb != null) return ids
+        val tmdb = ids.tmdb ?: return ids
+        val tvdb = withTimeoutOrNull(CONVERSION_TIMEOUT_MS) {
+            runCatching { tmdbService.tmdbToTvdb(tmdb.toInt()) }.getOrNull()
+        } ?: return ids
+        return ids.copy(tvdb = tvdb.toString())
+    }
+
+    /** [ids] with the IMDb id add-ons are asked with, worked out through TMDB when a server has only TMDB or TVDB. */
+    suspend fun addonIds(kind: ServerMediaKind, ids: TrackingExternalIds): TrackingExternalIds {
+        if (ids.imdb != null) return ids
+        val withTmdb = if (ids.tmdb != null || kind != ServerMediaKind.SERIES) ids else {
+            val tvdb = ids.tvdb ?: return ids
+            val tmdb = withTimeoutOrNull(CONVERSION_TIMEOUT_MS) {
+                runCatching { tmdbService.tvdbToTmdb(tvdb) }.getOrNull()
+            } ?: return ids
+            ids.copy(tmdb = tmdb.toLong())
+        }
+        return withConvertedImdb(MatchRequest(kind, parentId = "", ids = withTmdb))
     }
 
     private suspend fun withConvertedImdb(request: MatchRequest): TrackingExternalIds {
         val ids = request.ids
         val tmdb = ids.tmdb
         if (ids.imdb != null || tmdb == null) return ids
-        synchronized(lock) { convertedImdb[tmdb] }?.let { return ids.copy(imdb = it) }
+        val cacheKey = "${request.kind.contentType}:$tmdb"
+        synchronized(lock) { convertedImdb[cacheKey] }?.let { return ids.copy(imdb = it) }
         val imdb = withTimeoutOrNull(CONVERSION_TIMEOUT_MS) {
             runCatching { tmdbService.tmdbToImdb(tmdb.toInt(), request.kind.contentType) }.getOrNull()
         }?.takeIf { it.startsWith("tt") } ?: return ids
-        synchronized(lock) { convertedImdb[tmdb] = imdb }
+        synchronized(lock) { convertedImdb[cacheKey] = imdb }
         return ids.copy(imdb = imdb)
     }
 
@@ -266,6 +369,10 @@ class ServerMatcher internal constructor(
         @Volatile
         var failed = false
     }
+
+    private data class TitleName(val name: String, val year: Int?)
+
+    private fun Meta.titleName(): TitleName? = name.takeIf { it.isNotBlank() }?.let { TitleName(it, releaseYear()) }
 
     private data class LookupKey(
         val connectionId: String,
@@ -281,6 +388,7 @@ class ServerMatcher internal constructor(
     }
 
     private companion object {
+        const val TAG = "ServerMatcher"
         const val INDEX_PAGE_SIZE = 500
         const val INDEX_TTL_MS = 10 * 60_000L
         const val INDEX_WAIT_MS = 12_000L
@@ -288,8 +396,18 @@ class ServerMatcher internal constructor(
         const val LOOKUP_WAIT_MS = 6_000L
         const val LOOKUP_CACHE_SIZE = 300
         const val CONVERSION_TIMEOUT_MS = 5_000L
+        const val META_WAIT_MS = 3_000L
+        const val TITLE_NAME_CACHE_SIZE = 200
     }
 }
+
+private fun MatchRequest.describe(): String = "${kind.contentType} ${ids.describe()} \"$name\" $year"
+
+private fun ServerTitleQuery.describe(): String = "${ids.describe()} \"$name\" $year" + (originalName?.let { " (\"$it\")" } ?: "")
+
+private fun TrackingExternalIds.describe(): String = catalogIds().joinToString(",").ifEmpty { "no ids" }
+
+private fun MatchRequest.originIds(): List<String> = (listOf(parentId) + ids.catalogIds()).distinct()
 
 internal fun datesCompatible(catalogDate: String?, serverDate: String?): Boolean {
     val catalogDay = catalogDate?.epochDay() ?: return true

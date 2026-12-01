@@ -71,7 +71,7 @@ class AuthValidationPublicationSchedulingTest {
             val profileClears=AtomicInteger();val credentialClears=AtomicInteger()
             coEvery { data.clearAll() } coAnswers { profileClears.incrementAndGet();Unit }
             every { credentials.clearAllProfiles() } answers { credentialClears.incrementAndGet();Unit }
-            val reset=AccountLocalDataResetService(context,factory,data,mockk<ProfileLockStateDataStore>(relaxed=true),setOf(credentials),storage)
+            val reset=AccountLocalDataResetService(context,factory,data,mockk<ProfileLockStateDataStore>(relaxed=true),setOf(credentials),mockk<com.nuvio.tv.core.sync.androidtv.AndroidTvChannelManager>(relaxed=true),storage)
             val auth=mockk<Auth>(relaxed=true)
             every { auth.sessionStatus } returns OwnedSessionFlow()
             val notices=mockk<AuthSessionNoticeDataStore>(relaxed=true)
@@ -80,7 +80,7 @@ class AuthValidationPublicationSchedulingTest {
             val noNetwork=OkHttpClient.Builder().addInterceptor { throw AssertionError("No network is permitted in this fixture") }.build()
             val rpc=mockk<Postgrest>(relaxed=true)
             every { rpc.serializer } returns KotlinXSerializer(Json { ignoreUnknownKeys=true })
-            val manager=AuthManager(auth,rpc,noNetwork,noNetwork,notices,reset,diagnosticReports(),config)
+            val manager=AuthManager(auth,rpc,noNetwork,noNetwork,notices,reset,diagnosticReports(),config,dagger.Lazy { SignOutSafetyCopy {} })
             val ownedScope=manager.javaClass.getDeclaredField("scope").apply { isAccessible=true }.get(manager) as CoroutineScope
             if(activeObserver) {
                 (auth.sessionStatus as OwnedSessionFlow).initialProcessed.await()

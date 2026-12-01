@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -20,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -31,6 +33,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
@@ -43,6 +46,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import kotlinx.coroutines.delay
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
@@ -67,6 +74,44 @@ internal object SeekBarAnchor {
 }
 
 private val BarGap = 12.dp
+private val StripCentreHeight = 127.dp
+
+/** True while thumbnails are drawn over the seek bar; the title block above the bar steps aside meanwhile. */
+internal object SeekThumbnailOverlay {
+    var visible by mutableStateOf(false)
+}
+
+/** Fades the title block out while thumbnails cover it. */
+internal fun Modifier.hideUnderSeekThumbnails(): Modifier = composed {
+    val alpha by animateFloatAsState(if (SeekThumbnailOverlay.visible) 0f else 1f, tween(150), label = "titleUnderThumbs")
+    graphicsLayer { this.alpha = alpha }
+}
+
+/** Seek time and, for a film with chapters, the chapter at that time; sits just above the picture. */
+@Composable
+private fun SeekThumbnailLabel(chapters: List<PlayerChapter>, positionMs: Long, modifier: Modifier = Modifier) {
+    val chapter = chapters.getOrNull(PlayerChapters.indexAt(chapters, positionMs))
+    val chapterText = chapter?.let { chapterLabel(it) }
+    val accent = NuvioTheme.colors.Secondary
+    val shape = RoundedCornerShape(if (LocalV2Appearance.current != null) 12.dp else NuvioTheme.radii.sm)
+    Text(
+        text = buildAnnotatedString {
+            append(formatSeekTime(positionMs))
+            if (chapterText != null) {
+                append(" · ")
+                withStyle(SpanStyle(color = accent)) { append(chapterText) }
+            }
+        },
+        style = MaterialTheme.typography.labelLarge,
+        color = Color.White,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+            .widthIn(max = 560.dp)
+            .thumbnailSurface(shape)
+            .padding(horizontal = NuvioTheme.spacing.md, vertical = NuvioTheme.spacing.xs)
+    )
+}
 
 /** The paused hint keeps the screen on only while its percentage still moves. */
 private const val KEEP_SCREEN_ON_STALL_MS = 5L * 60 * 1000
@@ -119,6 +164,8 @@ private fun Modifier.landingFrame(shape: Shape): Modifier =
     if (LocalV2Appearance.current != null) nuvioV2Focus(focused = true, shape = shape, stationary = true)
     else border(NuvioTheme.focusRing.border(2.dp), shape)
 
+internal fun seekThumbnailPainter(shown: SeekThumbnails.Shown?): BitmapPainter? = croppedPainter(shown)
+
 private fun croppedPainter(shown: SeekThumbnails.Shown?): BitmapPainter? {
     val bitmap = shown?.bitmap ?: return null
     val crop = shown.crop?.takeIf { it.fits(bitmap.width, bitmap.height) }
@@ -131,7 +178,8 @@ private fun croppedPainter(shown: SeekThumbnails.Shown?): BitmapPainter? {
 
 /**
  * Thumbnails above the seek bar while a seek key is held: a strip once the title's coverage is stored, a single
- * picture until then. A tap shows nothing. The centre picture follows the glide's published position (a few
+ * picture until then. While paused, the picture of the last tap stays up, so the viewer can step back and forth
+ * and look. A tap during playback shows nothing. The centre picture follows the glide's published position (a few
  * times a second); the strip slides with the cursor every frame.
  */
 @Composable
@@ -143,19 +191,35 @@ fun SeekThumbnailOverlayHost(
     val timeline by viewModel.playbackTimeline.collectAsState()
     val tick by SeekThumbnails.tick
     val gliding = ScrubGlide.active
-    val seekPositionMs = uiState.previewThumbPositionMs
-        ?.takeIf { gliding && uiState.pendingPreviewSeekPosition != null }
+    val seekPositionMs = PauseOnTimeline.thumbnailPositionMs(
+        thumbPositionMs = uiState.previewThumbPositionMs,
+        pendingPositionMs = uiState.pendingPreviewSeekPosition,
+        gliding = gliding,
+        playing = uiState.isPlaying,
+        barShown = uiState.showControls || uiState.showSeekOverlay
+    )
     val durationMs = timeline.duration
+    DisposableEffect(Unit) { onDispose { SeekThumbnailOverlay.visible = false } }
+    val stripPlace = remember { booleanArrayOf(false) }
     val restingMs = seekPositionMs ?: timeline.currentPosition
     val fraction by animateFloatAsState(
         targetValue = if (durationMs > 0L) (restingMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f,
         animationSpec = tween(PlayerScrubRates.GLIDE_PUBLISH_MS.toInt(), easing = LinearEasing),
         label = "thumbFraction"
     )
-    if (seekPositionMs == null || durationMs <= 0L) return
-
     val stripSpacing = remember(tick) { SeekThumbnails.stripSpacingMs() }
-    if (stripSpacing != null) {
+    val showsStrip = stripSpacing != null && gliding
+    stripPlace[0] = PauseOnTimeline.keepsStripPlace(
+        keptBefore = stripPlace[0],
+        stripShown = showsStrip,
+        thumbnailShown = seekPositionMs != null && durationMs > 0L
+    )
+    if (seekPositionMs == null || durationMs <= 0L) {
+        SideEffect { SeekThumbnailOverlay.visible = false }
+        return
+    }
+
+    if (stripSpacing != null && showsStrip) {
         val aspect = SeekThumbnails.frameAspect() ?: (16f / 9f)
         // Re-spaced only when the speed crosses a step, and never back down while the glide stands still.
         val lastMultiple = remember { longArrayOf(1L) }
@@ -166,22 +230,32 @@ fun SeekThumbnailOverlayHost(
                 lastMultiple[0]
             }
         }
+        SideEffect { SeekThumbnailOverlay.visible = true }
         SeekThumbnailStrip({ ScrubGlide.positionMs.toFloat() }, seekPositionMs, durationMs, stripSpacing, multiple,
-            aspect, tick, modifier)
+            aspect, tick, modifier, uiState.chapters)
         return
     }
 
     val painter = remember(seekPositionMs, tick) { croppedPainter(SeekThumbnails.shownFor(seekPositionMs)) }
-    val aspect = painter?.intrinsicSize?.let { it.width / it.height }
-        ?: SeekThumbnails.frameAspect()
-        ?: return
-    val height = 108.dp
+    // One frame shape for every picture of the title, so the frame never changes width from one picture to the next.
+    val aspect = SeekThumbnails.frameAspect() ?: painter?.intrinsicSize?.let { it.width / it.height }
+    if (aspect == null) {
+        SideEffect { SeekThumbnailOverlay.visible = false }
+        return
+    }
+    SideEffect { SeekThumbnailOverlay.visible = true }
+    val centred = stripPlace[0]
+    val height = if (centred) StripCentreHeight else 108.dp
     val shape = RoundedCornerShape(if (LocalV2Appearance.current != null) 12.dp else NuvioTheme.radii.sm)
-    AboveSeekBar(modifier, contentAlignment = BiasAlignment(horizontalBias = fraction * 2f - 1f, verticalBias = 1f)) {
-        Box(Modifier.height(height).width(height * aspect).landingFrame(shape).thumbnailSurface(shape)) {
-            if (painter != null) {
-                Image(painter, contentDescription = null, contentScale = ContentScale.FillBounds,
-                    modifier = Modifier.fillMaxSize())
+    val bias = if (centred) 0f else fraction * 2f - 1f
+    AboveSeekBar(modifier, contentAlignment = BiasAlignment(horizontalBias = bias, verticalBias = 1f)) {
+        androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            SeekThumbnailLabel(uiState.chapters, seekPositionMs, Modifier.padding(bottom = NuvioTheme.spacing.sm))
+            Box(Modifier.height(height).width(height * aspect).landingFrame(shape).thumbnailSurface(shape)) {
+                if (painter != null) {
+                    Image(painter, contentDescription = null, contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize())
+                }
             }
         }
     }
@@ -197,7 +271,8 @@ private fun SeekThumbnailStrip(
     multiple: Long,
     aspect: Float,
     tick: Int,
-    modifier: Modifier
+    modifier: Modifier,
+    chapters: List<PlayerChapter>
 ) {
     val spacingMs = (baseSpacingMs * multiple).toFloat()
     // [0] anchor time, [1] spacing it was set for. A new spacing keeps the tiles where they are and refills them.
@@ -211,7 +286,7 @@ private fun SeekThumbnailStrip(
     }
     val anchorMs = anchor[0]
     val v2 = LocalV2Appearance.current != null
-    val centreH = 127.dp
+    val centreH = StripCentreHeight
     val tileH = 95.dp
     val gap = 10.dp
     val centreW = centreH * aspect
@@ -220,6 +295,7 @@ private fun SeekThumbnailStrip(
     val centreShape = RoundedCornerShape(if (v2) 12.dp else NuvioTheme.radii.sm)
     val density = LocalDensity.current
     val tileWPx = with(density) { tileW.toPx() }
+    val centreWPx = with(density) { centreW.toPx() }
     val stridePx = with(density) { (tileW + gap).toPx() }
     val liftPx = with(density) { ((centreH - tileH) / 2).roundToPx() }
     val pxPerMs = stridePx / spacingMs
@@ -247,18 +323,24 @@ private fun SeekThumbnailStrip(
                             val x = centreX + (tileMs - glidePosMs()).toFloat() * pxPerMs - tileWPx / 2f
                             IntOffset(x.toInt(), -liftPx)
                         }
-                        .graphicsLayer { alpha = if (abs(tileMs - glidePosMs()) < spacingMs * 0.5) 0f else 1f }
+                        .graphicsLayer {
+                            alpha = SeekStripLayout.tileAlpha(abs(tileMs - glidePosMs()).toFloat() * pxPerMs, centreWPx, tileWPx)
+                        }
                         .height(tileH)
                         .width(tileW)
                         .thumbnailSurface(tileShape)
                 ) {
                     if (painter != null) {
-                        Image(painter, contentDescription = null, contentScale = ContentScale.FillBounds,
+                        Image(painter, contentDescription = null, contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize())
                     }
                 }
             }
         }
+        SeekThumbnailLabel(
+            chapters, exactPosMs,
+            Modifier.align(Alignment.BottomCenter).padding(bottom = centreH + NuvioTheme.spacing.sm)
+        )
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -268,18 +350,27 @@ private fun SeekThumbnailStrip(
                 .thumbnailSurface(centreShape)
         ) {
             if (centre != null) {
-                Image(centre, contentDescription = null, contentScale = ContentScale.FillBounds,
+                Image(centre, contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize())
             }
         }
     }
 }
 
+/** True while a side panel, menu or the details overlay covers the screen the progress hint would sit on. */
+internal fun seekThumbnailHintCovered(state: PlayerUiState): Boolean =
+    state.showPauseOverlay || state.showSourcesPanel || state.showEpisodesPanel || state.showChaptersPanel ||
+        state.showAudioOverlay || state.showSubtitleOverlay || state.showSubtitleStylePanel ||
+        state.showSubtitleTimingDialog || state.showSubtitleDelayOverlay || state.showSpeedDialog ||
+        state.showMoreDialog || state.showStreamInfoOverlay || state.showPartyPanel ||
+        state.postPlayMode != null
+
 /** While paused on a small box, shows how far a 4K title's thumbnails are. */
 @Composable
 fun SeekThumbnailProgressHint(
     uiState: PlayerUiState,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    covered: Boolean = false
 ) {
     val tick by SeekThumbnails.tick
     val paused = !uiState.isPlaying && !uiState.isBuffering && uiState.pendingPreviewSeekPosition == null &&
@@ -300,6 +391,7 @@ fun SeekThumbnailProgressHint(
             onDispose { view.keepScreenOn = before }
         }
     }
+    if (covered || seekThumbnailHintCovered(uiState)) return
     val shape = RoundedCornerShape(NuvioTheme.radii.sm)
     AboveSeekBar(modifier, anchored = uiState.showControls, contentAlignment = Alignment.BottomEnd) {
         Box(

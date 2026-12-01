@@ -3,13 +3,16 @@ package com.nuvio.tv.ui.screens.player
 import android.util.Log
 import com.nuvio.tv.core.build.IssueReports
 import com.nuvio.tv.core.player.OpenSubtitlesHasher
+import com.nuvio.tv.core.player.thumbnail.SeekThumbnails
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import com.nuvio.tv.data.local.playbackSettingsChanges
 import com.nuvio.tv.data.mediaserver.mergeServerSkipIntervals
 import com.nuvio.tv.data.local.FrameRateMatchingMode
+import com.nuvio.tv.data.local.PlayerControlsHide
 import com.nuvio.tv.data.local.InternalPlayerEngine
+import com.nuvio.tv.data.repository.SkipInterval
 import com.nuvio.tv.domain.model.Subtitle
 import com.nuvio.tv.domain.model.WatchProgress
 import com.nuvio.tv.domain.model.enabledAddons
@@ -90,7 +93,10 @@ internal suspend fun PlayerRuntimeController.fetchAddonSubtitlesNow(
                         sources = currentTorrentSources,
                         bingeGroup = currentStreamBingeGroup,
                         contentLanguage = contentLanguage,
-                        year = year
+                        year = year,
+                        addonName = currentAddonName,
+                        addonLogo = currentAddonLogo,
+                        streamDescription = currentStreamDescription
                     )
                 } else if (currentStreamUrl.isNotBlank() && !isServerStream) {
                     streamLinkCacheDataStore.save(
@@ -101,9 +107,15 @@ internal suspend fun PlayerRuntimeController.fetchAddonSubtitlesNow(
                         filename = currentFilename,
                         videoHash = currentVideoHash,
                         videoSize = currentVideoSize,
+                        infoHash = state.currentStreamInfoHash,
+                        fileIdx = state.currentStreamFileIdx,
                         bingeGroup = currentStreamBingeGroup,
                         contentLanguage = contentLanguage,
-                        year = year
+                        year = year,
+                        clearKeys = currentClearKeys,
+                        addonName = currentAddonName,
+                        addonLogo = currentAddonLogo,
+                        streamDescription = currentStreamDescription
                     )
                 }
             }
@@ -156,9 +168,11 @@ internal fun PlayerRuntimeController.fetchAddonSubtitles() {
         try {
             val subtitles = fetchAddonSubtitlesNow(
                 onSubtitlesEmitted = { currentList ->
+                    com.nuvio.tv.ui.screens.player.audiosync.AudioSyncFallback.offerSubtitles(this@fetchAddonSubtitles, currentList)
                     _uiState.update { it.copy(addonSubtitles = currentList) }
                 }
             )
+            com.nuvio.tv.ui.screens.player.audiosync.AudioSyncFallback.offerSubtitles(this@fetchAddonSubtitles, subtitles)
             val visibleSubtitles = filterToVisibleAddonSubtitles(subtitles)
             Log.d(PlayerRuntimeController.TAG, "fetchAddonSubtitles done: ${subtitles.size} subs, visible=${visibleSubtitles.size}, persistedPref=${persistedTrackPreference?.subtitle?.javaClass?.simpleName}")
             _uiState.update {
@@ -173,6 +187,8 @@ internal fun PlayerRuntimeController.fetchAddonSubtitles() {
                     ?: visibleSubtitles.firstOrNull { PlayerSubtitleUtils.matchesLanguageCode(it.lang, pendingAddon.lang) }
                 if (match != null) {
                     autoSelectAddonSubtitleDeferringReload(match)
+                    // After a player rebuild this reapplies the earlier result without analysing again.
+                    if (deferredAutoAddonSubtitle == null) runSelectedAutomaticSubtitleSync(match) // AutoSync hook
                     return@launch
                 }
             }
@@ -197,18 +213,25 @@ internal fun PlayerRuntimeController.fetchAddonSubtitles() {
     }
 }
 
-// Attaching an addon subtitle that was NOT pre-attached at startup runs a
-// full setMediaSource+prepare at the current position (see selectAddonSubtitle)
-// - a mid-playback transition that latches bad frame pacing on some vendor HALs
-// (the Prism+ class).
-// Auto-restore must never trigger that while the user is actively watching:
-// seamless cases apply immediately, reload cases park the pick and attach at
-// the next user pause. Explicit user picks are untouched - someone choosing a
-// subtitle accepts the hiccup.
+// An addon subtitle that can neither be drawn on top of the video nor switched to
+// in place needs a full setMediaSource+prepare at the current position (see
+// selectAddonSubtitle), which latches bad frame pacing on some vendor HALs (the
+// Prism+ class). Auto-restore never triggers that while the user is watching:
+// such a pick waits for the next pause. Explicit user picks are untouched.
+internal fun addonSubtitleAttachIsSeamless(
+    usingMpv: Boolean,
+    preAttached: Boolean,
+    drawnOnTop: Boolean,
+    playing: Boolean
+): Boolean = usingMpv || preAttached || drawnOnTop || !playing
+
 internal fun PlayerRuntimeController.autoSelectAddonSubtitleDeferringReload(subtitle: Subtitle) {
-    val seamless = isUsingMpvEngine() ||
-        attachedAddonSubtitleKeys.contains(addonSubtitleKey(subtitle)) ||
-        !isPlaybackCurrentlyPlaying()
+    val seamless = addonSubtitleAttachIsSeamless(
+        usingMpv = isUsingMpvEngine(),
+        preAttached = attachedAddonSubtitleKeys.contains(addonSubtitleKey(subtitle)),
+        drawnOnTop = canAttachAddonSubtitleViaSidecar(subtitle),
+        playing = isPlaybackCurrentlyPlaying()
+    )
     if (seamless) {
         autoSubtitleSelected = true
         selectAddonSubtitle(subtitle)
@@ -232,6 +255,7 @@ internal fun PlayerRuntimeController.maybeAttachDeferredAddonSubtitle() {
     autoSubtitleSelected = true
     selectAddonSubtitle(subtitle)
     _uiState.update { it.copy(selectedAddonSubtitle = subtitle, selectedSubtitleTrackIndex = -1) }
+    runSelectedAutomaticSubtitleSync(subtitle)
 }
 
 private fun PlayerRuntimeController.publishStreamSidecarSubtitlesWithoutAddonFetch() {
@@ -338,6 +362,14 @@ internal fun PlayerRuntimeController.observeBlurUnwatchedEpisodes() {
     }
 }
 
+internal fun PlayerRuntimeController.observeEpisodeOptionsOverlayStyle() {
+    scope.launch {
+        layoutPreferenceDataStore.episodeOptionsOverlayStyle.collectLatest { style ->
+            _uiState.update { it.copy(episodeOptionsOverlayStyle = style) }
+        }
+    }
+}
+
 internal fun PlayerRuntimeController.observeEpisodeWatchProgress() {
     val id = contentId ?: return
     val type = contentType ?: return
@@ -356,6 +388,7 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
         playerSettingsDataStore.runtimePlayerSettings
             .onEach { snapshot ->
                 currentPlayerSettingsForReport = snapshot.settings
+                hasObservedPlayerSettings = true
                 _uiState.update { it.copy(controlLayout = snapshot.settings.controlLayout) }
             }
             .playbackSettingsChanges()
@@ -366,8 +399,12 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
                 currentState.subtitleStyle.showOnlyPreferredLanguages != settings.subtitleStyle.showOnlyPreferredLanguages
             val wasRememberingAudioDelayPerDevice = rememberAudioDelayPerDeviceEnabled
             rememberAudioDelayPerDeviceEnabled = settings.rememberAudioDelayPerDevice
-            val resolvedInternalPlayerEngine =
+            // A ClearKey stream keeps the engine it started on: see ClearKeyMpvPolicy.startEngine.
+            val resolvedInternalPlayerEngine = if (currentClearKeys != null) {
+                clearKeyStartEngine
+            } else {
                 runtimeInternalPlayerEngineOverride ?: resolvedAutoPlayerEngine ?: settings.internalPlayerEngine
+            }
             val resolvedAudioAmplificationDb = when {
                 !hasInitializedAudioAmplificationForSession -> {
                     hasInitializedAudioAmplificationForSession = true
@@ -415,9 +452,13 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
                     },
                     pauseOverlayEnabled = settings.pauseOverlayEnabled,
                     osdClockEnabled = settings.osdClockEnabled,
+                    controlsHideMs = PlayerControlsHide.delayMs(settings.controlsHideSeconds),
+                    skipBarEnabled = settings.skipBarEnabled,
+                    nightModeLastOn = settings.nightModeLastOn,
                     internalPlayerEngine = resolvedInternalPlayerEngine,
                     frameRateMatchingMode = settings.frameRateMatchingMode,
                     tunnelingEnabled = settings.effectiveTunnelingEnabled &&
+                            !tunnelingBlockedByUsbAudio &&
                             resolvedInternalPlayerEngine != InternalPlayerEngine.MVP_PLAYER,
                     persistAudioAmplification = settings.persistAudioAmplification,
                     audioAmplificationDb = resolvedAudioAmplificationDb,
@@ -427,6 +468,12 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
 
             if (resolvedAudioAmplificationDb != currentState.audioAmplificationDb) {
                 applyAudioAmplification(resolvedAudioAmplificationDb)
+            }
+            if (settings.subtitleStyle.assSize != currentState.subtitleStyle.assSize) {
+                _exoPlayer?.getAssHandlerCompat()?.applyAssSizeCompat(settings.subtitleStyle.assSize)
+            }
+            if (settings.nightMode != currentState.nightMode) {
+                applyNightMode(settings.nightMode)
             }
             if (resolvedCenterMixLevelDb != currentState.centerMixLevelDb) {
                 applyCenterMixLevel(resolvedCenterMixLevelDb)
@@ -445,7 +492,7 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
             }
 
             if (!settings.pauseOverlayEnabled) {
-                cancelPauseOverlay()
+                if (!pauseDetails.holdsOverlay(_uiState.value.showPauseOverlay)) cancelPauseOverlay()
             } else if (!_uiState.value.isPlaying &&
                 !_uiState.value.showPauseOverlay && pauseOverlayJob == null &&
                 userPausedManually && hasRenderedFirstFrame
@@ -457,6 +504,9 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
             addonSubtitlesEnabled = settings.addonSubtitlesEnabled
             currentInternalPlayerEngine = resolvedInternalPlayerEngine
             streamAutoPlayModeSetting = settings.streamAutoPlayMode
+            streamAutoPlayFallbackActive = settings.streamAutoPlayFallbackActive
+            streamAutoPlayFallbackMaxSources = settings.streamAutoPlayFallbackMaxSources
+            streamAutoPlayFallbackStartupTimeoutSeconds = settings.streamAutoPlayFallbackStartupTimeoutSeconds
             streamAutoPlayNextEpisodeEnabledSetting = settings.streamAutoPlayNextEpisodeEnabled
             streamAutoPlayTimeoutSecondsSetting = settings.streamAutoPlayTimeoutSeconds
             preloadNextEpisodeSourcesSetting = false // next-episode sources come from the binge lookahead
@@ -488,6 +538,10 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
             mpvHardwareDecodeModeSetting = settings.mpvHardwareDecodeMode
             if (isUsingMpvEngine() && previousMpvHardwareDecodeMode != mpvHardwareDecodeModeSetting) {
                 mpvView?.applyHardwareDecodeMode(mpvHardwareDecodeModeSetting)
+            }
+            if (mpvDirectDecodeModeSetting != settings.mpvDirectDecodeMode) {
+                mpvDirectDecodeModeSetting = settings.mpvDirectDecodeMode
+                mpvView?.let { applyMpvDirectDecodeMode(it) }
             }
 
             val resolvedAudioLanguages = resolvePreferredAudioLanguages(
@@ -541,6 +595,8 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
 
             val wasEnabled = skipIntroEnabled
             skipIntroEnabled = settings.skipIntroEnabled
+            applyChaptersEnabled(settings.chaptersEnabled)
+            seekingMode = settings.seekingMode
             parentalGuideEnabled = settings.parentalGuideEnabled
             autoSkipSegmentTypes = settings.autoSkipSegmentTypes
             playerSettingsInitialized = true
@@ -554,6 +610,8 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
             if (!skipIntroEnabled) {
                 if (skipIntervals.isNotEmpty() || _uiState.value.activeSkipInterval != null) {
                     skipIntervals = emptyList()
+                    chapterSkipIntervals = emptyList()
+                    skipChaptersComputedForDuration = 0L
                     skipIntroFetchedKey = null
                     serverSkipIntervals = emptyList()
                     providerSkipIntervals = emptyList()
@@ -669,8 +727,12 @@ internal suspend fun PlayerRuntimeController.loadSavedProgressSuspend(season: In
  * press superseding this one) is swallowed.
  */
 internal suspend fun PlayerRuntimeController.awaitSavedProgressLoad() {
-    val deferred = savedProgressDeferred ?: return
+    val deferred = savedProgressDeferred ?: run {
+        applyStreamFallbackResumePosition()
+        return
+    }
     val awaitT0 = android.os.SystemClock.elapsedRealtime()
+    StartSteps.begin("saved_progress")
     try {
         deferred.await()
     } catch (ce: kotlinx.coroutines.CancellationException) {
@@ -680,12 +742,22 @@ internal suspend fun PlayerRuntimeController.awaitSavedProgressLoad() {
             PlayerRuntimeController.TAG,
             "awaitSavedProgressLoad: read failed, starting without resume: ${e.message}"
         )
+    } finally {
+        StartSteps.end("saved_progress")
     }
     savedProgressDeferred = null
+    applyStreamFallbackResumePosition()
     android.util.Log.i(
         "TTFF_STAGE",
         "SAVED_PROGRESS_AWAIT ms=${android.os.SystemClock.elapsedRealtime() - awaitT0}"
     )
+}
+
+/** A Usenet release that replaces a failed one starts where the failed one stopped, not at the saved progress. */
+private fun PlayerRuntimeController.applyStreamFallbackResumePosition() {
+    val position = streamFallbackResumePosition ?: return
+    pendingResumeProgress = null
+    _uiState.update { it.copy(pendingSeekPosition = position) }
 }
 
 private fun PlayerRuntimeController.loadCloudLibraryResumeProgress(): WatchProgress? {
@@ -730,7 +802,7 @@ internal fun PlayerRuntimeController.fetchSkipIntervals(id: String?, season: Int
             } ?: emptyList()
             if (skipIntroEnabled && skipIntroFetchedKey == key && currentVideoId == requestedVideoId && contentId == id) {
                 providerSkipIntervals = fetchedIntervals
-                skipIntervals = mergeServerSkipIntervals(serverSkipIntervals, fetchedIntervals)
+                recomputeMergedSkipIntervals()
             }
         }
         return
@@ -756,7 +828,7 @@ internal fun PlayerRuntimeController.fetchSkipIntervals(id: String?, season: Int
             } ?: emptyList()
             if (skipIntroEnabled && skipIntroFetchedKey == key && currentVideoId == requestedVideoId) {
                 providerSkipIntervals = fetchedIntervals
-                skipIntervals = mergeServerSkipIntervals(serverSkipIntervals, fetchedIntervals)
+                recomputeMergedSkipIntervals()
             }
         }
         return
@@ -777,7 +849,7 @@ internal fun PlayerRuntimeController.fetchSkipIntervals(id: String?, season: Int
             } ?: emptyList()
             if (skipIntroEnabled && skipIntroFetchedKey == key && currentVideoId == requestedVideoId) {
                 providerSkipIntervals = fetchedIntervals
-                skipIntervals = mergeServerSkipIntervals(serverSkipIntervals, fetchedIntervals)
+                recomputeMergedSkipIntervals()
             }
         }
         return
@@ -797,7 +869,7 @@ internal fun PlayerRuntimeController.fetchSkipIntervals(id: String?, season: Int
         } ?: emptyList()
         if (!skipIntroEnabled || skipIntroFetchedKey != key || currentVideoId != requestedVideoId) return@launch
         providerSkipIntervals = fetchedIntervals
-        skipIntervals = mergeServerSkipIntervals(serverSkipIntervals, fetchedIntervals)
+        recomputeMergedSkipIntervals()
         // SkipIntroRepository logs only its no-data path, and at DEBUG, so
         // without this line a late next-episode card cannot be told apart:
         // intervals returned but no outro among them, no data at all, or the
@@ -818,6 +890,13 @@ internal fun PlayerRuntimeController.fetchSkipIntervals(id: String?, season: Int
                 "ms=${android.os.SystemClock.elapsedRealtime() - fetchT0} key=$key"
         )
     }
+}
+
+/** Server markers first, then chapter titles and the skip providers per segment. */
+internal fun PlayerRuntimeController.recomputeMergedSkipIntervals() {
+    val isMovie = contentType.equals("movie", ignoreCase = true)
+    val others = mergeSkipIntervals(providerSkipIntervals, chapterSkipIntervals, isMovie = isMovie)
+    skipIntervals = mergeServerSkipIntervals(serverSkipIntervals, others)
 }
 
 internal fun PlayerRuntimeController.tryApplyPendingResumeProgress(player: Player) {
@@ -955,20 +1034,58 @@ internal fun PlayerRuntimeController.scheduleStartupWatchdog() {
         // (the analytics layer already treats it as buffered-ahead). If it
         // grew since the last check and another full interval fits inside the
         // ceiling, re-arm instead of firing.
-        val armedAtMs = System.currentTimeMillis()
+        var armedAtMs = System.currentTimeMillis()
         var lastBufferedAheadMs = 0L
         var lastPositionMs = _exoPlayer?.currentPosition ?: 0L
         var videoRestarted = false
-        val slowStart = SlowStartServer.matches(currentStreamUrl)
+        var readWaitGiven = false
+        var slowStart = SlowStartServer.matches(currentStreamUrl)
+        var lastReadBytes = playbackAnalyticsDiagnostics.hudSample().transferredBytesTotal
+        var lastDecoderOpened = playbackAnalyticsDiagnostics.hudSample().videoDecoderName != null
+        var lastTorrentProgress = _uiState.value.torrentTotalProgress
+        var lastTorrentBytes = torrentLoadedBytes()
         while (isActive) {
             delay(PlayerRuntimeController.STARTUP_WATCHDOG_TIMEOUT_MS)
             if (hasRenderedFirstFrame) return@launch
+            if (_uiState.value.errorCardBeforeSources != null) return@launch
+            // The film waits on purpose while thumbnails are made before play; time it from when that screen closes.
+            // A film let go for the screen opens again from scratch, so it gets the slow-server allowance.
+            if (SeekThumbnails.prepareUi.value !is SeekThumbnails.PrepareUi.Hidden) {
+                Log.i(PlayerRuntimeController.TAG, "STARTUP_WATCHDOG: waiting for the thumbnails screen")
+                while (isActive && SeekThumbnails.prepareUi.value !is SeekThumbnails.PrepareUi.Hidden) delay(500)
+                slowStart = true
+                armedAtMs = System.currentTimeMillis()
+                lastBufferedAheadMs = 0L
+                lastPositionMs = _exoPlayer?.currentPosition ?: 0L
+                playbackAnalyticsDiagnostics.hudSample().let { hud ->
+                    lastReadBytes = hud.transferredBytesTotal
+                    lastDecoderOpened = hud.videoDecoderName != null
+                }
+                lastTorrentProgress = _uiState.value.torrentTotalProgress
+                lastTorrentBytes = torrentLoadedBytes()
+                continue
+            }
             val livePlayer = _exoPlayer ?: return@launch
             val elapsedMs = System.currentTimeMillis() - armedAtMs
             val bufferedAheadMs = livePlayer.totalBufferedDuration.coerceAtLeast(0L)
             val positionMs = livePlayer.currentPosition
             val ceilingMs =
                 if (slowStart) SlowStartServer.STARTUP_CEILING_MS else PlayerRuntimeController.STARTUP_WATCHDOG_CEILING_MS
+            val hud = playbackAnalyticsDiagnostics.hudSample()
+            val readBytes = hud.transferredBytesTotal
+            val decoderOpened = hud.videoDecoderName != null
+            val torrentProgress = _uiState.value.torrentTotalProgress
+            val bytesSinceLastCheck = (readBytes - lastReadBytes).coerceAtLeast(0L)
+            val decoderOpenedSinceLastCheck = decoderOpened && !lastDecoderOpened
+            val torrentProgressRose = torrentProgress > lastTorrentProgress
+            lastReadBytes = readBytes
+            lastDecoderOpened = decoderOpened
+            lastTorrentProgress = torrentProgress
+            val torrentBytes = torrentLoadedBytes()
+            val torrentBytesSinceLastCheck = (torrentBytes - lastTorrentBytes).coerceAtLeast(0L)
+            lastTorrentBytes = torrentBytes
+            val nothingBuffered = bufferedAheadMs == 0L && livePlayer.playbackState != Player.STATE_READY
+            val playbackThreadAnswers = !nothingBuffered || playbackThreadAnswers(livePlayer.playbackLooper)
             val step = StartupWatchdogDecision.next(
                 elapsedMs = elapsedMs,
                 intervalMs = PlayerRuntimeController.STARTUP_WATCHDOG_TIMEOUT_MS,
@@ -984,9 +1101,35 @@ internal fun PlayerRuntimeController.scheduleStartupWatchdog() {
                 tracksRead = hasScannedTextTracksOnce,
                 hasVideoTrack = currentStreamHasVideoTrack,
                 videoSelected = currentVideoTrackSelected,
+                playbackThreadAnswers = playbackThreadAnswers,
+                releaseTimedOutBefore = com.nuvio.tv.core.player.PlayerStrays.releaseTimedOutRecently(
+                    android.os.SystemClock.elapsedRealtime()
+                ),
+                videoFileWithUnreadPicture = StartupWatchdogDecision.isVideoFileWithUnreadPicture(
+                    fileName = currentFilename ?: currentStreamUrl,
+                    streamMimeType = currentStreamMimeType,
+                ),
+                videoDecoderOpened = decoderOpened,
+                openRequestAgeMs = playbackAnalyticsDiagnostics.openLoadAgeMs,
+                loadErrorSeen = playbackAnalyticsDiagnostics.lastLoadErrorClass != null,
+                readWaitGiven = readWaitGiven,
+                bytesSinceLastCheck = bytesSinceLastCheck,
+                decoderOpenedSinceLastCheck = decoderOpenedSinceLastCheck,
+                torrentProgressRose = torrentProgressRose,
+                torrentBytesSinceLastCheck = torrentBytesSinceLastCheck,
             )
             lastPositionMs = positionMs
             when (step) {
+                StartupWatchdogDecision.Step.WaitForRead -> {
+                    readWaitGiven = true
+                    Log.w(
+                        PlayerRuntimeController.TAG,
+                        "STARTUP_WATCHDOG: no data ${elapsedMs}ms after starting_stream, request open " +
+                            "${playbackAnalyticsDiagnostics.openLoadAgeMs}ms and still inside its read wait; " +
+                            "waiting one more interval (ceiling=${ceilingMs}ms)"
+                    )
+                    continue
+                }
                 StartupWatchdogDecision.Step.WaitForData -> {
                     // A home server or a Usenet stream may still be fetching what playback asked for (start or resume point).
                     Log.w(
@@ -1000,11 +1143,25 @@ internal fun PlayerRuntimeController.scheduleStartupWatchdog() {
                     Log.w(
                         PlayerRuntimeController.TAG,
                         "STARTUP_WATCHDOG: no first frame ${elapsedMs}ms after starting_stream " +
-                            "but buffered-ahead growing (${lastBufferedAheadMs}ms -> ${bufferedAheadMs}ms); " +
+                            "but data arriving (buffered ${lastBufferedAheadMs}ms -> ${bufferedAheadMs}ms, " +
+                            "read +${bytesSinceLastCheck}B, decoder opened=$decoderOpenedSinceLastCheck, " +
+                            "torrent rose=$torrentProgressRose +${torrentBytesSinceLastCheck}B); " +
                             "extending (ceiling=${ceilingMs}ms)"
                     )
                     com.nuvio.tv.core.util.TtffTrace.mark("startup_watchdog_extended")
                     lastBufferedAheadMs = bufferedAheadMs
+                    val playbackThread = livePlayer.playbackLooper.thread
+                    if (com.nuvio.tv.core.report.PlaybackRecorder.keepsEvents) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        runCatching {
+                            val loaders = StuckThreadNote.loaderThreads(Thread.getAllStackTraces())
+                            val lines = loaders.map {
+                                StuckThreadNote.extendLine(elapsedMs, bytesSinceLastCheck, "loader", it)
+                            } + StuckThreadNote.extendLine(elapsedMs, bytesSinceLastCheck, "playback", playbackThread.stackTrace)
+                            lines.forEach {
+                                com.nuvio.tv.core.report.PlaybackRecorder.event(com.nuvio.tv.core.report.RecorderEvent.STALL, it)
+                            }
+                        }
+                    }
                     continue
                 }
                 StartupWatchdogDecision.Step.RestartVideo -> {
@@ -1028,11 +1185,37 @@ internal fun PlayerRuntimeController.scheduleStartupWatchdog() {
                 else -> livePlayer.playbackState.toString()
             }
             val fireReason = (step as StartupWatchdogDecision.Step.Fire).reason
-            val fireMessage = when (fireReason) {
-                "video_track_unsupported" ->
+            if (fireReason == "video_never_decoded" && isExoPlayerActiveForFormatFallback && !isInBackground) {
+                Log.w(
+                    PlayerRuntimeController.TAG,
+                    "STARTUP_WATCHDOG: decoder open with ${bufferedAheadMs}ms buffered and no picture " +
+                        "${elapsedMs}ms after starting_stream; trying MPV"
+                )
+                if (switchToMpvForUnsupportedFormat("startup-no-picture")) return@launch
+            }
+            if (returnToFeatureAfterExtraFailure(fireReason)) return@launch
+            val threadAnswersAtFire = if (fireReason == "decoder_unresponsive" && !nothingBuffered) {
+                playbackThreadAnswers(livePlayer.playbackLooper)
+            } else {
+                playbackThreadAnswers
+            }
+            com.nuvio.tv.core.report.PlaybackRecorder.event(
+                com.nuvio.tv.core.report.RecorderEvent.STALL,
+                StuckThreadNote.line(
+                    reason = fireReason,
+                    threadAnswers = threadAnswersAtFire,
+                    stack = if (threadAnswersAtFire) null else runCatching { livePlayer.playbackLooper.thread.stackTrace }.getOrNull()
+                )
+            )
+            finishStartSteps("startup_watchdog $fireReason", failed = true)
+            val fireCard = withSendRule(watchdogErrorCard(fireReason, elapsedMs, livePlayer, bufferedAheadMs, threadAnswersAtFire))
+            val fireMessage = fireCard?.message ?: when (fireReason) {
+                "video_track_unsupported", "video_never_decoded" ->
                     context.getString(com.nuvio.tv.R.string.player_error_startup_video_track_unsupported)
+                "video_track_unreadable" ->
+                    context.getString(com.nuvio.tv.R.string.player_error_startup_video_track_unreadable)
                 "tracks_not_read", "no_video_track", "no_data_buffered" ->
-                    context.getString(com.nuvio.tv.R.string.player_error_startup_no_stream_data)
+                    startupNoDataMessage(context, playbackAnalyticsDiagnostics.lastLoadErrorHttpStatus)
                 else ->
                     context.getString(com.nuvio.tv.R.string.player_error_startup_timeout)
             }
@@ -1042,14 +1225,17 @@ internal fun PlayerRuntimeController.scheduleStartupWatchdog() {
                     "after starting_stream (state=$stateName bufferedAheadMs=${bufferedAheadMs} " +
                     "pos=${livePlayer.currentPosition} reason=$fireReason " +
                     "scannedTracks=$hasScannedTextTracksOnce hasVideoTrack=$currentStreamHasVideoTrack " +
-                    "videoSelected=$currentVideoTrackSelected); " +
+                    "videoSelected=$currentVideoTrackSelected playbackThreadAnswers=$threadAnswersAtFire " +
+                    "loadHttpStatus=${playbackAnalyticsDiagnostics.lastLoadErrorHttpStatus}); " +
                     "surfacing error"
             )
             com.nuvio.tv.core.util.TtffTrace.mark("startup_watchdog_fired")
+            if (_uiState.value.startupWatchdogMayWrite()) startupWatchdogCardUrl = currentStreamUrl
             _uiState.update {
-                if (it.error == null) {
+                if (it.startupWatchdogMayWrite()) {
                     it.copy(
                         error = fireMessage,
+                        errorCard = fireCard,
                         showLoadingOverlay = false
                     )
                 } else {
@@ -1058,6 +1244,33 @@ internal fun PlayerRuntimeController.scheduleStartupWatchdog() {
             }
             return@launch
         }
+    }
+}
+
+/** The general texts the start-up watchdog writes when it has no card for the cause. */
+internal fun startupWatchdogMessages(context: android.content.Context): Set<String> = setOf(
+    context.getString(com.nuvio.tv.R.string.player_error_startup_timeout),
+    context.getString(com.nuvio.tv.R.string.player_error_startup_video_track_unsupported),
+    context.getString(com.nuvio.tv.R.string.player_error_startup_video_track_unreadable),
+    context.getString(com.nuvio.tv.R.string.player_error_startup_no_stream_data),
+)
+
+/** False when the player's own thread is stuck, as it is while a decoder never finishes opening. */
+private suspend fun playbackThreadAnswers(looper: android.os.Looper): Boolean {
+    val answered = kotlinx.coroutines.CompletableDeferred<Unit>()
+    android.os.Handler(looper).post { answered.complete(Unit) }
+    return withTimeoutOrNull(PLAYBACK_THREAD_ANSWER_MS) { answered.await() } != null
+}
+
+private const val PLAYBACK_THREAD_ANSWER_MS = 3_000L
+
+/** The server's own answer when it refused the stream, the general text when it stayed silent. */
+internal fun startupNoDataMessage(context: android.content.Context, httpStatus: Int?): String {
+    val hint = httpStatus?.let { httpStatusExplanation(context, it) }.orEmpty()
+    return if (httpStatus != null && hint.isNotEmpty()) {
+        "HTTP $httpStatus$hint"
+    } else {
+        context.getString(com.nuvio.tv.R.string.player_error_startup_no_stream_data)
     }
 }
 
@@ -1070,18 +1283,14 @@ internal fun PlayerRuntimeController.scheduleStartupWatchdog() {
  * failure racing the frame) is left untouched.
  */
 internal fun PlayerRuntimeController.retractStartupTimeoutErrorAfterFirstFrame() {
-    // The watchdog can surface three different messages; a late
-    // first frame disproves all of them equally, so retract whichever fired.
-    val startupWatchdogMessages = setOf(
-        context.getString(com.nuvio.tv.R.string.player_error_startup_timeout),
-        context.getString(com.nuvio.tv.R.string.player_error_startup_video_track_unsupported),
-        context.getString(com.nuvio.tv.R.string.player_error_startup_no_stream_data),
-    )
+    // A late first frame disproves every watchdog message equally, so retract whichever fired.
+    val watchdogMessages = startupWatchdogMessages(context)
     var retracted = false
     _uiState.update {
-        if (it.error != null && it.error in startupWatchdogMessages) {
+        val watchdogCard = it.errorCard.matching(it.error)?.takeIf { card -> card.fromWatchdog }
+        if (it.error != null && (it.error in watchdogMessages || watchdogCard != null)) {
             retracted = true
-            it.copy(error = null)
+            it.copy(error = null, errorCard = null)
         } else {
             it
         }
@@ -1107,6 +1316,7 @@ internal fun PlayerRuntimeController.maybeScheduleStallWatchdog() {
     stallWatchdogJob = scope.launch {
         var lastBufferedPosition = player.bufferedPosition
         var lastAdvanceAtMs = System.currentTimeMillis()
+        var dataAheadWaitLogged = false
 
         while (isActive) {
             delay(PlayerRuntimeController.STALL_WATCHDOG_POLL_INTERVAL_MS)
@@ -1136,7 +1346,19 @@ internal fun PlayerRuntimeController.maybeScheduleStallWatchdog() {
                     )
                 )
             ) {
-                PlayerStallWatchdogPolicy.Decision.KeepWaiting -> Unit
+                PlayerStallWatchdogPolicy.Decision.KeepWaiting -> {
+                    if (!dataAheadWaitLogged &&
+                        stalledForMs >= PlayerRuntimeController.STALL_WATCHDOG_THRESHOLD_MS
+                    ) {
+                        dataAheadWaitLogged = true
+                        Log.i(
+                            PlayerRuntimeController.TAG,
+                            "STALL_WATCHDOG: bufferedPosition stuck at $bufferedNow for ${stalledForMs}ms " +
+                                "(playhead=${livePlayer.currentPosition.coerceAtLeast(0L)}); " +
+                                "data buffered ahead, waiting for the source instead of skipping"
+                        )
+                    }
+                }
                 PlayerStallWatchdogPolicy.Decision.SkipUnknownDuration -> {
                     Log.w(
                         PlayerRuntimeController.TAG,
@@ -1411,6 +1633,8 @@ internal fun PlayerRuntimeController.handleVc1PlaybackFailure(errorMessage: Stri
     val displayMessage = errorMessage?.takeIf { it.isNotBlank() }
         ?: _exoPlayer?.playerError?.toDisplayMessage(context)
         ?: return
+    if (returnToFeatureAfterExtraFailure(displayMessage)) return
+    if (tryNextStream(displayMessage)) return
     cancelFirstFrameWatchdog()
     cancelTunnelAvSyncWatchdog()
     cancelStallWatchdog()
@@ -1418,11 +1642,12 @@ internal fun PlayerRuntimeController.handleVc1PlaybackFailure(errorMessage: Stri
     errorRetryJob?.cancel()
     errorRetryJob = null
     releasePlayer(flushPlaybackState = false)
+    if (!isInBackground && attemptStartupExhaustedSourceFailover(displayMessage)) return
     cancelNextEpisodeAutoPlayOnFatalError()
     _uiState.update {
         it.copy(
             error = displayMessage,
-            showSwitchToMpvErrorAction = true,
+            showSwitchToMpvErrorAction = !clearKeysNeedExoPlayer,
             isPlaying = false,
             showControls = false,
             isBuffering = false,
@@ -1441,6 +1666,7 @@ internal fun PlayerRuntimeController.scheduleDeferredPlayerReinitialize(
     clearResumeProgress: Boolean = false
 ) {
     cancelFirstFrameWatchdog()
+    RecoveryStepNote.record(RecoveryStepNote.SAME_LINK_REBUILD)
     cancelTunnelAvSyncWatchdog()
     cancelStallWatchdog()
     cancelStartupWatchdog()
@@ -1457,8 +1683,9 @@ internal fun PlayerRuntimeController.scheduleDeferredPlayerReinitialize(
     scope.launch {
         yield()
         runCatching {
-            releasePlayer()
-            initializePlayer(currentStreamUrl, currentHeaders)
+            val paused = pausedByUser
+            releasePlayer(flushPlaybackState = true, keepTorrentStream = true)
+            reinitializeCurrentStream(startPaused = paused)
         }.onFailure { e ->
             _uiState.update {
                 it.copy(
@@ -1531,5 +1758,13 @@ internal fun PlayerRuntimeController.observeDeviceLocalTunneledSurfaceFill() {
                     _uiState.update { it.copy(tunneledSurfaceFill = fill) }
                 }
             }
+    }
+}
+
+internal fun PlayerRuntimeController.observeDeviceLocalReleaseDecoderOnBackground() {
+    scope.launch {
+        deviceLocalPlayerPreferences.releaseDecoderOnBackground
+            .distinctUntilChanged()
+            .collect { enabled -> releaseDecoderOnBackground = enabled }
     }
 }

@@ -1,5 +1,6 @@
 package com.nuvio.tv.data.mediaserver.silo
 
+import com.nuvio.tv.data.mediaserver.ServerChapter
 import com.nuvio.tv.data.mediaserver.ServerConnection
 import com.nuvio.tv.data.mediaserver.ServerException
 import com.nuvio.tv.data.mediaserver.ServerFailure
@@ -46,7 +47,10 @@ class SiloNativePlaybackTest {
            "video_tracks":[{"codec":"hevc","dv_profile":7,"dv_bl_compat_id":6,"video_range_type":"DOVIWithEL","interlaced":false,"dv_config_present":true,"dv_bl_compat_id_present":true}],
            "audio_tracks":[{"codec":"truehd","profile":"Dolby TrueHD + Dolby Atmos","layout":"7.1","channels":8,"language":"eng","default":true},
                            {"codec":"ac3","layout":"stereo","channels":2,"language":"ita","default":false}],
-           "marker_segments":[{"kind":"intro","start_seconds":30.5,"end_seconds":95},{"kind":"credits","start_seconds":7900,"end_seconds":8160},{"kind":"chapter","start_seconds":0,"end_seconds":1}]}]}"""
+           "marker_segments":[{"kind":"intro","start_seconds":30.5,"end_seconds":95},{"kind":"credits","start_seconds":7900,"end_seconds":8160},{"kind":"chapter","start_seconds":0,"end_seconds":1}],
+           "chapters":[{"index":1,"title":"Opening","start_seconds":0,"end_seconds":300,"source":"embedded"},
+                       {"index":2,"title":" The Lobby ","start_seconds":300.25,"end_seconds":900,"source":"embedded"},
+                       {"index":3,"title":"","start_seconds":900,"end_seconds":8160,"source":"embedded"}]}]}"""
 
     private fun decision(delivery: String = "original_http", seekable: Boolean = true) = """{"protocol_version":3,"server_features":[],"outcome":"playable","session_id":"s-1",
         "playback_plan":{"protocol_version":3,"plan_id":"plan:1","plan_attempt_key":"v3:1","session_id":"s-1","delivery":"$delivery",
@@ -136,9 +140,77 @@ class SiloNativePlaybackTest {
             listOf("client_managed_dynamic_range_v1", "client_selected_audio_track_v1"),
             original["validated_claims"]!!.jsonArray.map { it.jsonPrimitive.content }
         )
+        assertEquals("false", original["auth_header_refresh"]!!.jsonPrimitive.content)
+        assertFalse(start.text.contains("header_authenticated_media_v1"))
         val hdr = body["client_capabilities"]!!.jsonObject["hdr_details"]!!.jsonObject
         assertEquals(listOf("4", "5", "7", "8"), hdr["dolby_vision_profiles"]!!.jsonArray.map { it.jsonPrimitive.content })
         assertFalse("null" in start.text)
+    }
+
+    @Test
+    fun silosAutoQualityIsAskedForWithoutTheRetiredMeteredFlag() = runTest {
+        val (provider, http) = silo()
+
+        provider.preparePlayback(session(), request())
+
+        val body = Json.parseToJsonElement(http.requests.single { it.url.encodedPath == "/api/v2/playback/start" }.text).jsonObject
+        assertEquals("auto", body["quality_preference"]!!.jsonPrimitive.content)
+        assertFalse("metered" in body)
+        assertFalse("allow_alternate_versions" in body)
+    }
+
+    @Test
+    fun anOlderSiloThatRejectsTheNewStartGetsTheOldOneOnceAndFromThenOn() = runTest {
+        val rejected = """{"type":"https://siloserver.org/docs/api/v2/problems/validation_failed","title":"Validation failed","status":422,
+            "detail":"The request did not pass validation; see errors.","instance":"i","errors":[{"message":"expected required property metered to be present","location":"body"}]}"""
+        val (provider, http) = silo { request ->
+            if (request.url.encodedPath == "/api/v2/playback/start" && "\"metered\"" !in request.text) Reply(422, rejected) else null
+        }
+
+        assertEquals(ServerPlayMethod.DIRECT_PLAY, provider.preparePlayback(session(), request()).playMethod)
+        provider.preparePlayback(session(), request())
+
+        val starts = http.requests.filter { it.url.encodedPath == "/api/v2/playback/start" }.map { Json.parseToJsonElement(it.text).jsonObject }
+        assertEquals(listOf("auto", "original", "original"), starts.map { it["quality_preference"]!!.jsonPrimitive.content })
+        assertEquals(listOf(null, "false", "false"), starts.map { it["metered"]?.jsonPrimitive?.content })
+        assertEquals(starts[0]["playback_attempt_id"], starts[1]["playback_attempt_id"])
+    }
+
+    @Test
+    fun aCurrentSiloThatRejectsAStartForAnotherReasonIsNotMarkedOld() = runTest {
+        val rejected = """{"type":"https://siloserver.org/docs/api/v2/problems/validation_failed","title":"Validation failed","status":422,
+            "detail":"The request did not pass validation; see errors.","instance":"i","errors":[{"message":"audio_track_index out of range","location":"body"}]}"""
+        var refuse = true
+        val (provider, http) = silo { request ->
+            if (refuse && request.url.encodedPath == "/api/v2/playback/start") Reply(422, rejected) else null
+        }
+
+        try {
+            provider.preparePlayback(session(), request())
+            fail("expected the start to fail")
+        } catch (_: ServerException) {
+        }
+        refuse = false
+        provider.preparePlayback(session(), request())
+
+        val starts = http.requests.filter { it.url.encodedPath == "/api/v2/playback/start" }.map { Json.parseToJsonElement(it.text).jsonObject }
+        assertEquals(listOf("auto", "original", "auto"), starts.map { it["quality_preference"]!!.jsonPrimitive.content })
+    }
+
+    @Test
+    fun aStartSiloRefusesForAnotherReasonIsNotRetried() = runTest {
+        val (provider, http) = silo { request ->
+            if (request.url.encodedPath == "/api/v2/playback/start") {
+                Reply(409, """{"type":"https://siloserver.org/docs/api/v2/problems/installation_changed","title":"x","status":409,"detail":"","instance":"i"}""")
+            } else null
+        }
+
+        try {
+            provider.preparePlayback(session(), request())
+            fail("expected a refusal")
+        } catch (_: ServerException) {
+        }
+        assertEquals(1, http.requests.count { it.url.encodedPath == "/api/v2/playback/start" })
     }
 
     @Test
@@ -174,6 +246,8 @@ class SiloNativePlaybackTest {
         assertEquals(listOf("v3:1"), replan["attempted_plan_keys"]!!.jsonArray.map { it.jsonPrimitive.content })
         assertEquals("file:43:audio:0", replan["selected_tracks"]!!.jsonObject["audio"]!!.jsonObject["id"]!!.jsonPrimitive.content)
         assertEquals("player_failure", replan["failure"]!!.jsonObject["classification"]!!.jsonPrimitive.content)
+        assertEquals("auto", replan["quality_preference"]!!.jsonPrimitive.content)
+        assertFalse("metered" in replan)
         listOf("installation_id", "playback_attempt_id", "client_features", "client_capabilities", "client_playback_context").forEach {
             assertEquals(it, start[it], replan[it])
         }
@@ -311,6 +385,52 @@ class SiloNativePlaybackTest {
     }
 
     @Test
+    fun noStreamLeftForTheAccountIsAStreamLimit() = runTest {
+        val (provider, _) = silo(
+            start = """{"protocol_version":3,"server_features":[],"outcome":"adaptation_unavailable",
+                "terminal":{"reason":"capacity_unavailable","message":"Playback capacity is currently unavailable.","retryable":true}}"""
+        )
+
+        try {
+            provider.preparePlayback(session(), request())
+            fail("expected a refusal")
+        } catch (error: ServerException) {
+            assertEquals(ServerFailure.STREAM_LIMIT, error.failure)
+            assertEquals("capacity_unavailable", error.code)
+        }
+    }
+
+    @Test
+    fun anAccountsOwnLimitIsAStreamLimit() = runTest {
+        listOf("stream_limit_reached", "transcode_limit_reached").forEach { reason ->
+            val (provider, _) = silo(
+                start = """{"protocol_version":3,"server_features":[],"outcome":"adaptation_unavailable",
+                    "terminal":{"reason":"$reason","message":"Limit reached.","retryable":true}}"""
+            )
+            try {
+                provider.preparePlayback(session(), request())
+                fail("expected a refusal")
+            } catch (error: ServerException) {
+                assertEquals(ServerFailure.STREAM_LIMIT, error.failure)
+                assertEquals(reason, error.code)
+            }
+        }
+    }
+
+    @Test
+    fun subtitlesNoRouteCanShowAreNotOffered() = runTest {
+        val start = decision().replace(
+            """{"track_id":"file:43:subtitle:2",""",
+            """{"track_id":"file:43:subtitle:3","combined_index":3,"source":"embedded","codec":"weird","language":"spa","label":"Spanish","forced":false,"default":false,"hearing_impaired":false,"delivery":"burn_in_only","unplayable":true},
+            {"track_id":"file:43:subtitle:4","combined_index":4,"source":"embedded","language":"jpn","label":"Japanese","forced":false,"default":false,"hearing_impaired":false,"delivery":"burn_in_only"},
+            {"track_id":"file:43:subtitle:2","""
+        )
+        val (provider, _) = silo(start = start)
+
+        assertEquals(listOf("German"), provider.preparePlayback(session(), request()).burnInSubtitles.map { it.label })
+    }
+
+    @Test
     fun playbackIsOffWhenSilosPlaybackIsNotSetUp() = runTest {
         val (provider, http) = silo { request ->
             if (request.url.encodedPath == "/api/v2/playback/capabilities") {
@@ -350,6 +470,69 @@ class SiloNativePlaybackTest {
     }
 
     @Test
+    fun aStopThatMeetsAnExpiredTokenIsSentAgain() = runTest {
+        var stops = 0
+        val (provider, http) = silo { request ->
+            if (request.method == "DELETE" && stops++ == 0) {
+                Reply(401, """{"type":"https://siloserver.org/docs/api/v2/problems/authentication_required","title":"x","status":401,"detail":"","instance":"i"}""")
+            } else null
+        }
+        val playback = provider.preparePlayback(session(), request())
+        val stop = ServerPlaybackEvent(ServerPlaybackEventType.STOP, 20_000L, true)
+        provider.report(session(), playback, ServerPlaybackEvent(ServerPlaybackEventType.START, 0L, false))
+
+        try {
+            provider.report(session(), playback, stop)
+            fail("expected a sign-in answer")
+        } catch (error: ServerException) {
+            assertEquals(ServerFailure.AUTH_REQUIRED, error.failure)
+        }
+        provider.report(session(), playback, stop)
+        provider.report(session(), playback, stop)
+
+        assertEquals(2, http.requests.count { it.method == "DELETE" && it.url.encodedPath == "/api/v2/playback/s-1" })
+    }
+
+    @Test
+    fun aSessionEndedByAnAdministratorStopsTheReports() = runTest {
+        val (provider, http) = silo { request ->
+            if (request.url.encodedPath == "/api/v2/playback/s-1/progress") {
+                Reply(410, """{"type":"https://siloserver.org/docs/api/v2/problems/playback_session_ended","title":"x","status":410,"detail":"","instance":"i"}""")
+            } else null
+        }
+        val playback = provider.preparePlayback(session(), request())
+
+        provider.report(session(), playback, ServerPlaybackEvent(ServerPlaybackEventType.PROGRESS, 10_000L, false))
+        provider.report(session(), playback, ServerPlaybackEvent(ServerPlaybackEventType.PROGRESS, 20_000L, false))
+
+        assertEquals(1, http.requests.count { it.url.encodedPath == "/api/v2/playback/s-1/progress" })
+    }
+
+    @Test
+    fun markersAndChaptersNameThePlayedFile() = runTest {
+        val (provider, http) = silo()
+
+        provider.segments(session(), "movie-tmdb-603", "43")
+        provider.chapters(session(), "movie-tmdb-603", "43")
+
+        assertEquals(
+            listOf("43", "43"),
+            http.requests.filter { it.url.encodedPath == "/api/v2/watch/movie-tmdb-603" }.map { it.url.queryParameter("file_id") }
+        )
+    }
+
+    @Test
+    fun aServerThatRefusesTheFileParameterStillGivesMarkers() = runTest {
+        val (provider, _) = silo { request ->
+            if (request.url.encodedPath == "/api/v2/watch/movie-tmdb-603" && request.url.queryParameter("file_id") != null) {
+                Reply(422, """{"type":"https://siloserver.org/docs/api/v2/problems/validation_failed","title":"x","status":422,"detail":"","instance":"i"}""")
+            } else null
+        }
+
+        assertEquals(2, provider.segments(session(), "movie-tmdb-603", "43").size)
+    }
+
+    @Test
     fun markersComeFromThePlayedVersionInMilliseconds() = runTest {
         val (provider, _) = silo()
 
@@ -360,6 +543,18 @@ class SiloNativePlaybackTest {
             segments
         )
         assertTrue(provider.segments(session(), "movie-unknown", "1").isEmpty())
+    }
+
+    @Test
+    fun chaptersComeFromThePlayedVersion() = runTest {
+        val (provider, _) = silo()
+
+        assertEquals(
+            listOf(ServerChapter(0L, "Opening"), ServerChapter(300_250L, "The Lobby"), ServerChapter(900_000L, null)),
+            provider.chapters(session(), "movie-tmdb-603", "43")
+        )
+        assertTrue(provider.chapters(session(), "movie-tmdb-603", "42").isEmpty())
+        assertTrue(provider.chapters(session(), "movie-unknown", "1").isEmpty())
     }
 
     @Test
@@ -379,6 +574,7 @@ class SiloNativePlaybackTest {
     fun aTitleBeingPlayedIsNotMarkedWatchedByNuvio() = runTest {
         val (provider, http) = silo { request -> if (request.url.encodedPath.startsWith("/api/v2/watched/")) Reply(204, "") else null }
         val playback = provider.preparePlayback(session(), request())
+        provider.report(session(), playback, ServerPlaybackEvent(ServerPlaybackEventType.START, 0L, false))
 
         provider.setPlayed(session(), "movie-tmdb-603", true)
         provider.report(session(), playback, ServerPlaybackEvent(ServerPlaybackEventType.STOP, 8_000_000L, true))
@@ -388,5 +584,28 @@ class SiloNativePlaybackTest {
 
         assertEquals(listOf("DELETE"), http.requests.filter { it.url.encodedPath == "/api/v2/watched/movie-tmdb-603" }.map { it.method })
         assertNull(http.requests.firstOrNull { it.url.encodedPath == "/api/v2/playback/s-1/progress" })
+    }
+
+    @Test
+    fun aTitleStoppedPartwayCanBeMarkedWatchedStraightAway() = runTest {
+        val (provider, http) = silo { request -> if (request.url.encodedPath.startsWith("/api/v2/watched/")) Reply(204, "") else null }
+        val playback = provider.preparePlayback(session(), request())
+        provider.report(session(), playback, ServerPlaybackEvent(ServerPlaybackEventType.START, 0L, false))
+        provider.report(session(), playback, ServerPlaybackEvent(ServerPlaybackEventType.STOP, 1_200_000L, true))
+
+        provider.setPlayed(session(), "movie-tmdb-603", true)
+
+        assertEquals(listOf("POST"), http.requests.filter { it.url.encodedPath == "/api/v2/watched/movie-tmdb-603" }.map { it.method })
+    }
+
+    @Test
+    fun aTitleThatNeverStartedPlayingCanStillBeMarkedWatched() = runTest {
+        val (provider, http) = silo { request -> if (request.url.encodedPath.startsWith("/api/v2/watched/")) Reply(204, "") else null }
+        provider.preparePlayback(session(), request())
+
+        provider.setPlayed(session(), "movie-tmdb-603", true)
+
+        assertEquals(listOf("POST"), http.requests.filter { it.url.encodedPath == "/api/v2/watched/movie-tmdb-603" }.map { it.method })
+        assertTrue(http.requests.none { it.url.encodedPath.startsWith("/api/v2/playback/s-1") })
     }
 }

@@ -1,25 +1,17 @@
-## Current FFmpeg AAR (0.9.3-beta-nt1)
+## Current FFmpeg AAR
 
 `lib-decoder-ffmpeg-release.aar` SHA-256:
-`0c6fd345c8f4911b9d03d86d2d45187f3b696c91d1adaad5b0e9917ad5238831`.
+`472ad29e08fc0c5e12c0c89e96d1130ff0529eefba31e85d31b14dccaec7baa4`.
 
-The shipped `lib-decoder-ffmpeg-release.aar` was built from the module sources in
-`ffmpeg-aar-src/0.9.3-beta-nt1/` and FFmpeg n7.0.2 (https://github.com/FFmpeg/FFmpeg/tree/n7.0.2),
-with the configure line in `.github/workflows/build-ffmpeg-decoder.yml`. FFmpeg is built without
-`--enable-gpl` and `--enable-nonfree` and is used under the LGPL 2.1 or later.
-The `ffmpeg-decoder-downmix` module holds newer source that is not in this binary yet.
+Built 24 Oct 2026 by `.github/workflows/build-ffmpeg-decoder.yml` from the current `ffmpeg-decoder-downmix`
+module and FFmpeg n7.0.2 (https://github.com/FFmpeg/FFmpeg/tree/n7.0.2), NDK 27.0.12077973, for ARMv7, ARM64,
+x86 and x86_64. FFmpeg is built without `--enable-gpl` and `--enable-nonfree` and is used under the LGPL 2.1 or
+later. Native source and binary match again: this build adds the AC-3 encoder flush at the end of the stream and
+the LFE mixed into stereo downmixes at -6 dB. 16 KB ELF LOAD alignment checked on every ABI; the library needs only
+Android system libraries.
 
-`ffmpeg-aar-src/0.9.3-beta-nt1/` holds the three module files that have changed since this binary
-was built (`ffmpeg_jni.cc`, `FfmpegAudioRenderer.java`, `FfmpegAudioDecoder.java`). The other module
-files (`CMakeLists.txt`, `build_ffmpeg.sh`, `build.gradle.kts`, `FfmpegLibrary.java`,
-`FfmpegDecoderException.java`, `package-info.java`, `NOTICE.md`) are the same as in
-`ffmpeg-decoder-downmix`. These files are kept for reference and are not compiled into the app.
-
-Combines official0.9.3 downmix limiter / multi-frame buffer-growth corrections with fork per-MIME denied-codec AC-3 routing and legal-rate high-sample-rate AC-3 resampling. Limiter timing on the planar transcode path uses the output encoder rate.
-
-Native inputs: FFmpeg7.0.2 release archive (release signature verified, key fingerprint `FCF986EA15E6E293A5644F10B4322F04D67658D8`), Android NDK27.0.12077973, minimumAPI24. Decoder list follows `.github/workflows/build-ffmpeg-decoder.yml`, including the AC-3 encoder. ARMv7/ARM64/x86/x86_64 are included;16KB ELF LOAD alignment and Android system dependencies verified. Public Java API retains all entries from the previous fork AAR. The module's copyright, NOTICE and licences apply.
-
-Host ASan/UBSan tests cover actual JNI decode/transcode code; they do not establish Android passthrough, MAT/DTS/DV or device performance acceptance.
+`ffmpeg-aar-src/0.9.3-beta-nt1/` holds the three module files of the previous binary for reference; they are not
+compiled into the app.
 
 The following text records the previous binary and its reconstruction; its statement that native code exists only in a binary is historical and does not describe this source-built artifact.
 
@@ -70,7 +62,7 @@ the previous class. Replace the class in `classes.jar` and put `classes.jar` bac
 ## Fork modification: lib-exoplayer-release.aar (playback engine)
 
 `lib-exoplayer-release.aar` SHA-256:
-`4c3047e76a9cb64f03c95762a696ad2aba0e200431fefe4d8c5b3803ac409cca`.
+`82e9ca76a9c1d7881b53103ad29ef21e0324b61488a9d2148b6d8b6fafb44bdd`.
 
 Base: the engine AAR built from halibiram/media 4dd1d98b9f (calloc sample chunks), with `DefaultAudioSink`
 from halibiram/media #2 (TrueHD resync after a dropped chunk), SHA-256
@@ -89,6 +81,12 @@ written frames during an underrun and restarts from a fresh timestamp), 8ca4ef9d
 timestamp is read when the output latency changes, latency limit 10 s). The playback head wrap check
 stays as in 1.8.0.
 `DefaultAudioSink` changes by one call; its inner classes are unchanged.
+
+Codec reuse: `MediaCodecVideoRenderer` (with its inner classes, which change only in line numbers) and
+`DecoderReuseEvaluation` are rebuilt with 65088aafd8 and 070291b7ec (media3 1.9.1 and 1.10.1, #2941,
+#3120): below API 30, and on MiTV boxes on API 30, the video codec is replaced when the frame rate changes
+to one that is not a whole multiple of the old one, unless the frame-rate strategy is off. Unlike upstream,
+secure codecs are always kept, so `MediaCodecRenderer.canReuseCodec` keeps its 1.8.0 signature.
 
 All other AAR entries, including every `libmedia3_exoplayer_jni.so`, and every other class are
 byte-identical to the base AAR.
@@ -127,3 +125,26 @@ into the AAR, keeping entry order and timestamps.
 
 The native library is media3's JNI wrapper (Apache 2.0), dav1d (BSD 2-Clause) and cpu_features
 (Apache 2.0). It needs no other shared library and its arm64 LOAD segments are 16 KB aligned.
+
+## Fork modification: lib-extractor-release.aar
+
+`lib-extractor-release.aar` SHA-256:
+`e5a300276475d57d6d3d9d611066b08254e9ef4aadb3b53e05ceb772c1e4ad87`.
+
+Base: the extractor AAR built by halibiram from halibiram/media (with the MP4 subtitle seek fix 359711b60), SHA-256
+`d611a11f7bc6cef11f789c1cae4fe75ab9332a9e393405e98cfa8e147d698316`.
+
+`DefaultExtractorInput`, `Id3Peeker`, `ts/Ac3Extractor`, `ts/Ac4Extractor` and `ts/AdtsExtractor` are rebuilt
+with 545659dc42 (media3 1.12.0, #3502): the peek buffer grows as bytes arrive instead of to the requested
+length, an ID3 header with an invalid minor version or size is not treated as a tag, the tag is only read
+into memory when its frames are wanted, and the three audio sniffers skip ID3 tags through `Id3Peeker`.
+A file that starts with `ID3` followed by garbage no longer allocates up to 256 MB while sniffing.
+Unlike upstream, `advancePeekPosition` grows only when the buffer is full, by up to 1 MB before data
+arrives and then by as much as has been read, so large peeks (the Matroska early audio scan, HEVC SEI
+checks) cost about what they did in 1.8.0 instead of copying the buffer once per 512 KB.
+
+All other AAR entries and classes are byte-identical to the base AAR.
+
+Rebuild recipe: as for `lib-exoplayer-release.aar` above, with the extractor's own `classes.jar` first on
+the class path; no typedef removal is needed. The unchanged sources compile to the base classes apart from
+the constant pool order of the three extractors.

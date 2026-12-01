@@ -51,21 +51,30 @@ class PlayerSubtitleStylingTest {
     fun cleanupTypefaceBoundary() { unmockkStatic("com.nuvio.tv.ui.screens.player.SubtitleFontsKt") }
 
     @Test
-    fun `plain text applies fixed drop shadow through actual subtitle view`() {
+    fun `plain text applies the shadow through actual subtitle view and a background box replaces it`() {
         select(MimeTypes.APPLICATION_SUBRIP)
+        view.applySubtitleStyleIfNeeded(custom.copy(
+            edgeStyle = com.nuvio.tv.data.local.SubtitleEdgeStyle.DROP_SHADOW,
+            backgroundColor = Color.TRANSPARENT,
+            shadowOpacity = 50
+        ))
+        assertEquals(CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW, styles.last().edgeType)
+        assertEquals(0x80000000.toInt(), styles.last().edgeColor)
+        assertEquals(Color.TRANSPARENT, styles.last().backgroundColor)
+        assertEquals(Color.TRANSPARENT, styles.last().windowColor)
         view.applySubtitleStyleIfNeeded(custom.copy(
             edgeStyle = com.nuvio.tv.data.local.SubtitleEdgeStyle.DROP_SHADOW
         ))
-        assertEquals(CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW, styles.last().edgeType)
-        assertEquals(SUBTITLE_SHADOW_COLOR, styles.last().edgeColor)
+        assertEquals(CaptionStyleCompat.EDGE_TYPE_NONE, styles.last().edgeType)
         assertEquals(Color.BLUE, styles.last().backgroundColor)
+        assertEquals(Color.TRANSPARENT, styles.last().windowColor)
     }
 
     @Test
     fun `ASS ignores selected font and drop shadow without resolving custom typeface`() {
         select(MimeTypes.TEXT_SSA)
         view.applySubtitleStyleIfNeeded(custom.copy(
-            font = com.nuvio.tv.domain.model.AppFont.SOURCE_SANS_3,
+            font = com.nuvio.tv.domain.model.SubtitleFont.SOURCE_SANS_3,
             edgeStyle = com.nuvio.tv.data.local.SubtitleEdgeStyle.DROP_SHADOW
         ))
         assertEquals(CaptionStyleCompat.EDGE_TYPE_NONE, styles.last().edgeType)
@@ -84,7 +93,7 @@ class PlayerSubtitleStylingTest {
     }
 
     @Test
-    fun `SRT to ASS clears overrides and ignores queued SRT padding`() {
+    fun `SRT to ASS clears overrides and SRT padding`() {
         select(MimeTypes.APPLICATION_SUBRIP)
         view.applySubtitleStyleIfNeeded(custom)
         assertEquals(Color.BLUE, styles.last().backgroundColor)
@@ -104,11 +113,11 @@ class PlayerSubtitleStylingTest {
             subtitles.setPadding(4, 8, 12, 0)
         }
         pending.forEach { it.run() }
-        verify(exactly = 0) { subtitles.setPadding(4, 8, 12, 100) }
+        verify(exactly = 1) { subtitles.setPadding(4, 8, 12, 100) }
     }
 
     @Test
-    fun `ASS to WebVTT restores customization and latest padding only`() {
+    fun `ASS to WebVTT restores customization and the latest padding`() {
         select(MimeTypes.TEXT_SSA)
         view.applySubtitleStyleIfNeeded(custom)
         select(MimeTypes.TEXT_VTT)
@@ -118,7 +127,7 @@ class PlayerSubtitleStylingTest {
         assertEquals(Color.BLUE, styles.last().backgroundColor)
         assertEquals(CaptionStyleCompat.EDGE_TYPE_OUTLINE, styles.last().edgeType)
         verify { subtitles.setApplyEmbeddedFontSizes(false); subtitles.setPadding(4, 8, 12, 50) }
-        verify(exactly = 0) { subtitles.setPadding(4, 8, 12, 100) }
+        verify(exactly = 1) { subtitles.setPadding(4, 8, 12, 100) }
     }
 
     @Test
@@ -130,11 +139,32 @@ class PlayerSubtitleStylingTest {
     }
 
     @Test
-    fun `forced application invalidates older identical padding configuration`() {
+    fun `forced application applies the padding again`() {
         select(MimeTypes.APPLICATION_SUBRIP)
         view.applySubtitleStyleIfNeeded(custom)
         view.applySubtitleStyleIfNeeded(custom, force = true)
         pending.forEach { it.run() }
-        verify(exactly = 1) { subtitles.setPadding(4, 8, 12, 100) }
+        verify(exactly = 2) { subtitles.setPadding(4, 8, 12, 100) }
+    }
+
+    @Test
+    fun `every subtitle font keeps colours edges size and position on plain text`() {
+        select(MimeTypes.APPLICATION_SUBRIP)
+        for (edge in com.nuvio.tv.data.local.SubtitleEdgeStyle.entries) for (bold in listOf(false, true)) {
+            val base = custom.copy(bold = bold, edgeStyle = edge, textColor = Color.YELLOW, outlineColor = Color.RED, size = 150)
+            view.applySubtitleStyleIfNeeded(base, force = true)
+            val reference = styles.last()
+            for (font in com.nuvio.tv.domain.model.SubtitleFont.entries) {
+                view.applySubtitleStyleIfNeeded(base.copy(font = font), force = true)
+                val style = styles.last()
+                assertEquals(reference.foregroundColor, style.foregroundColor)
+                assertEquals(reference.backgroundColor, style.backgroundColor)
+                assertEquals(reference.edgeType, style.edgeType)
+                assertEquals(reference.edgeColor, style.edgeColor)
+                verify { subtitleTypeface(any(), font, bold) }
+            }
+        }
+        verify(atLeast = 36) { subtitles.setFixedTextSize(any(), 36f) }
+        verify(exactly = 0) { subtitles.setFixedTextSize(any(), neq(36f)) }
     }
 }

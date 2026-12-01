@@ -14,23 +14,29 @@ import com.nuvio.tv.domain.model.Collection
 import com.nuvio.tv.domain.model.HomeLayout
 import com.nuvio.tv.domain.model.catalogRowStableKey
 import com.nuvio.tv.domain.model.enabledAddons
+import com.nuvio.tv.core.ratinglimit.withRatedCatalogsOnly
 import com.nuvio.tv.domain.model.legacyKey
 import com.nuvio.tv.domain.model.mergeCatalogPage
 import com.nuvio.tv.domain.model.nextCatalogSkip
 import com.nuvio.tv.domain.model.skipStep
 import com.nuvio.tv.domain.model.stableKey
 import com.nuvio.tv.domain.model.WatchedItem
+import com.nuvio.tv.domain.model.isSeriesLikeType
 import com.nuvio.tv.domain.model.supportsExtra
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.PLACEHOLDER_IMAGE_URL
@@ -52,7 +58,7 @@ private data class CatalogUpdateResult(
 @OptIn(FlowPreview::class)
 internal fun HomeViewModel.observeCollectionsPipeline() {
     viewModelScope.launch {
-        collectionsDataStore.collections
+        combine(collectionsDataStore.collections, builtInCatalogs.collections) { saved, builtIn -> saved + builtIn }
             .distinctUntilChanged()
             .debounce(300)
             .collectLatest { collections ->
@@ -136,10 +142,23 @@ internal fun HomeViewModel.observeTmdbSettingsPipeline() {
 @OptIn(FlowPreview::class)
 internal fun HomeViewModel.observeInstalledAddonsPipeline() {
     viewModelScope.launch {
-        combine(addonRepository.getInstalledAddons(), serverCatalog.addons) { installed, servers ->
-            installed.enabledAddons() + servers
+        val ratingLimits = com.nuvio.tv.core.ratinglimit.ratingLimitGateOrNull(appContext)
+        val limited = if (ratingLimits == null) {
+            kotlinx.coroutines.flow.flowOf(false)
+        } else {
+            kotlinx.coroutines.withContext(Dispatchers.IO) { ratingLimits.limitFor(profileManager.activeProfileId.value) }
+            combine(profileManager.activeProfileId, ratingLimits.limits) { id, _ -> ratingLimits.limitFor(id) != null }
+        }
+        combine(addonRepository.getInstalledAddons(), serverCatalog.addons, builtInCatalogs.addons, limited) { installed, servers, builtIn, isLimited ->
+            val hidden = layoutPreferenceDataStore.hideNewCatalogsByDefault(
+                ServerCatalog.hiddenByDefaultKeys(servers) + builtInCatalogs.hiddenByDefaultKeys(builtIn)
+            )
+            if (hidden.isNotEmpty()) disabledHomeCatalogKeys = disabledHomeCatalogKeys + hidden
+            val own = installed.enabledAddons()
+            (if (isLimited) own.withRatedCatalogsOnly() else own) + servers + builtIn
         }
             .distinctUntilChanged()
+            .heldWhileHomeAway(com.nuvio.tv.core.player.PlayerSessionTracker.isSessionOpen.map { !it })
             .collectLatest { addons ->
                 addonsCache = addons
                 loadAllCatalogsPipeline(addons)
@@ -151,7 +170,10 @@ internal suspend fun HomeViewModel.loadAllCatalogsPipeline(
     addons: List<Addon>,
     forceReload: Boolean = false
 ) {
+    val ticket = ++catalogSignatureTicket
     val signature = buildHomeCatalogLoadSignature(addons)
+    // A newer call started while this one worked out its signature, so it holds newer add-ons or hidden keys.
+    if (!forceReload && ticket != catalogSignatureTicket) return
     val hasActiveLoads = synchronized(activeCatalogLoadJobs) { activeCatalogLoadJobs.any { it.isActive } }
     if (!forceReload &&
         signature == activeCatalogLoadSignature &&
@@ -160,15 +182,24 @@ internal suspend fun HomeViewModel.loadAllCatalogsPipeline(
         return
     }
 
+    // The layout preference flow is debounced, so on a cold start the saved hero
+    // sources are still unknown when the first catalogs publish, and the hero
+    // falls back to whichever catalog answered first. Read them before loading
+    // so the hero only ever renders its own sources.
+    currentHeroCatalogKeys = layoutPreferenceDataStore.heroCatalogSelections.first()
+
     activeCatalogLoadSignature = signature
     watchedTitles.refillPages.clear()
     StartupLatencyTrace.mark("catalogs_load_start")
+    com.nuvio.tv.core.image.HomeStartCalm.begin()
     catalogsLoadInProgress = true
     // A full load leaves every catalog fresh, so the next return to Home has nothing to do.
     lastHomeCatalogRefreshAtMs = android.os.SystemClock.elapsedRealtime()
     catalogLoadGeneration += 1
     val generation = catalogLoadGeneration
     cancelInFlightCatalogLoads()
+    failedCatalogRetryJob?.cancel()
+    failedCatalogKeys.clear()
 
     // On reload (not first load), keep existing UI data visible while new
     // catalogs load in the background to avoid a flash of empty content.
@@ -290,7 +321,7 @@ internal suspend fun HomeViewModel.loadAllCatalogsPipeline(
             val custom = titlesSnapshot[key]
             val baseName = if (!custom.isNullOrBlank()) custom else catalog.name
             val catalogName = baseName.replaceFirstChar { it.uppercase() }
-            if (!showTypeSuffix || ServerCatalog.isServerAddonId(addon.id)) return catalogName
+            if (!showTypeSuffix || ServerCatalog.isServerAddonId(addon.id) || builtInCatalogs.skipsTypeSuffix(addon.id)) return catalogName
             val typeLabel = when (catalog.apiType.lowercase()) {
                 "movie" -> strTypeMovie.ifBlank { catalog.apiType.replaceFirstChar { it.uppercase() } }
                 "series" -> strTypeSeries.ifBlank { catalog.apiType.replaceFirstChar { it.uppercase() } }
@@ -311,7 +342,8 @@ internal suspend fun HomeViewModel.loadAllCatalogsPipeline(
         // so the eagerly-loaded rows are the ones shown at the top of the home
         // screen -- stable when the user reorders home rows. catalogOrder was
         // rebuilt at rebuildCatalogOrder(addons) above; collection_* keys are not
-        // network catalogues and are skipped.
+        // network catalogues and are skipped. A hero catalog that is also a home
+        // row loads eagerly too, or the hero stays empty until its row is reached.
         val eagerHomeCatalogs: List<Pair<Addon, CatalogDescriptor>>
         val lazyHomeCatalogs: List<Pair<Addon, CatalogDescriptor>>
         if (isGridLayout) {
@@ -328,8 +360,13 @@ internal suspend fun HomeViewModel.loadAllCatalogsPipeline(
                 catalogKey(addonId = addon.id, type = catalog.apiType, catalogId = catalog.id) in displayOrderKeySet
             }
             val ordered = displayOrdered + remainder
-            eagerHomeCatalogs = ordered.take(eagerCatalogLoadCount)
-            lazyHomeCatalogs = ordered.drop(eagerCatalogLoadCount)
+            val (eagerEntries, lazyEntries) = ordered.withIndex().partition { (index, entry) ->
+                val (addon, catalog) = entry
+                index < eagerCatalogLoadCount ||
+                    catalogKey(addonId = addon.id, type = catalog.apiType, catalogId = catalog.id) in heroCatalogSet
+            }
+            eagerHomeCatalogs = eagerEntries.map { it.value }
+            lazyHomeCatalogs = lazyEntries.map { it.value }
         }
 
         // Build placeholder descriptors for lazy catalogs
@@ -471,7 +508,7 @@ internal fun HomeViewModel.loadCatalogPipeline(
                 skip = 0,
                 skipStep = skipStep,
                 supportsSkip = supportsSkip
-            ).collect { result ->
+            ).flowOn(serverArtworkContext()).collect { result ->
                 if (generation != catalogLoadGeneration) return@collect
                 when (result) {
                     is NetworkResult.Success -> {
@@ -484,6 +521,7 @@ internal fun HomeViewModel.loadCatalogPipeline(
                             replaceCatalogRow(key, result.data)
                             watchedTitles.refillPages.remove(key)
                         }
+                        failedCatalogKeys.remove(key)
                         // Trigger MDBList batch for newly loaded catalog data.
                         onCatalogRowItemsChanged(key)
                         // Remove placeholder descriptor now that real data is available
@@ -516,6 +554,10 @@ internal fun HomeViewModel.loadCatalogPipeline(
                         // Remove placeholder on error so it doesn't show forever
                         synchronized(catalogStateLock) {
                             placeholderDescriptors.removeAll { it.catalogKey == errorKey }
+                        }
+                        // One timed retry per failed row, later ones only with a refresh.
+                        if (readCatalogRow(errorKey) == null && failedCatalogKeys.add(errorKey)) {
+                            scheduleFailedCatalogRetry()
                         }
                         if (!hasCountedCompletion) {
                             pendingCatalogLoads = (pendingCatalogLoads - 1).coerceAtLeast(0)
@@ -577,7 +619,7 @@ internal fun HomeViewModel.loadMoreCatalogItemsPipeline(catalogId: String, addon
             skip = nextSkip,
             skipStep = currentRow.skipStep,
             supportsSkip = currentRow.supportsSkip
-        ).collect { result ->
+        ).flowOn(serverArtworkContext()).collect { result ->
             when (result) {
                 is NetworkResult.Success -> {
                     updateCatalogRow(key) { latestRow ->
@@ -602,6 +644,7 @@ internal fun HomeViewModel.loadMoreCatalogItemsPipeline(catalogId: String, addon
 internal suspend fun HomeViewModel.updateCatalogRowsPipeline() {
     val watchedFilter = awaitWatchedFilterPipeline()
     val watchedIds = watchedFilter?.ids?.takeIf { watchedFilter.hides }
+    val listedFilter = watchedTitles.listed.value?.takeIf { it.hides }
     val watchedFocusRowKey = if (watchedTitles.homeShown) liveFocusedRowKey else null
     val shownRowsSnapshot = _uiState.value.catalogRows
     val posterProfileId = profileManager.activeProfileId.value
@@ -622,18 +665,29 @@ internal suspend fun HomeViewModel.updateCatalogRowsPipeline() {
         }
         val orderedRows = if (hideUnreleased) {
             val today = LocalDate.now()
-            rawRows.map { it.filterReleasedItems(today) }
+            rawRows.map {
+                ensureActive()
+                it.filterReleasedItems(today)
+            }
         } else {
             rawRows
         }
-        val visibleRows = if (watchedIds != null) {
+        val withoutWatchedRows = if (watchedIds != null) {
             orderedRows.withoutWatched(watchedIds, watchedFocusRowKey, shownRowsSnapshot)
         } else {
             orderedRows
         }
+        val visibleRows = if (listedFilter != null) {
+            withoutWatchedRows.withoutListed(listedFilter, watchedFocusRowKey, shownRowsSnapshot)
+        } else {
+            withoutWatchedRows
+        }
+        ensureActive()
         val heldWatchedRowKey = watchedFocusRowKey?.takeIf { key ->
-            watchedIds != null && visibleRows.any { row ->
-                row.stableKey() == key && row.items.any(watchedIds::isWatched)
+            visibleRows.any { row ->
+                row.stableKey() == key && row.items.any { item ->
+                    watchedIds?.isWatched(item) == true || listedFilter?.hidesFrom(row, item) == true
+                }
             }
         }
         val selectedHeroCatalogSet = heroCatalogKeys.toSet()
@@ -655,80 +709,52 @@ internal suspend fun HomeViewModel.updateCatalogRowsPipeline() {
             } else {
                 heroOnlyRows
             }
-            val heroOnlyFiltered = if (watchedIds != null) {
+            val heroOnlyWatchedFiltered = if (watchedIds != null) {
                 heroOnlyReleased.map { it.withoutWatched(watchedIds) }
             } else {
                 heroOnlyReleased
+            }
+            val heroOnlyFiltered = if (listedFilter != null) {
+                heroOnlyWatchedFiltered.map { it.withoutListed(listedFilter) }
+            } else {
+                heroOnlyWatchedFiltered
             }
             fromOrdered + heroOnlyFiltered
         } else {
             emptyList()
         }
-        fun stableHeroCandidates(row: CatalogRow, candidates: kotlin.collections.Collection<MetaPreview>): List<MetaPreview> {
-            return candidates.sortedWith(
-                compareBy<MetaPreview> { stableHeroSortKey(row, it) }
-                    .thenBy { it.id }
-            )
-        }
-        fun slotShuffled(rows: List<CatalogRow>, filter: (MetaPreview) -> Boolean, currentOrder: List<String>): List<MetaPreview> {
-            val totalCatalogs = rows.size.coerceAtLeast(1)
-            val baseSlot = 7 / totalCatalogs
-            val remainder = 7 % totalCatalogs
-            val seen = mutableSetOf<String>()
-            val result = mutableListOf<MetaPreview>()
-            rows.forEachIndexed { index, row ->
-                val slot = baseSlot + if (index < remainder) 1 else 0
-                val existing = currentOrder.filter { id -> row.items.any { it.id == id } }
-                val byId = row.items.filter(filter).associateBy { it.id }
-                val ordered = existing.mapNotNull { byId[it] }
-                val new = stableHeroCandidates(
-                    row = row,
-                    candidates = byId.values.filter { it.id !in existing }
-                )
-                // Filter out duplicates but keep taking until slot is filled
-                val unique = (ordered + new).filter { seen.add(it.id) }
-                result += unique.take(slot)
-            }
-            return result
-        }
-
         val currentHeroOrder = heroItemOrder
 
-        val heroItemsFromSelectedCatalogs = slotShuffled(
+        val computedHeroItems = pickHeroItems(
             selectedHeroRows, { it.hasHeroArtwork() }, currentHeroOrder
-        )
-        val fallbackHeroItemsFromSelectedCatalogs = slotShuffled(
-            selectedHeroRows, { true }, currentHeroOrder
-        )
-        // When orderedRows is empty (all catalogs disabled), include any
-        // hero-only loaded catalogs as fallback hero sources.
-        val allHeroFallbackRows = if (orderedRows.isNotEmpty()) {
-            visibleRows
-        } else {
-            val nonOrderedRows = catalogSnapshot.keys
-                .filter { it !in orderedKeySet }
-                .mapNotNull { catalogSnapshot[it] }
-            val releasedRows = if (hideUnreleased) {
-                val today = LocalDate.now()
-                nonOrderedRows.map { it.filterReleasedItems(today) }
+        ).ifEmpty {
+            pickHeroItems(selectedHeroRows, { true }, currentHeroOrder)
+        }.ifEmpty {
+            if (selectedHeroCatalogSet.isNotEmpty()) return@ifEmpty emptyList()
+            // When orderedRows is empty (all catalogs disabled), include any
+            // hero-only loaded catalogs as fallback hero sources.
+            val allHeroFallbackRows = if (orderedRows.isNotEmpty()) {
+                visibleRows
             } else {
-                nonOrderedRows
+                val nonOrderedRows = catalogSnapshot.keys
+                    .filter { it !in orderedKeySet }
+                    .mapNotNull { catalogSnapshot[it] }
+                val releasedRows = if (hideUnreleased) {
+                    val today = LocalDate.now()
+                    nonOrderedRows.map { it.filterReleasedItems(today) }
+                } else {
+                    nonOrderedRows
+                }
+                val watchedFiltered =
+                    if (watchedIds != null) releasedRows.map { it.withoutWatched(watchedIds) } else releasedRows
+                if (listedFilter != null) watchedFiltered.map { it.withoutListed(listedFilter) } else watchedFiltered
             }
-            if (watchedIds != null) releasedRows.map { it.withoutWatched(watchedIds) } else releasedRows
+            pickHeroItems(allHeroFallbackRows, { it.hasHeroArtwork() }, currentHeroOrder)
         }
-        val fallbackHeroItemsWithArtwork = slotShuffled(
-            allHeroFallbackRows, { it.hasHeroArtwork() }, currentHeroOrder
-        )
-
-        val computedHeroItems = when {
-            heroItemsFromSelectedCatalogs.isNotEmpty() -> heroItemsFromSelectedCatalogs
-            fallbackHeroItemsFromSelectedCatalogs.isNotEmpty() -> fallbackHeroItemsFromSelectedCatalogs
-            selectedHeroCatalogSet.isNotEmpty() -> emptyList()
-            fallbackHeroItemsWithArtwork.isNotEmpty() -> fallbackHeroItemsWithArtwork
-            else -> emptyList()
-        }
+        ensureActive()
 
         val computedDisplayRows = visibleRows.map { row ->
+            ensureActive()
             val shouldKeepFullRowInModern = currentLayout == HomeLayout.MODERN
             val gridTruncateLimit = 24
             if (row.items.size > gridTruncateLimit && !shouldKeepFullRowInModern) {
@@ -792,6 +818,7 @@ internal suspend fun HomeViewModel.updateCatalogRowsPipeline() {
             }
         }
         for (key in orderedKeys) {
+            ensureActive()
             if (key in disabledHomeCatalogKeys) continue
             val collectionEntry = collectionsSnapshot[key]
             if (collectionEntry != null) {
@@ -1003,16 +1030,77 @@ internal suspend fun HomeViewModel.updateCatalogRowsPipeline() {
     }
 
     schedulePosterStatusReconcilePipeline(catalogUpdate.statusRows)
-    if (watchedIds != null) {
+    if (watchedIds != null || listedFilter != null) {
         requestWatchedRefillPages(fullRowsFiltered, displayRows)
     }
 }
 
-private fun stableHeroSortKey(
-    row: CatalogRow,
-    item: MetaPreview
-): Int {
-    return "${row.addonId}|${row.apiType}|${row.catalogId}|${item.id}".hashCode()
+/**
+ * Shares seven hero slots across [rows]. Titles already in [currentOrder] keep their place, the rest of
+ * each slot is filled in a stable per-catalog order, and a title seen in an earlier row is never picked again.
+ */
+internal suspend fun pickHeroItems(
+    rows: List<CatalogRow>,
+    filter: (MetaPreview) -> Boolean,
+    currentOrder: List<String>
+): List<MetaPreview> {
+    val totalCatalogs = rows.size.coerceAtLeast(1)
+    val baseSlot = HERO_SLOT_COUNT / totalCatalogs
+    val remainder = HERO_SLOT_COUNT % totalCatalogs
+    val seen = HashSet<String>()
+    val result = mutableListOf<MetaPreview>()
+    for ((index, row) in rows.withIndex()) {
+        currentCoroutineContext().ensureActive()
+        val slot = baseSlot + if (index < remainder) 1 else 0
+        // Slots only shrink down the list, so no later row can add anything.
+        if (slot == 0) break
+        val existing = currentOrder.filter { id -> row.items.any { it.id == id } }
+        val byId = HashMap<String, MetaPreview>(row.items.size)
+        row.items.forEach { if (filter(it)) byId[it.id] = it }
+        val picked = ArrayList<MetaPreview>(slot)
+        existing.forEach { id ->
+            val item = byId[id] ?: return@forEach
+            if (seen.add(item.id) && picked.size < slot) picked += item
+        }
+        val need = slot - picked.size
+        if (need > 0) {
+            val prefixHash = "${row.addonId}|${row.apiType}|${row.catalogId}|".hashCode()
+            val topKeys = IntArray(need)
+            val top = arrayOfNulls<MetaPreview>(need)
+            var size = 0
+            for (item in byId.values) {
+                if (item.id in existing || item.id in seen) continue
+                val key = stableHeroSortKey(prefixHash, item.id)
+                if (size == need && compareHeroKeys(key, item.id, topKeys[size - 1], top[size - 1]!!.id) >= 0) continue
+                var pos = if (size < need) size++ else need - 1
+                while (pos > 0 && compareHeroKeys(key, item.id, topKeys[pos - 1], top[pos - 1]!!.id) < 0) {
+                    topKeys[pos] = topKeys[pos - 1]
+                    top[pos] = top[pos - 1]
+                    pos--
+                }
+                topKeys[pos] = key
+                top[pos] = item
+            }
+            for (i in 0 until size) picked += top[i]!!
+        }
+        seen.addAll(byId.keys)
+        result += picked
+    }
+    return result
+}
+
+private const val HERO_SLOT_COUNT = 7
+
+/** Same value as `(prefix + id).hashCode()` without building the joined string. */
+internal fun stableHeroSortKey(prefixHash: Int, id: String): Int {
+    var hash = prefixHash
+    for (ch in id) hash = 31 * hash + ch.code
+    return hash
+}
+
+private fun compareHeroKeys(key: Int, id: String, otherKey: Int, otherId: String): Int {
+    val byKey = key.compareTo(otherKey)
+    return if (byKey != 0) byKey else id.compareTo(otherId)
 }
 
 internal fun HomeViewModel.schedulePosterStatusReconcilePipeline(rows: List<CatalogRow>) {
@@ -1028,10 +1116,11 @@ internal fun HomeViewModel.schedulePosterStatusReconcilePipeline(rows: List<Cata
 }
 
 internal fun HomeViewModel.reconcilePosterStatusObserversPipeline(rows: List<CatalogRow>) {
+    // Movies and every other one-video type (an add-on's "youtube", say) are watched as a whole.
     val allMovieItemsByKey = linkedMapOf<String, String>()
     rows.asSequence()
         .flatMap { row -> row.items.asSequence() }
-        .filter { it.apiType.equals("movie", ignoreCase = true) }
+        .filterNot { isSeriesLikeType(it.apiType) }
         .forEach { item ->
             val key = homeItemStatusKey(item.id, item.apiType)
             if (key !in allMovieItemsByKey) {
@@ -1043,7 +1132,7 @@ internal fun HomeViewModel.reconcilePosterStatusObserversPipeline(rows: List<Cat
     val allSeriesItemsByKey = linkedMapOf<String, String>()
     rows.asSequence()
         .flatMap { row -> row.items.asSequence() }
-        .filter { it.apiType.equals("series", ignoreCase = true) || it.apiType.equals("tv", ignoreCase = true) }
+        .filter { it.apiType.equals("series", ignoreCase = true) || it.apiType.equals("tv", ignoreCase = true) || it.apiType.equals("anime", ignoreCase = true) }
         .forEach { item ->
             val key = homeItemStatusKey(item.id, item.apiType)
             if (key !in allSeriesItemsByKey) {
@@ -1062,12 +1151,14 @@ internal fun HomeViewModel.reconcilePosterStatusObserversPipeline(rows: List<Cat
             movieWatchedBatchJob = viewModelScope.launch {
                 watchProgressRepository.observeWatchedMovieIds()
                     .collectLatest { watchedIds ->
-                        _uiState.update { state ->
-                            val movieStatus = buildMap {
+                        val movieStatus = withContext(Dispatchers.Default) {
+                            buildMap {
                                 allMovieItemsByKey.forEach { (statusKey, contentId) ->
                                     put(statusKey, contentId in watchedIds)
                                 }
                             }
+                        }
+                        _uiState.update { state ->
                             // Merge with existing status to preserve series entries.
                             val merged = state.movieWatchedStatus
                                 .filterKeys { it !in desiredMovieKeys } + movieStatus
@@ -1084,7 +1175,13 @@ internal fun HomeViewModel.reconcilePosterStatusObserversPipeline(rows: List<Cat
 
     // Update series watched status from CW pipeline's fully-watched resolution.
     // This piggybacks on the meta lookups CW already performs — no extra network calls.
-    if (allSeriesItemsByKey.isNotEmpty()) {
+    val desiredSeriesKeys = allSeriesItemsByKey.keys
+    if (desiredSeriesKeys.isEmpty()) {
+        lastSeriesWatchedItemKeys = emptySet()
+        seriesWatchedObserverJob?.cancel()
+        seriesWatchedObserverJob = null
+    } else if (desiredSeriesKeys != lastSeriesWatchedItemKeys || seriesWatchedObserverJob?.isActive != true) {
+        lastSeriesWatchedItemKeys = desiredSeriesKeys
         seriesWatchedObserverJob?.cancel()
         seriesWatchedObserverJob = viewModelScope.launch {
             combine(
@@ -1093,33 +1190,32 @@ internal fun HomeViewModel.reconcilePosterStatusObserversPipeline(rows: List<Cat
             ) { fullyWatched, watchedItems ->
                 fullyWatched to watchedItems
             }.collectLatest { (fullyWatched, watchedItems) ->
-                val effectiveFullyWatched = if (
-                    watchProgressRepository.activeProviderOwnsCompletedHistoryProjection()
-                ) {
-                    fullyWatched
-                } else {
-                    reconcileFullyWatchedFromLocalItems(
-                        fullyWatched = fullyWatched,
-                        watchedItems = watchedItems,
-                        seriesContentIds = allSeriesItemsByKey.values
-                    )
-                }
-                val seriesStatus = buildMap {
-                    allSeriesItemsByKey.forEach { (statusKey, contentId) ->
-                        put(statusKey, contentId in effectiveFullyWatched)
+                val seriesStatus = withContext(Dispatchers.Default) {
+                    val effectiveFullyWatched = if (
+                        watchProgressRepository.activeProviderOwnsCompletedHistoryProjection()
+                    ) {
+                        fullyWatched
+                    } else {
+                        reconcileFullyWatchedFromLocalItems(
+                            fullyWatched = fullyWatched,
+                            watchedItems = watchedItems,
+                            seriesContentIds = allSeriesItemsByKey.values
+                        )
+                    }
+                    buildMap {
+                        allSeriesItemsByKey.forEach { (statusKey, contentId) ->
+                            put(statusKey, contentId in effectiveFullyWatched)
+                        }
                     }
                 }
                 _uiState.update { state ->
                     val merged = state.movieWatchedStatus
-                        .filterKeys { it !in allSeriesItemsByKey.keys } + seriesStatus
+                        .filterKeys { it !in desiredSeriesKeys } + seriesStatus
                     if (state.movieWatchedStatus == merged) state
                     else state.copy(movieWatchedStatus = merged)
                 }
             }
         }
-    } else {
-        seriesWatchedObserverJob?.cancel()
-        seriesWatchedObserverJob = null
     }
 
     _uiState.update { state ->
@@ -1166,6 +1262,8 @@ private fun HomeViewModel.reconcileFullyWatchedFromLocalItems(
 
 private const val CATALOG_SWEEP_CONCURRENCY = 2
 private const val CATALOG_SWEEP_YIELD_POLL_MS = 150L
+/** The first seconds after the visible rows land belong to the user's first moves, not to off-screen rows. */
+private const val CATALOG_SWEEP_START_DELAY_MS = 5_000L
 
 // Reserved-headroom background sweep.
 // Once the eager catalogue batch is dispatched, this drains the remaining
@@ -1176,10 +1274,15 @@ private const val CATALOG_SWEEP_YIELD_POLL_MS = 150L
 // loads are already in flight, leaving at least three of the shared five
 // catalogLoadSemaphore permits free so a scrolled-to row never queues behind
 // background work. Aborts if the catalogue generation changes (refresh / layout
-// switch).
+// switch). It starts CATALOG_SWEEP_START_DELAY_MS after the eager batch is done, and
+// its rows reach the screen in batches (see scheduleUpdateCatalogRows).
 internal fun HomeViewModel.startReservedHeadroomSweep(generation: Long) {
     catalogSweepJob?.cancel()
     catalogSweepJob = viewModelScope.launch {
+        while (isActive && generation == catalogLoadGeneration && pendingCatalogLoads > catalogSweepInFlight.get()) {
+            delay(CATALOG_SWEEP_YIELD_POLL_MS)
+        }
+        delay(CATALOG_SWEEP_START_DELAY_MS)
         while (isActive && generation == catalogLoadGeneration) {
             val nonSweepPending = pendingCatalogLoads > catalogSweepInFlight.get()
             val atSweepCap = catalogSweepInFlight.get() >= CATALOG_SWEEP_CONCURRENCY
@@ -1298,8 +1401,26 @@ internal fun HomeViewModel.mergeRefreshedCatalogRow(
 }
 
 
-internal fun HomeViewModel.refreshVisibleCatalogsPipeline(requestedByUser: Boolean = false, forceReplace: Boolean = false) {
-    val loadedKeys = synchronized(catalogStateLock) { catalogsMap.keys.toSet() }
+private const val FAILED_CATALOG_RETRY_DELAY_MS = 30_000L
+
+private fun HomeViewModel.scheduleFailedCatalogRetry() {
+    if (failedCatalogRetryJob?.isActive == true) return
+    failedCatalogRetryJob = viewModelScope.launch {
+        delay(FAILED_CATALOG_RETRY_DELAY_MS)
+        refreshVisibleCatalogsPipeline(failedOnly = true)
+    }
+}
+
+internal fun HomeViewModel.refreshVisibleCatalogsPipeline(
+    requestedByUser: Boolean = false,
+    forceReplace: Boolean = false,
+    failedOnly: Boolean = false
+) {
+    val loadedKeys = if (failedOnly) {
+        failedCatalogKeys.toSet()
+    } else {
+        synchronized(catalogStateLock) { catalogsMap.keys.toSet() } + failedCatalogKeys
+    }
     if (loadedKeys.isEmpty()) return
 
     val toRefresh = addonsCache.flatMap { addon ->

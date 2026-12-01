@@ -175,6 +175,7 @@ class LibraryViewModel @Inject constructor(
     private val profileManager: com.nuvio.tv.core.profile.ProfileManager,
     val posterOptions: com.nuvio.tv.ui.components.posteroptions.PosterOptionsController,
     private val libraryGenreFill: com.nuvio.tv.data.repository.LibraryGenreFill,
+    private val partyRuntime: com.nuvio.tv.core.party.PartyRuntime,
     @ApplicationContext private val context: Context
 ) : ViewModel() {
 
@@ -237,9 +238,12 @@ class LibraryViewModel @Inject constructor(
             delay(150)
             if (id in metaPrefetchedIds) return@launch
             metaPrefetchedIds.add(id)
-            metaRepository.getMetaFromAllAddons(type = type, id = id)
+            val meta = metaRepository.getMetaFromAllAddons(type = type, id = id)
                 .first { it !is com.nuvio.tv.core.network.NetworkResult.Loading }
             watchProgressRepository.getAllEpisodeProgress(id.substringBefore(":")).first()
+            (meta as? com.nuvio.tv.core.network.NetworkResult.Success)?.data?.let {
+                com.nuvio.tv.core.image.warmDetailArtworkOnDisk(context, it.background, it.logo)
+            }
         }
     }
 
@@ -493,7 +497,10 @@ class LibraryViewModel @Inject constructor(
     }
 
     suspend fun getPlayerPreference(): PlayerPreference =
-        playerSettingsDataStore.playerSettings.first().playerPreference
+        com.nuvio.tv.core.party.PartyPlayerRule.preferenceFor(
+            playerSettingsDataStore.playerSettings.first().playerPreference,
+            partyRuntime.state.value.isActive
+        )
 
     fun onRefresh() {
         if (_uiState.value.isSyncing) return
@@ -785,10 +792,17 @@ class LibraryViewModel @Inject constructor(
 
     private fun observeCloudLibrarySettings() {
         viewModelScope.launch {
-            debridSettingsDataStore.settings
-                .map { settings ->
+            val ratingLimits = com.nuvio.tv.core.ratinglimit.ratingLimitGateOrNull(context)
+            val limited = if (ratingLimits == null) {
+                kotlinx.coroutines.flow.flowOf(false)
+            } else {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ratingLimits.limitFor(profileManager.activeProfileId.value) }
+                combine(profileManager.activeProfileId, ratingLimits.limits) { id, _ -> ratingLimits.limitFor(id) != null }
+            }
+            combine(debridSettingsDataStore.settings, limited) { settings, isLimited -> settings to isLimited }
+                .map { (settings, isLimited) ->
                     CloudLibrarySettingsSnapshot(
-                        enabled = settings.cloudLibraryEnabled,
+                        enabled = settings.cloudLibraryEnabled && !isLimited,
                         connectionKeys = DebridProviders.configuredServices(settings)
                             .filter { credential -> credential.provider.supports(DebridProviderCapability.CloudLibrary) }
                             .map { credential -> "${credential.provider.id}:${credential.apiKey}" }

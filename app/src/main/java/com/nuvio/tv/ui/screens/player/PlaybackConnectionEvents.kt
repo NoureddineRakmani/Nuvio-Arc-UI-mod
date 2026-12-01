@@ -60,6 +60,7 @@ internal class PlaybackConnectionEventListener(
     private var headersMs = -1L
 
     private var opens = 0
+    private var hopOpens = 0
     private var range: String? = null
     private var host: String? = null
     private var proto: String? = null
@@ -92,6 +93,7 @@ internal class PlaybackConnectionEventListener(
 
     override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
         opens += 1
+        hopOpens += 1
         connT0 = now()
     }
 
@@ -131,12 +133,18 @@ internal class PlaybackConnectionEventListener(
     override fun connectionAcquired(call: Call, connection: Connection) {
         acqT = now()
         if (proto == null) proto = connection.protocol().toString()
+        if (PlaybackConnectionEvents.trackPieces) {
+            val request = call.request()
+            request.header("Range")?.let { PlaybackConnectionEvents.notePiece(request.url.toString(), it, hopOpens == 0) }
+        }
+        hopOpens = 0
     }
 
     override fun responseHeadersEnd(call: Call, response: Response) {
         headersT = now()
         headersMs = if (callT0 > 0L) (headersT - callT0).coerceAtLeast(0L) else -1L
         code = response.code
+        PlaybackConnectionEvents.refusals.onAnswer(code, response.request.header("Range") != null, headersT)
         if (!response.isRedirect) {
             PlaybackConnectionEvents.setResolvedHost(response.request.url.host)
         }
@@ -179,7 +187,8 @@ internal class PlaybackConnectionEventListener(
             "headers=${headersMs}ms total=${totalMs}ms " +
             "preDns=${preDnsMs}ms route=${routeMs}ms ttfb=${ttfbMs}ms acqToHdr=${acqToHdrMs}ms " +
             "inflight=$inflightAtStart hostInflight=$hostInflightAtStart " +
-            "code=$code proto=$protoLabel range=$rangeLabel host=$currentHost"
+            "code=$code proto=$protoLabel range=$rangeLabel host=$currentHost" +
+            (if (callT0 > 0L) " start=${PlaybackConnectionEvents.sinceSessionStart(callT0)}ms" else "")
         // Logcat stays the primary emission; log captures read NET_CONN from
         // logcat. The in-app ring buffer is additive (feeds the in-app
         // network log surface).
@@ -236,8 +245,35 @@ internal object PlaybackConnectionEvents : EventListener.Factory {
 
     fun recentEvents(): List<String> = recentLogs.toList()
 
+    /** While on, range calls note whether their last hop reused a pooled connection, for [takePiece]. */
+    @Volatile var trackPieces = false
+        set(value) {
+            field = value
+            if (!value) pieceReuse.clear()
+        }
+
+    private val pieceReuse = ConcurrentHashMap<String, Boolean>()
+    private const val MAX_PIECES = 64
+
+    fun notePiece(url: String, range: String, reused: Boolean) {
+        if (pieceReuse.size >= MAX_PIECES) pieceReuse.clear()
+        pieceReuse["$url|$range"] = reused
+    }
+
+    /** Whether the range request for [url] and [range] reused a connection; null when it was not seen. */
+    fun takePiece(url: String, range: String): Boolean? = pieceReuse.remove("$url|$range")
+
+    val refusals = RefusalWatch()
+
+    @Volatile private var sessionStartMs = SystemClock.elapsedRealtime()
+
+    /** Call start against the last [clear], so lines of one playback can be put in start order. Warm-up calls show negative. */
+    fun sinceSessionStart(elapsedRealtimeMs: Long): Long = elapsedRealtimeMs - sessionStartMs
+
     fun clear() {
+        sessionStartMs = SystemClock.elapsedRealtime()
         recentLogs.clear()
+        refusals.reset()
         resolvedServingHost = null
         inflightTotal.set(0)
         inflightPerHost.clear()

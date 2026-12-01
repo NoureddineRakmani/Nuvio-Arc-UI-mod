@@ -11,6 +11,7 @@ import com.nuvio.tv.core.calendar.CalendarShowStatus
 import com.nuvio.tv.core.calendar.CalendarTitleRecord
 import com.nuvio.tv.core.calendar.CalendarTitleType
 import com.nuvio.tv.core.calendar.CalendarWatchedIndex
+import com.nuvio.tv.core.calendar.calendarUsualStreamingTime
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -45,7 +46,14 @@ data class CalendarRow(
     val status: CalendarRowStatus = CalendarRowStatus.NONE,
     val showStatus: CalendarShowStatus = CalendarShowStatus.UNKNOWN,
     val network: String? = null,
-    val section: CalendarSectionKind = CalendarSectionKind.DAY
+    val section: CalendarSectionKind = CalendarSectionKind.DAY,
+    val backdrop: String? = null,
+    val logo: String? = null,
+    val rating: Double? = null,
+    val genre: String? = null,
+    val streaming: Boolean = false,
+    /** The service's usual release hour when no source gives one; shown as an estimate. */
+    val usualTime: LocalTime? = null
 ) {
     val dimmed: Boolean get() = status == CalendarRowStatus.WATCHED
     val isFilm: Boolean get() = type == CalendarTitleType.MOVIE
@@ -128,9 +136,14 @@ fun calendarRow(
     now: Instant,
     today: LocalDate,
     bells: Set<String>,
-    watched: CalendarWatchedIndex?
+    watched: CalendarWatchedIndex?,
+    zone: ZoneId? = null
 ): CalendarRow {
     val kind = rowKind(title, entry)
+    val airDay = entry?.takeIf { !it.timeKnown }?.airDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+    val usualTime = if (time == null && kind == CalendarRowKind.EPISODE && title.tvmazeStreaming &&
+        airDay != null && airDay == date && zone != null
+    ) calendarUsualStreamingTime(title.network, airDay, zone) else null
     return CalendarRow(
         key = "${title.key}|${entry?.slot ?: "next"}",
         titleKey = title.key,
@@ -148,7 +161,13 @@ fun calendarRow(
         status = calendarRowStatus(title, entry, now, bells, watched),
         showStatus = title.status,
         network = calendarNetworkName(title.network),
-        section = section
+        section = section,
+        backdrop = title.backdrop?.takeIf(String::isNotBlank),
+        logo = title.logo?.takeIf(String::isNotBlank),
+        rating = title.rating,
+        genre = title.genre,
+        streaming = title.tvmazeStreaming,
+        usualTime = usualTime
     )
 }
 
@@ -169,7 +188,7 @@ fun buildCalendarList(
         if (section.items.isEmpty()) return@forEach
         entries += CalendarHeaderEntry(section.kind, section.date)
         section.items.forEach { item ->
-            val base = calendarRow(item.title, item.entry, item.date, item.time, section.kind, now, today, bells, watched)
+            val base = calendarRow(item.title, item.entry, item.date, item.time, section.kind, now, today, bells, watched, zone)
             var key = base.key
             var n = 1
             while (!used.add(key)) key = "${base.key}#${n++}"
@@ -197,7 +216,7 @@ fun buildCalendarDays(
             val date = entry.localDate(zone) ?: return@forEach
             val time = entry.airInstantMs?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalTime() }
             byDay.getOrPut(date) { mutableListOf() } +=
-                calendarRow(title, entry, date, time, CalendarSectionKind.DAY, now, today, bells, watched)
+                calendarRow(title, entry, date, time, CalendarSectionKind.DAY, now, today, bells, watched, zone)
         }
     }
     return byDay.mapValues { (_, rows) ->
@@ -237,13 +256,13 @@ enum class CalendarMonthKey { LEFT, RIGHT, UP, DOWN }
 
 sealed interface CalendarMonthMove {
     data class To(val date: LocalDate) : CalendarMonthMove
-    /** Focus leaves the grid: left to the menu, up to the header, right into the day's list. */
+    /** Focus leaves the grid: left to the menu, right into the day's list. */
     data class Leave(val key: CalendarMonthKey) : CalendarMonthMove
 }
 
 /**
- * Moves the focused day. Left from the first column and up from the top week leave the grid; down from the last week
- * and any move onto a day of another month turn the month.
+ * Moves the focused day. Left from the first column and right from the last leave the grid; up from the top week, down
+ * from the last week and any move onto a day of another month turn the month.
  */
 fun calendarMonthMove(focused: LocalDate, month: YearMonth, firstDay: DayOfWeek, key: CalendarMonthKey): CalendarMonthMove {
     val grid = calendarMonthGrid(month, firstDay)
@@ -253,7 +272,7 @@ fun calendarMonthMove(focused: LocalDate, month: YearMonth, firstDay: DayOfWeek,
     return when (key) {
         CalendarMonthKey.LEFT -> if (column == 0) CalendarMonthMove.Leave(key) else CalendarMonthMove.To(focused.minusDays(1))
         CalendarMonthKey.RIGHT -> if (column == 6) CalendarMonthMove.Leave(key) else CalendarMonthMove.To(focused.plusDays(1))
-        CalendarMonthKey.UP -> if (row == 0) CalendarMonthMove.Leave(key) else CalendarMonthMove.To(focused.minusWeeks(1))
+        CalendarMonthKey.UP -> CalendarMonthMove.To(focused.minusWeeks(1))
         CalendarMonthKey.DOWN -> CalendarMonthMove.To(focused.plusWeeks(1))
     }
 }

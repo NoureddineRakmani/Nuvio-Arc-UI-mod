@@ -78,13 +78,17 @@ internal fun PlayerUiState.blocksPostPlayRecommendation(): Boolean {
         showPauseOverlay ||
         showStreamInfoOverlay ||
         showEpisodesPanel ||
+        showChaptersPanel ||
         showSourcesPanel ||
+        showChaptersPanel ||
+        showPartyPanel ||
         showAudioOverlay ||
         showSubtitleOverlay ||
         showSubtitleStylePanel ||
         showSubtitleDelayOverlay ||
         showSubtitleTimingDialog ||
         showSpeedDialog ||
+        showDiscTitlesDialog ||
         showMoreDialog
 }
 

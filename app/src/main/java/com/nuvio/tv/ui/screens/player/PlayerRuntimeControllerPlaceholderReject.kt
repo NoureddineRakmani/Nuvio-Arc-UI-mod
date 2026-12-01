@@ -1,6 +1,7 @@
 package com.nuvio.tv.ui.screens.player
 
 import android.util.Log
+import android.widget.Toast
 import com.nuvio.tv.R
 import com.nuvio.tv.core.player.PlaceholderStreamPolicy
 import com.nuvio.tv.core.player.thumbnail.SeekThumbnails
@@ -20,19 +21,45 @@ import kotlinx.coroutines.flow.update
 internal fun PlayerRuntimeController.rejectPlaceholderStream(
     verdict: PlaceholderStreamPolicy.Verdict.Reject
 ) {
-    Log.w(
-        PlayerRuntimeController.TAG,
-        "PLACEHOLDER_REJECT reason=${verdict.reason} detail=${verdict.detail} " +
-            "host=${currentStreamUrl.safeHost()}"
-    )
+    val rejectLine = "PLACEHOLDER_REJECT reason=${verdict.reason} detail=${verdict.detail} " +
+        "host=${currentStreamUrl.safeHost()}"
+    Log.w(PlayerRuntimeController.TAG, rejectLine)
+    playbackAnalyticsDiagnostics.recordRawEventLine(rejectLine)
+    com.nuvio.tv.core.report.PlaybackRecorder.event(com.nuvio.tv.core.report.RecorderEvent.PLACEHOLDER, rejectLine)
     placeholderRejectedForCurrentStream = true
+    cancelStartupWatchdog()
     SeekThumbnails.stopSession(handBackPlayer = false)
     runCatching { _exoPlayer?.stop() }
     cancelNextEpisodeAutoPlayOnFatalError()
+    val card = withSendRule(providerNoticeCard(context, reportSourceLine())) ?: return
     _uiState.update {
         it.copy(
-            error = context.getString(R.string.player_error_placeholder_stream),
+            error = card.message,
+            errorCard = card,
             showLoadingOverlay = false
         )
     }
+}
+
+/**
+ * A film or episode stream judged a placeholder played to its end: says so and opens the sources
+ * list instead of finishing the title. Runs once per stream.
+ */
+internal fun PlayerRuntimeController.offerSourcesAfterPlaceholderEnded() {
+    if (!shouldOfferSourcesWhenPlaceholderEnds(
+            placeholderPlayback = isPlaceholderPlayback(),
+            alreadyHandled = placeholderRejectedForCurrentStream,
+            hasError = !_uiState.value.error.isNullOrBlank(),
+            filmOrEpisode = isFilmOrEpisode(contentType, currentSeason, currentEpisode)
+        )
+    ) return
+    placeholderRejectedForCurrentStream = true
+    Log.w(
+        PlayerRuntimeController.TAG,
+        "PLACEHOLDER_ENDED durationMs=${currentPlaybackDurationMs()} longestMs=$lastKnownDuration " +
+            "host=${currentStreamUrl.safeHost()}"
+    )
+    cancelNextEpisodeAutoPlayOnFatalError()
+    Toast.makeText(context, context.getString(R.string.player_error_placeholder_stream), Toast.LENGTH_LONG).show()
+    showSourcesPanel()
 }

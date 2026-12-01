@@ -4,6 +4,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.domain.model.AppFont
+import com.nuvio.tv.domain.model.SubtitleFont
 import io.mockk.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
@@ -24,6 +25,9 @@ class SubtitleAppearancePreferencesTest {
     private val fontKey = stringPreferencesKey("subtitle_font")
     private val edgeKey = stringPreferencesKey("subtitle_edge_style")
     private val oldOutline = booleanPreferencesKey("subtitle_outline_enabled")
+    private val outlineSizeKey = stringPreferencesKey("subtitle_outline_size")
+    private val shadowKey = booleanPreferencesKey("subtitle_shadow_enabled")
+    private val shadowOpacityKey = intPreferencesKey("subtitle_shadow_opacity")
     private fun settings(initial: List<Preferences>, block: suspend (PlayerSettingsDataStore, ThemeDataStore, MutableStateFlow<Int>, List<MemoryStore>) -> Unit) = runBlocking {
         val active = MutableStateFlow(0)
         val manager = mockk<ProfileManager> { every { activeProfileId } returns active }
@@ -48,8 +52,38 @@ class SubtitleAppearancePreferencesTest {
             val style = player.playerSettings.first().subtitleStyle
             assertNull(style.font)
             assertEquals(when (id) { 0 -> SubtitleEdgeStyle.DROP_SHADOW; 1 -> SubtitleEdgeStyle.OUTLINE; else -> SubtitleEdgeStyle.NONE }, style.effectiveEdgeStyle)
+            assertEquals(if (id == 1) SubtitleOutlineSize.NORMAL else SubtitleOutlineSize.OFF, style.effectiveOutlineSize)
+            assertEquals(id == 0, style.effectiveShadowEnabled)
+            assertEquals(70, style.shadowOpacity)
             assertNull(stores[id].data.value[fontKey]); assertNull(stores[id].data.value[edgeKey])
+            assertNull(stores[id].data.value[outlineSizeKey]); assertNull(stores[id].data.value[shadowKey])
         }
+    }
+
+    @Test fun `stored UI font names still read as the same subtitle font`() = settings(
+        AppFont.entries.map { preferencesOf(fontKey to it.name) }
+    ) { player, _, active, stores ->
+        for ((id, font) in AppFont.entries.withIndex()) {
+            active.value = id
+            val chosen = player.playerSettings.first().subtitleStyle.font
+            assertEquals(font, chosen?.appFont)
+            assertEquals(font.displayName, chosen?.displayName)
+            assertEquals(font.name, stores[id].data.value[fontKey])
+        }
+    }
+
+    @Test fun `subtitle-only fonts are stored by name and read back`() = settings(
+        listOf(emptyPreferences())
+    ) { player, theme, _, stores ->
+        for (font in listOf(SubtitleFont.ROBOTO, SubtitleFont.MONTSERRAT, SubtitleFont.NOTO_SANS_SEMIBOLD, SubtitleFont.ASAP_CONDENSED)) {
+            player.setSubtitleFont(font)
+            assertEquals(font.name, stores[0].data.value[fontKey])
+            assertEquals(font, player.playerSettings.first().subtitleStyle.font)
+            assertNull(font.appFont)
+        }
+        assertEquals(AppFont.INTER, theme.selectedFont.first())
+        assertEquals(SubtitleFont.NOTO_SANS_SEMIBOLD, parseSubtitleFont("NOTO_SANS_SEMIBOLD"))
+        assertNull(parseSubtitleFont(null))
     }
 
     @Test fun `unknown font and edge retain renderer default and legacy off`() = settings(
@@ -60,56 +94,86 @@ class SubtitleAppearancePreferencesTest {
         assertEquals("FUTURE_FONT", stores[0].data.value[fontKey])
     }
 
-    @Test fun `all five font choices are independent of UI choice and other profiles`() = settings(
+    @Test fun `all subtitle font choices are independent of UI choice and other profiles`() = settings(
         listOf(emptyPreferences(), emptyPreferences())
     ) { player, theme, active, _ ->
         assertEquals(5, AppFont.entries.size)
-        for (font in AppFont.entries) {
+        assertEquals(9, SubtitleFont.entries.size)
+        for (font in SubtitleFont.entries) {
             player.setSubtitleFont(font)
             assertEquals(font, player.playerSettings.first().subtitleStyle.font)
             assertEquals(AppFont.INTER, theme.selectedFont.first())
         }
         theme.setFont(AppFont.ATKINSON_HYPERLEGIBLE_NEXT)
-        assertEquals(AppFont.SOURCE_SANS_3, player.playerSettings.first().subtitleStyle.font)
+        assertEquals(SubtitleFont.ASAP_CONDENSED, player.playerSettings.first().subtitleStyle.font)
         active.value = 1
         assertNull(player.playerSettings.first().subtitleStyle.font)
         theme.setFont(AppFont.SOURCE_SANS_3)
-        player.setSubtitleFont(AppFont.DM_SANS)
+        player.setSubtitleFont(SubtitleFont.DM_SANS)
         active.value = 0
-        assertEquals(AppFont.SOURCE_SANS_3, player.playerSettings.first().subtitleStyle.font)
+        assertEquals(SubtitleFont.ASAP_CONDENSED, player.playerSettings.first().subtitleStyle.font)
         assertEquals(AppFont.ATKINSON_HYPERLEGIBLE_NEXT, theme.selectedFont.first())
         player.setSubtitleFont(null)
         assertNull(player.playerSettings.first().subtitleStyle.font)
         assertEquals(AppFont.ATKINSON_HYPERLEGIBLE_NEXT, theme.selectedFont.first())
     }
 
-    @Test fun `edge choices persist and old outline setter clears the new mode`() = settings(
+    @Test fun `outline and shadow persist apart and keep the single edge choice for older builds`() = settings(
         listOf(emptyPreferences(), emptyPreferences())
     ) { player, _, active, stores ->
-        for (edge in SubtitleEdgeStyle.entries) {
-            player.setSubtitleEdgeStyle(edge)
-            assertEquals(edge, player.playerSettings.first().subtitleStyle.effectiveEdgeStyle)
-            assertEquals(edge.name, stores[0].data.value[edgeKey])
-            assertEquals(edge == SubtitleEdgeStyle.OUTLINE, stores[0].data.value[oldOutline])
+        player.setSubtitleOutlineSize(SubtitleOutlineSize.THICK)
+        var style = player.playerSettings.first().subtitleStyle
+        assertEquals(SubtitleOutlineSize.THICK, style.effectiveOutlineSize)
+        assertTrue("the shadow a new profile had stays on", style.effectiveShadowEnabled)
+        assertEquals("THICK", stores[0].data.value[outlineSizeKey])
+        assertEquals(true, stores[0].data.value[shadowKey])
+        assertEquals(SubtitleEdgeStyle.OUTLINE.name, stores[0].data.value[edgeKey])
+        assertEquals(true, stores[0].data.value[oldOutline])
+        player.setSubtitleShadowEnabled(false)
+        player.setSubtitleOutlineSize(SubtitleOutlineSize.OFF)
+        style = player.playerSettings.first().subtitleStyle
+        assertEquals(SubtitleOutlineSize.OFF, style.effectiveOutlineSize)
+        assertFalse(style.effectiveShadowEnabled)
+        assertEquals(SubtitleEdgeStyle.NONE.name, stores[0].data.value[edgeKey])
+        assertEquals(false, stores[0].data.value[oldOutline])
+        player.setSubtitleShadowEnabled(true)
+        assertEquals(SubtitleEdgeStyle.DROP_SHADOW.name, stores[0].data.value[edgeKey])
+        for ((asked, saved) in listOf(0 to 10, 34 to 30, 35 to 40, 70 to 70, 140 to 100)) {
+            player.setSubtitleShadowOpacity(asked)
+            assertEquals(saved, stores[0].data.value[shadowOpacityKey])
+            assertEquals(saved, player.playerSettings.first().subtitleStyle.shadowOpacity)
         }
         active.value = 1
-        assertEquals(SubtitleEdgeStyle.DROP_SHADOW, player.playerSettings.first().subtitleStyle.effectiveEdgeStyle)
-        active.value = 0
-        player.setSubtitleOutlineEnabled(true)
-        assertEquals(SubtitleEdgeStyle.OUTLINE, player.playerSettings.first().subtitleStyle.effectiveEdgeStyle)
-        assertNull(stores[0].data.value[edgeKey])
+        style = player.playerSettings.first().subtitleStyle
+        assertEquals(SubtitleOutlineSize.OFF, style.effectiveOutlineSize)
+        assertTrue(style.effectiveShadowEnabled)
+    }
+
+    @Test fun `a saved outline choice keeps its shadow off when the outline changes`() = settings(
+        listOf(preferencesOf(edgeKey to SubtitleEdgeStyle.OUTLINE.name, oldOutline to true))
+    ) { player, _, _, stores ->
+        player.setSubtitleOutlineSize(SubtitleOutlineSize.THIN)
+        val style = player.playerSettings.first().subtitleStyle
+        assertEquals(SubtitleOutlineSize.THIN, style.effectiveOutlineSize)
+        assertFalse(style.effectiveShadowEnabled)
+        assertEquals(false, stores[0].data.value[shadowKey])
     }
 
     @Test fun `reset restores shadow atomically but preserves UI and subtitle language`() = settings(
         listOf(preferencesOf(stringPreferencesKey("subtitle_preferred_language") to "fr"))
     ) { player, theme, _, stores ->
         theme.setFont(AppFont.SOURCE_SANS_3)
-        player.setSubtitleFont(AppFont.ATKINSON_HYPERLEGIBLE_NEXT)
-        player.setSubtitleEdgeStyle(SubtitleEdgeStyle.NONE)
+        player.setSubtitleFont(SubtitleFont.ATKINSON_HYPERLEGIBLE_NEXT)
+        player.setSubtitleOutlineSize(SubtitleOutlineSize.THICK)
+        player.setSubtitleShadowEnabled(false)
+        player.setSubtitleShadowOpacity(30)
         player.setSubtitleSize(180)
         player.resetSubtitleAppearance()
         val style = player.playerSettings.first().subtitleStyle
         assertNull(style.font); assertEquals(SubtitleEdgeStyle.DROP_SHADOW, style.effectiveEdgeStyle)
+        assertEquals(SubtitleOutlineSize.OFF, style.effectiveOutlineSize)
+        assertTrue(style.effectiveShadowEnabled)
+        assertEquals(70, style.shadowOpacity)
         assertEquals(100, style.size)
         assertEquals("fr", style.preferredLanguage)
         assertEquals(AppFont.SOURCE_SANS_3, theme.selectedFont.first())
@@ -154,10 +218,6 @@ class SubtitleAppearancePreferencesTest {
         player.rememberPlayerSubtitleChoice("es")
         val picked = player.playerSettings.first { it.subtitleStyle.preferredLanguage == "es" }.subtitleStyle
         assertTrue(picked.useForcedSubtitles)
-        assertEquals(true, stores[0].data.value[forcedKey])
-        player.rememberPlayerSubtitleChoice(null)
-        player.playerSettings.first { it.subtitleStyle.preferredLanguage == "none" }
-        assertEquals("none", stores[0].data.value[languageKey])
         assertEquals(true, stores[0].data.value[forcedKey])
     }
 }

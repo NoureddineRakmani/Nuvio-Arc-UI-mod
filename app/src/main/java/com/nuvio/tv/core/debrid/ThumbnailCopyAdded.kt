@@ -250,12 +250,17 @@ internal class TorboxAddLimits {
 internal sealed class CopyRoute {
     data object Torbox : CopyRoute()
     data object Premiumize : CopyRoute()
+    /**
+     * An app debrid entry of another service, resolved with the app's key. Real-Debrid and AllDebrid only use titles
+     * already in the account.
+     */
+    data object Resolve : CopyRoute()
     data class LeftOut(val why: String) : CopyRoute()
 
     companion object {
         /**
          * [directService]: the provider of an app debrid entry, null for any other source. [hasHash]: the source names
-         * its torrent. Null when the source is not a debrid one at all.
+         * its torrent. Null when the source is reached by its own link (or is no debrid source at all).
          */
         fun of(directService: String?, hasHash: Boolean, torboxKey: Boolean, premiumizeKey: Boolean): CopyRoute? =
             when {
@@ -263,13 +268,12 @@ internal sealed class CopyRoute {
                     DebridProviders.TORBOX_ID -> if (torboxKey) Torbox else LeftOut("TorBox entry without a TorBox key")
                     DebridProviders.PREMIUMIZE_ID ->
                         if (premiumizeKey) Premiumize else LeftOut("Premiumize entry without a Premiumize key")
-                    DebridProviders.REAL_DEBRID_ID -> LeftOut("Real-Debrid copies are off")
-                    else -> LeftOut("debrid entry outside TorBox and Premiumize")
+                    else -> Resolve
                 }
                 !hasHash -> null
                 torboxKey -> Torbox
                 premiumizeKey -> Premiumize
-                else -> LeftOut("add-on debrid link")
+                else -> null
             }
     }
 }
@@ -285,6 +289,9 @@ class ThumbnailCopyAdded internal constructor(internal val records: AddedCopyRec
     }
 
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Any item added for thumbnails is still recorded. Reads the disk the first time: never on the main thread. */
+    fun hasRecords(): Boolean = runCatching { records.all().isNotEmpty() }.getOrDefault(false)
 
     /** Playback is on [hash] or TorBox item [torrentId]: a thumbnail copy of it stays in the user's list. */
     fun claim(hash: String?, torrentId: Int? = null) {

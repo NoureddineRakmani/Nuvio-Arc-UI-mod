@@ -52,6 +52,29 @@ class PlayerMediaSourceFactoryTest {
     }
 
     @Test
+    fun `inferMimeType trusts declared hls type over a generic content type`() {
+        val mimeType = PlayerMediaSourceFactory.inferMimeType(
+            url = "https://example.com/m.php?v=abc",
+            filename = null,
+            responseHeaders = mapOf("Content-Type" to "text/html; charset=UTF-8"),
+            declaredType = "hls"
+        )
+
+        assertEquals(MimeTypes.APPLICATION_M3U8, mimeType)
+    }
+
+    @Test
+    fun `inferMimeType ignores declared types it does not know`() {
+        val mimeType = PlayerMediaSourceFactory.inferMimeType(
+            url = "https://example.com/video.mkv",
+            filename = null,
+            declaredType = "direct"
+        )
+
+        assertEquals(MimeTypes.VIDEO_MATROSKA, mimeType)
+    }
+
+    @Test
     fun `inferMimeType uses content disposition filename when content type is missing`() {
         val mimeType = PlayerMediaSourceFactory.inferMimeType(
             url = "https://example.com/download?id=42",
@@ -80,6 +103,35 @@ class PlayerMediaSourceFactoryTest {
         )
 
         assertEquals(MimeTypes.APPLICATION_M3U8, mimeType)
+    }
+
+    @Test
+    fun `inferMimeType recognizes percent encoded DASH MIME query values`() {
+        for (key in listOf("format", "mime", "mime_type", "content_type", "type")) {
+            val url = "https://example.com/playback?$key=application%2Fdash%2Bxml"
+            assertEquals(
+                url,
+                MimeTypes.APPLICATION_MPD,
+                PlayerMediaSourceFactory.inferMimeType(url = url, filename = null)
+            )
+        }
+    }
+
+    @Test
+    fun `inferMimeType preserves literal MIME plus signs and tolerates invalid escapes`() {
+        assertEquals(
+            MimeTypes.APPLICATION_MPD,
+            PlayerMediaSourceFactory.inferMimeType(
+                url = "https://example.com/playback?mime=application/dash+xml",
+                filename = null
+            )
+        )
+        assertNull(
+            PlayerMediaSourceFactory.inferMimeType(
+                url = "https://example.com/playback?mime=%ZZ",
+                filename = null
+            )
+        )
     }
 
     @Test
@@ -215,6 +267,51 @@ class PlayerMediaSourceFactoryTest {
     }
 
     @Test
+    fun `disk cache is used for remote http streams only`() {
+        assertTrue(PlayerMediaSourceFactory.shouldUseVodCache("https://debrid.example.com/stream/movie.mkv"))
+        assertTrue(PlayerMediaSourceFactory.shouldUseVodCache("http://192.168.1.100:8091/stream?link=123"))
+        assertFalse(PlayerMediaSourceFactory.shouldUseVodCache("http://127.0.0.1:41733/clip-hevc-main10.mkv"))
+        assertFalse(PlayerMediaSourceFactory.shouldUseVodCache("http://localhost:8080/stream/video.mkv"))
+        assertFalse(PlayerMediaSourceFactory.shouldUseVodCache("http://[::1]:51234/stream/movie.mkv"))
+        assertFalse(PlayerMediaSourceFactory.shouldUseVodCache("file:///sdcard/movie.mkv"))
+        assertFalse(PlayerMediaSourceFactory.shouldUseVodCache(""))
+    }
+
+    @Test
+    fun `disk cache is used only once it was opened in the background for this stream`() {
+        val url = "https://debrid.example.com/stream/movie.mkv"
+        assertTrue(PlayerMediaSourceFactory.usesPreparedVodCache(true, false, url, url))
+        assertFalse(PlayerMediaSourceFactory.usesPreparedVodCache(true, false, null, url))
+        assertFalse(
+            PlayerMediaSourceFactory.usesPreparedVodCache(true, false, "https://debrid.example.com/stream/other.mkv", url)
+        )
+        assertFalse(PlayerMediaSourceFactory.usesPreparedVodCache(false, false, url, url))
+        assertFalse(PlayerMediaSourceFactory.usesPreparedVodCache(true, true, url, url))
+    }
+
+    @Test
+    fun `starts that will not use the disk cache do not wait for it`() {
+        val url = "https://debrid.example.com/stream/movie.mkv"
+        assertTrue(PlayerMediaSourceFactory.shouldPrepareVodCache(true, false, false, false, url))
+        assertFalse(PlayerMediaSourceFactory.shouldPrepareVodCache(false, false, false, false, url))
+        assertFalse(PlayerMediaSourceFactory.shouldPrepareVodCache(true, true, false, false, url))
+        assertFalse(PlayerMediaSourceFactory.shouldPrepareVodCache(true, false, true, false, url))
+        assertFalse(PlayerMediaSourceFactory.shouldPrepareVodCache(true, false, false, true, url))
+        assertFalse(
+            PlayerMediaSourceFactory.shouldPrepareVodCache(true, false, false, false, "http://127.0.0.1:41733/clip.mkv")
+        )
+    }
+
+    @Test
+    fun `a slow cache open gives up after the timeout and a quick one is used`() = kotlinx.coroutines.runBlocking {
+        val stalled = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        assertNull(PlayerMediaSourceFactory.awaitOrNull(50L, stalled))
+        assertFalse(stalled.isCancelled)
+        val ready = kotlinx.coroutines.CompletableDeferred(true)
+        assertEquals(true, PlayerMediaSourceFactory.awaitOrNull(50L, ready))
+    }
+
+    @Test
     fun `chunk downloads give up on an unreachable server sooner but keep the read wait`() {
         val base = okhttp3.OkHttpClient.Builder()
             .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
@@ -249,4 +346,14 @@ class PlayerMediaSourceFactoryTest {
 
     private fun String.basicAuthHeader(): String =
         "Basic " + Base64.getEncoder().encodeToString(toByteArray(Charsets.UTF_8))
+
+    @Test
+    fun `automatic speed-up only on plain progressive streams with Custom network off`() {
+        assertTrue(PlayerMediaSourceFactory.usesAutoSpeedup(true, false, false, false, false))
+        assertFalse(PlayerMediaSourceFactory.usesAutoSpeedup(false, false, false, false, false))
+        assertFalse(PlayerMediaSourceFactory.usesAutoSpeedup(true, true, false, false, false))
+        assertFalse(PlayerMediaSourceFactory.usesAutoSpeedup(true, false, true, false, false))
+        assertFalse(PlayerMediaSourceFactory.usesAutoSpeedup(true, false, false, true, false))
+        assertFalse(PlayerMediaSourceFactory.usesAutoSpeedup(true, false, false, false, true))
+    }
 }

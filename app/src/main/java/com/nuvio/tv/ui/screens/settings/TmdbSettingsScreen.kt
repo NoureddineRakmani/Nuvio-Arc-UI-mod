@@ -70,6 +70,7 @@ fun TmdbSettingsContent(
                 .weight(1f)
         ) {
             val tmdbListState = rememberLazyListState()
+            SettingsJumpScroll(tmdbListState, SettingsCategory.INTEGRATION)
             Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
                 state = tmdbListState,
@@ -203,6 +204,16 @@ fun TmdbSettingsContent(
                         checked = uiState.useEpisodes,
                         enabled = uiState.enabled,
                         onToggle = { viewModel.onEvent(TmdbSettingsEvent.ToggleEpisodes(!uiState.useEpisodes)) }
+                    )
+                }
+
+                item(key = "tmdb_season_posters") {
+                    SettingsToggleRow(
+                        title = stringResource(R.string.tmdb_season_posters_title),
+                        subtitle = stringResource(R.string.tmdb_season_posters_subtitle),
+                        checked = uiState.useSeasonPosters,
+                        enabled = uiState.enabled,
+                        onToggle = { viewModel.onEvent(TmdbSettingsEvent.ToggleSeasonPosters(!uiState.useSeasonPosters)) }
                     )
                 }
 

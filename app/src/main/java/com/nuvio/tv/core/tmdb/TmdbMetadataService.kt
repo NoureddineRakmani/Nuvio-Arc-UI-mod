@@ -15,6 +15,7 @@ import com.nuvio.tv.data.remote.api.TmdbPersonCreditCast
 import com.nuvio.tv.data.remote.api.TmdbPersonCreditCrew
 import com.nuvio.tv.data.remote.api.TmdbPersonCreditsResponse
 import com.nuvio.tv.data.remote.api.TmdbRecommendationResult
+import com.nuvio.tv.data.remote.api.TmdbSeasonSummary
 import com.nuvio.tv.data.remote.api.TmdbVideoResult
 import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.model.MetaCastMember
@@ -36,6 +37,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -45,6 +47,8 @@ private val TMDB_API_KEY = BuildConfig.TMDB_API_KEY
 private const val TMDB_TRAILER_FALLBACK_LANGUAGE = "en-US"
 private const val TMDB_SEASON_REQUEST_CONCURRENCY = 4
 private val YOUTUBE_VIDEO_ID_REGEX = Regex("^[a-zA-Z0-9_-]{11}$")
+private const val TMDB_TALK_GENRE_ID = 10767
+private val TALK_SHOW_HOST_CHARACTER_REGEX = Regex("\\b(co-?)?host(s|ess)?\\b", RegexOption.IGNORE_CASE)
 
 @Singleton
 class TmdbMetadataService(
@@ -55,6 +59,9 @@ class TmdbMetadataService(
     constructor(tmdbApi: TmdbApi) : this(tmdbApi, Dispatchers.IO)
 
     // In-memory caches
+    private val homeAgeRatingCache = ConcurrentHashMap<String, String>()
+    private val homeHeroCache = ConcurrentHashMap<String, TmdbEnrichment>()
+    private val homeHeroInFlight = ConcurrentHashMap<String, CompletableDeferred<TmdbEnrichment?>>()
     private val enrichmentCache = ConcurrentHashMap<String, TmdbEnrichment>()
     private val episodeCache = ConcurrentHashMap<String, Map<Pair<Int, Int>, TmdbEpisodeEnrichment>>()
     private val enrichmentInFlight = ConcurrentHashMap<String, CompletableDeferred<TmdbEnrichment?>>()
@@ -72,6 +79,94 @@ class TmdbMetadataService(
         val prefix = "$tmdbId:${contentType.name}:"
         return enrichmentCache.entries.firstOrNull { it.key.startsWith(prefix) }?.value?.originalTitle
     }
+
+    /** Home's core result never waits on credits, trailers, alternative titles or other addons.
+     * Separate cache: a partial Home response must never masquerade as complete Details data.
+     */
+    suspend fun fetchHomeHero(tmdbId: String, contentType: ContentType, language: String = "en"): TmdbEnrichment? =
+        withContext(ioDispatcher) {
+            val normalized = normalizeTmdbLanguage(language)
+            val key = "$tmdbId:${contentType.name}:$normalized"
+            enrichmentCache[key]?.let { return@withContext it }
+            homeHeroCache[key]?.let { return@withContext it }
+            val id = tmdbId.toIntOrNull() ?: return@withContext null
+            val result = CompletableDeferred<TmdbEnrichment?>()
+            homeHeroInFlight.putIfAbsent(key, result)?.let { return@withContext it.await() }
+            try {
+                val tv = contentType == ContentType.SERIES || contentType == ContentType.TV
+                val hero = coroutineScope {
+                    val images = async {
+                        // A slow/missing logo must not hold the background or readable title hostage.
+                        withTimeoutOrNull(750) {
+                            val languages = "${normalized.substringBefore('-')},$normalized,en,null"
+                            try {
+                                if (tv) tmdbApi.getTvImages(id, TMDB_API_KEY, languages).body()
+                                else tmdbApi.getMovieImages(id, TMDB_API_KEY, languages).body()
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { null }
+                        }
+                    }
+                    val details = if (tv) tmdbApi.getTvDetails(id, TMDB_API_KEY, normalized).body()
+                        else tmdbApi.getMovieDetails(id, TMDB_API_KEY, normalized).body()
+                    if (details == null) { images.cancel(); return@coroutineScope null }
+                    TmdbEnrichment(
+                        localizedTitle = details.title ?: details.name,
+                        description = details.overview?.takeIf(String::isNotBlank),
+                        genres = details.genres.orEmpty().map { it.name }.filter(String::isNotBlank),
+                        backdrop = buildImageUrl(details.backdropPath, "original"),
+                        logo = buildImageUrl(images.await()?.logos?.let { selectBestLocalizedImagePath(it, normalized) }, "original"),
+                        poster = buildImageUrl(details.posterPath, "w500"),
+                        directorMembers = emptyList(), writerMembers = emptyList(), castMembers = emptyList(),
+                        releaseInfo = (if (tv) details.firstAirDate else details.releaseDate).yearPart(),
+                        rating = details.voteAverage, runtimeMinutes = details.runtime ?: details.episodeRunTime?.firstOrNull(),
+                        director = emptyList(), writer = emptyList(), productionCompanies = emptyList(), networks = emptyList(),
+                        ageRating = null, status = details.status, countries = null, language = details.originalLanguage,
+                        collectionId = null, collectionName = null, originalTitle = details.originalTitle ?: details.originalName
+                    )
+                }
+                if (hero != null) {
+                    if (homeHeroCache.size >= 192) homeHeroCache.keys.firstOrNull()?.let(homeHeroCache::remove)
+                    homeHeroCache[key] = hero
+                }
+                result.complete(hero)
+                hero
+            } catch (e: CancellationException) {
+                result.cancel(e)
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Home hero request failed: ${e.javaClass.simpleName}")
+                result.complete(null)
+                null
+            } finally {
+                if (!result.isCompleted) result.complete(null)
+                homeHeroInFlight.remove(key, result)
+            }
+        }
+
+    suspend fun fetchHomeAgeRating(tmdbId: String, contentType: ContentType, language: String): String? =
+        withContext(ioDispatcher) {
+            val normalized = normalizeTmdbLanguage(language)
+            val key = "$tmdbId:${contentType.name}:$normalized"
+            homeAgeRatingCache[key]?.let { return@withContext it.takeIf(String::isNotBlank) }
+            val id = tmdbId.toIntOrNull() ?: return@withContext null
+            withTimeoutOrNull(1000) {
+                try {
+                    val rating = if (contentType == ContentType.SERIES || contentType == ContentType.TV) {
+                        val response = tmdbApi.getTvContentRatings(id, TMDB_API_KEY)
+                        if (!response.isSuccessful) return@withTimeoutOrNull null
+                        selectTvAgeRating(response.body()?.results.orEmpty(), normalized)
+                    } else {
+                        val response = tmdbApi.getMovieReleaseDates(id, TMDB_API_KEY)
+                        if (!response.isSuccessful) return@withTimeoutOrNull null
+                        selectMovieAgeRating(response.body()?.results.orEmpty(), normalized)
+                    }
+                    if (homeAgeRatingCache.size >= 192) homeAgeRatingCache.keys.firstOrNull()?.let(homeAgeRatingCache::remove)
+                    homeAgeRatingCache[key] = rating.orEmpty()
+                    rating
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { null }
+            }
+        }
 
     suspend fun fetchEnrichment(
         tmdbId: String,
@@ -324,6 +419,7 @@ class TmdbMetadataService(
                         )
                     }
                 val poster = buildImageUrl(details?.posterPath, size = "w500")
+                val seasonPosters = tmdbSeasonPosters(details?.seasons)
                 val backdrop = buildImageUrl(details?.backdropPath, size = TmdbImageSizes.backdrop)
 
                 val collectionId = details?.belongsToCollection?.id
@@ -518,7 +614,8 @@ class TmdbMetadataService(
                     collectionName = collectionName,
                     originalTitle = originalTitle,
                     alternativeTitles = altTitles,
-                    trailers = trailers
+                    trailers = trailers,
+                    seasonPosters = seasonPosters
                 )
                 enrichmentCache[cacheKey] = enrichment
                 requestDeferred.complete(enrichment)
@@ -737,9 +834,11 @@ class TmdbMetadataService(
                                     TMDB_API_KEY,
                                     normalizedLanguage
                                 )
-                                response.body()?.episodes.orEmpty().mapNotNull { episode ->
+                                val body = response.body()
+                                val seasonPoster = body?.posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w500$it" }
+                                body?.episodes.orEmpty().mapNotNull { episode ->
                                     val episodeNumber = episode.episodeNumber ?: return@mapNotNull null
-                                    (season to episodeNumber) to episode.toEnrichment()
+                                    (season to episodeNumber) to episode.toEnrichment(seasonPoster)
                                 }.toMap()
                             } catch (e: CancellationException) {
                                 throw e
@@ -1608,7 +1707,7 @@ class TmdbMetadataService(
     ): List<MetaPreview> {
         val seenTvIds = mutableSetOf<Int>()
         return cast
-            .filter { it.mediaType == "tv" && it.posterPath != null }
+            .filter { it.mediaType == "tv" && it.posterPath != null && !it.isTalkShowGuestAppearance() }
             .sortedByDescending { it.voteAverage ?: 0.0 }
             .mapNotNull { credit ->
                 if (!seenTvIds.add(credit.id)) return@mapNotNull null
@@ -1792,15 +1891,25 @@ data class TmdbEnrichment(
     val collectionName: String?,
     val originalTitle: String? = null,
     val alternativeTitles: List<String> = emptyList(),
-    val trailers: List<MetaTrailer> = emptyList()
+    val trailers: List<MetaTrailer> = emptyList(),
+    val seasonPosters: Map<Int, String> = emptyMap()
 )
+
+/** Season posters as the series details list them, so the season tabs need no request per season. */
+internal fun tmdbSeasonPosters(seasons: List<TmdbSeasonSummary>?): Map<Int, String> =
+    seasons.orEmpty().mapNotNull { season ->
+        val number = season.seasonNumber ?: return@mapNotNull null
+        val path = season.posterPath?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        number to "https://image.tmdb.org/t/p/w500$path"
+    }.toMap()
 
 data class TmdbEpisodeEnrichment(
     val title: String?,
     val overview: String?,
     val thumbnail: String?,
     val airDate: String?,
-    val runtimeMinutes: Int?
+    val runtimeMinutes: Int?,
+    val seasonPoster: String? = null
 )
 
 enum class TmdbEntityKind(val routeValue: String) {
@@ -1855,7 +1964,7 @@ data class TmdbEntityRailPageResult(
     val hasMore: Boolean
 )
 
-private fun TmdbEpisode.toEnrichment(): TmdbEpisodeEnrichment {
+private fun TmdbEpisode.toEnrichment(seasonPoster: String?): TmdbEpisodeEnrichment {
     val title = name?.takeIf { it.isNotBlank() }
     val overview = overview?.takeIf { it.isNotBlank() }
     val thumbnail = stillPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/${TmdbImageSizes.STILL}$it" }
@@ -1865,7 +1974,8 @@ private fun TmdbEpisode.toEnrichment(): TmdbEpisodeEnrichment {
         overview = overview,
         thumbnail = thumbnail,
         airDate = airDate,
-        runtimeMinutes = runtime
+        runtimeMinutes = runtime,
+        seasonPoster = seasonPoster
     )
 }
 
@@ -1908,6 +2018,11 @@ private fun englishCreditTitlesById(credits: TmdbPersonCreditsResponse?): Map<In
     credits.cast.orEmpty().forEach { putTitle(it.id, it.title, it.name) }
     credits.crew.orEmpty().forEach { putTitle(it.id, it.title, it.name) }
     return titles
+}
+
+private fun TmdbPersonCreditCast.isTalkShowGuestAppearance(): Boolean {
+    if (genreIds.orEmpty().none { it == TMDB_TALK_GENRE_ID }) return false
+    return character?.let { TALK_SHOW_HOST_CHARACTER_REGEX.containsMatchIn(it) } != true
 }
 
 private fun collectionPartsContainCjkTitles(parts: List<TmdbCollectionPart>): Boolean {

@@ -36,6 +36,7 @@ class ConnectionLedgerTest {
     private val tb = "https://store-031.weur.tb-cdn.st/dl/abc"
     private val tb2 = "https://nexus-114.japn.tb-cdn.pw/dl/xyz"
     private val jelly = "http://192.168.1.10:8096/Videos/1/stream.mkv"
+    private val cdn = "https://cdn.example.com/film.mkv"
 
     private fun noSlot(l: ConnectionLedger, url: String): Boolean = try {
         l.acquire(url, maxWaitMs = 0).close()
@@ -52,12 +53,23 @@ class ConnectionLedgerTest {
         }
     }
 
+    @Test fun inFlightNoteCountsPlaybackAndThumbnailsApart() {
+        val l = ledger()
+        assertEquals("in use playback 0, thumbnails 0", l.inFlightNote(jelly))
+        val p = l.playback(jelly)
+        val t = l.acquire(jelly, maxWaitMs = 0)
+        assertEquals("in use playback 1, thumbnails 1", l.inFlightNote(jelly))
+        t.close()
+        p?.close()
+        assertEquals("in use playback 0, thumbnails 0", l.inFlightNote(jelly))
+        assertEquals("not counted", l.inFlightNote(null))
+    }
+
     @Test fun torboxHostsShareOneKey() {
         assertEquals(LedgerKey.TORBOX, LedgerKey.of(tb))
         assertEquals(LedgerKey.TORBOX, LedgerKey.of(tb2))
         assertEquals(LedgerKey.TORBOX, LedgerKey.of("https://api.torbox.app/v1/api/torrents/requestdl?x=1"))
-        assertEquals(LedgerKey.TORBOX, LedgerKey.of("https://torrentio.strem.fun/resolve/torbox/key/hash/1/file.mkv"))
-        assertEquals(4, LedgerKey.knownTotal(LedgerKey.TORBOX))
+        assertEquals(LedgerKey.TORBOX, LedgerKey.of("https://addon.example.com/resolve/torbox/key/hash/1/file.mkv"))
     }
 
     @Test fun otherServersAreKeyedByHostAndPort() {
@@ -66,7 +78,6 @@ class ConnectionLedgerTest {
         assertEquals("stremthru.example.xyz", LedgerKey.of("https://stremthru.example.xyz/v0/store/link/x"))
         assertEquals("notb-cdn.example.com", LedgerKey.of("https://notb-cdn.example.com/dl/abc"))
         assertEquals("cdn.example.com", LedgerKey.of("https://user:pw@CDN.Example.com/a?b#c"))
-        assertNull(LedgerKey.knownTotal("cdn.example.com"))
         assertNull(LedgerKey.of(null))
         assertNull(LedgerKey.of("not a url"))
     }
@@ -79,29 +90,185 @@ class ConnectionLedgerTest {
         assertEquals(0, l.inFlight(tb))
     }
 
-    @Test fun torboxThumbnailsGetWhatPlaybackLeavesOfFour() {
+    @Test fun torboxSharesEightAcrossAllItsHostsWithPlaybackReserved() {
         val l = ledger()
         l.notePlaybackConnections(2)
+        assertEquals(6, l.thumbnailCap(tb))
         val p1 = l.playback(tb)
         val p2 = l.playback(tb2)
-        val t1 = l.acquire(tb, maxWaitMs = 0)
-        val t2 = l.acquire(tb2, maxWaitMs = 0)
+        val held = (1..4).map { l.acquire(if (it % 2 == 0) tb else tb2, maxWaitMs = 0) }
         assertTrue(noSlot(l, tb))
+        assertEquals(6, l.inFlight(tb))
         p1?.close()
+        // Playback never waits: its whole setting stays reserved while it plays.
+        assertTrue(noSlot(l, tb))
+        held.forEach { it.close() }
         p2?.close()
-        val t3 = l.acquire(tb, maxWaitMs = 0)
-        val t4 = l.acquire(tb, maxWaitMs = 0)
-        assertEquals(4, l.inFlight(tb))
-        listOf(t1, t2, t3, t4).forEach { it.close() }
     }
 
-    @Test fun torboxFullOfPlaybackStillLetsOneThroughWhilePaused() {
+    @Test fun torboxNeverGoesAboveEightWithPlayback() {
         val l = ledger()
-        l.notePlaybackConnections(4)
-        repeat(4) { l.playback(tb) }
+        l.notePlaybackConnections(6)
+        val playback = (1..6).map { l.playback(tb) }
+        val t = (1..2).map { l.acquire(tb2, maxWaitMs = 0) }
+        assertEquals(8, l.inFlight(tb))
         assertTrue(noSlot(l, tb))
+        t.forEach { it.close() }
+        playback.forEach { it?.close() }
+    }
+
+    @Test fun torboxThumbnailsFollowPlaybacksLiveDownloadCount() {
+        val l = ledger()
+        l.notePlaybackConnections(2)
+        l.notePlaybackDownloads(tb, 5)
+        assertEquals(3, l.thumbnailRoom(tb))
+        val playback = (1..5).map { l.playback(tb) }
+        val t = (1..3).map { l.acquire(tb, maxWaitMs = 0) }
+        assertTrue(noSlot(l, tb))
+        playback.drop(3).forEach { it?.close() }
+        l.notePlaybackDownloads(tb2, 3)
+        assertEquals(4, l.thumbnailRoom(tb))
+        val fourth = l.acquire(tb, maxWaitMs = 0)
+        assertTrue(noSlot(l, tb))
+        assertEquals(4, l.playbackRoom(tb, 5))
+        (t + fourth).forEach { it.close() }
+        playback.take(3).forEach { it?.close() }
+    }
+
+    @Test fun aNewPlaybackForgetsTheLiveDownloadCount() {
+        val l = ledger()
+        l.notePlaybackConnections(2)
+        l.notePlaybackDownloads(tb, 6)
+        assertEquals(2, l.thumbnailRoom(tb))
+        l.notePlaybackConnections(2)
+        assertEquals(4, l.thumbnailRoom(tb))
+    }
+
+    @Test fun thumbnailRoomDoesNotJumpWithGapsBetweenPlaybackDownloads() {
+        val l = ledger()
+        l.notePlaybackConnections(1)
+        val p = l.playback(jelly)
+        assertEquals(1, l.thumbnailRoom(jelly))
+        p?.close()
+        assertEquals(1, l.thumbnailRoom(jelly))
         l.notePlaybackState(healthy = true, quiet = true)
-        assertFalse(noSlot(l, tb))
+        assertEquals(2, l.thumbnailRoom(jelly))
+        assertEquals(ConnectionLedger.UNLIMITED, l.thumbnailRoom(null))
+    }
+
+    @Test fun playbackRoomIsWhatTheTotalLeavesNextToThumbnails() {
+        val l = ledger()
+        assertEquals(5, l.playbackRoom(tb, 5))
+        val t = (1..4).map { l.acquire(tb, maxWaitMs = 0) }
+        assertEquals(4, l.playbackRoom(tb2, 5))
+        assertEquals(3, l.playbackRoom(tb, 3))
+        t.forEach { it.close() }
+        assertEquals(8, l.playbackRoom(tb, 9))
+    }
+
+    @Test fun aNextEpisodeStartingEarlyCountsAgainstPlaybacksRoom() {
+        val l = ledger()
+        // Six playback requests on the account, four of them the playing stream's: two belong to another stream.
+        val playback = (1..6).map { l.playback(tb) }
+        assertEquals(6, l.playbackRoom(tb, 8, own = 4))
+        assertEquals(8, l.playbackRoom(tb, 8))
+        val t = l.acquire(tb, maxWaitMs = 0)
+        assertEquals(5, l.playbackRoom(tb, 8, own = 4))
+        // The stream's own requests never count twice.
+        assertEquals(7, l.playbackRoom(tb, 8, own = 6))
+        t.close()
+        playback.forEach { it?.close() }
+    }
+
+    @Test fun playbackRoomAsksForAtLeastOne() {
+        val l = ledger()
+        l.notePlaybackConnections(1)
+        l.noteYield(true)
+        val t = (1..5).map { l.acquire(tb, maxWaitMs = 0) }
+        assertEquals(3, l.playbackRoom(tb, 5))
+        assertEquals(1, l.playbackRoom(tb, 0))
+        t.forEach { it.close() }
+    }
+
+    @Test fun playbackRoomIsWhatWasWantedWithoutAKnownTotal() {
+        val l = ledger()
+        val t = (1..2).map { l.acquire(jelly, maxWaitMs = 0) }
+        assertEquals(6, l.playbackRoom(jelly, 6))
+        assertEquals(6, l.playbackRoom(null, 6))
+        assertEquals(1, l.playbackRoom(jelly, -2))
+        t.forEach { it.close() }
+    }
+
+    @Test fun torboxStepsBackWhenItSaysTooManyAndKeepsNothing() {
+        val memory = FakeMemory()
+        val l = ledger()
+        l.attach(memory)
+        l.notePlaybackConnections(1)
+        assertEquals(5, l.thumbnailCap(tb))
+        val s = l.acquire(tb2, maxWaitMs = 0)
+        now += 100
+        s.failed(RateLimitedException(null))
+        s.close()
+        assertEquals(4, l.thumbnailCap(tb))
+        assertNull(memory.saved[LedgerKey.TORBOX])
+    }
+
+    @Test fun anOldLearnedTorBoxLevelIsNotUsed() {
+        val l = ledger()
+        l.attach(FakeMemory(mapOf(LedgerKey.TORBOX to "0,1,$wallNow")))
+        l.notePlaybackConnections(4)
+        assertEquals(8, l.thumbnailCap(tb))
+    }
+
+    @Test fun tooManyFromPlaybackOrAThumbnailQuietsTheSameServer() {
+        val l = ledger()
+        l.notePlaybackConnections(5)
+        assertEquals(0L, l.refusalQuietMs(tb))
+        assertFalse(l.refusedLately(tb))
+        val p = l.playback(tb)
+        now += 100
+        p?.failed(RateLimitedException(null))
+        p?.close()
+        assertEquals(120_000L, ConnectionLedger.REFUSAL_QUIET_MS)
+        assertEquals(ConnectionLedger.REFUSAL_QUIET_MS, l.refusalQuietMs(tb2))
+        assertTrue(l.refusedLately(tb))
+        assertEquals(0L, l.refusalQuietMs(jelly))
+        now += ConnectionLedger.REFUSAL_QUIET_MS - 1_000
+        assertEquals(1_000L, l.refusalQuietMs(tb))
+        val t = l.acquire(tb, maxWaitMs = 0)
+        now += 500
+        t.failed(RateLimitedException(null))
+        t.close()
+        assertEquals(ConnectionLedger.REFUSAL_QUIET_MS, l.refusalQuietMs(tb))
+        now += ConnectionLedger.REFUSAL_QUIET_MS
+        assertEquals(0L, l.refusalQuietMs(tb))
+        assertTrue(l.refusedLately(tb))
+        now += ConnectionLedger.REFUSED_LATELY_MS
+        assertFalse(l.refusedLately(tb))
+    }
+
+    @Test fun playbacksTooManyStepsTheThumbnailsBack() {
+        val l = ledger()
+        l.notePlaybackConnections(2)
+        assertEquals(6, l.thumbnailCap(tb))
+        val p = l.playback(tb)
+        now += 100
+        p?.failed(RateLimitedException(null))
+        p?.close()
+        assertEquals(5, l.thumbnailCap(tb))
+        val other = l.playback(jelly)
+        other?.failed(ConnectException("refused"))
+        other?.close()
+        assertEquals(3, l.thumbnailCap(jelly))
+    }
+
+    @Test fun onlyTooManyStartsTheQuiet() {
+        val l = ledger()
+        val t = l.acquire(jelly, maxWaitMs = 0)
+        t.failed(RateLimitedException(null, 503))
+        t.close()
+        assertEquals(0L, l.refusalQuietMs(jelly))
+        assertFalse(l.refusedLately(jelly))
     }
 
     @Test fun anUnknownServerStartsOneAbovePlayback() {
@@ -166,9 +333,10 @@ class ConnectionLedgerTest {
     @Test fun aCancelledWaitEnds() {
         val l = ledger()
         l.notePlaybackConnections(4)
-        repeat(4) { l.playback(tb) }
+        repeat(4) { l.playback(jelly) }
+        l.acquire(jelly, maxWaitMs = 0)
         try {
-            l.acquire(tb, maxWaitMs = 60_000L) { true }
+            l.acquire(jelly, maxWaitMs = 60_000L) { true }
             fail("should not wait")
         } catch (e: ConnectionLedger.NoSlotException) {
             fail("cancelled, not timed out")
@@ -179,13 +347,14 @@ class ConnectionLedgerTest {
     @Test fun aWaitingThumbnailStartsWhenPlaybackFinishesARequest() {
         val l = ConnectionLedger()
         l.notePlaybackConnections(4)
-        val playback = (1..4).map { l.playback(tb) }
+        val playback = (1..4).map { l.playback(jelly) }
+        l.acquire(jelly, maxWaitMs = 0)
         val got = AtomicReference<ConnectionLedger.Slot?>()
         val started = CountDownLatch(1)
         val done = CountDownLatch(1)
         val t = Thread {
             started.countDown()
-            got.set(runCatching { l.acquire(tb, maxWaitMs = 10_000L) }.getOrNull())
+            got.set(runCatching { l.acquire(jelly, maxWaitMs = 10_000L) }.getOrNull())
             done.countDown()
         }
         t.isDaemon = true
@@ -195,7 +364,7 @@ class ConnectionLedgerTest {
         playback[0]?.close()
         assertTrue(done.await(5, TimeUnit.SECONDS))
         assertNotNull(got.get())
-        assertEquals(4, l.inFlight(tb))
+        assertEquals(5, l.inFlight(jelly))
     }
 
     @Test fun busyCleanFetchesWhilePlaybackIsHealthyStepUp() {
@@ -275,14 +444,15 @@ class ConnectionLedgerTest {
         l.notePlaybackConnections(1)
         l.notePlaybackState(healthy = true, quiet = false)
         cleanFetches(l, jelly)
-        cleanFetches(l, tb)
-        l.notePlayingUrl(tb)
-        val tbCap = l.thumbnailCap(tb)
+        cleanFetches(l, cdn)
+        l.notePlayingUrl(cdn)
+        assertEquals(3, l.thumbnailCap(cdn))
         l.playbackTrouble(now + 1_000)
         assertEquals(3, l.thumbnailCap(jelly))
+        assertEquals(2, l.thumbnailCap(cdn))
         l.playbackTrouble(now + 1_000, jelly)
         assertEquals(2, l.thumbnailCap(jelly))
-        assertEquals(tbCap, l.thumbnailCap(tb))
+        assertEquals(2, l.thumbnailCap(cdn))
     }
 
     @Test fun troubleRightAfterTheYieldEndsIsIgnored() {
@@ -301,7 +471,7 @@ class ConnectionLedgerTest {
         assertEquals(2, l.thumbnailCap(jelly))
     }
 
-    @Test fun anIdleStreamDoesNotCountWhileYieldingExceptOnTorBox() {
+    @Test fun anIdleStreamDoesNotCountWhileYielding() {
         val l = ledger()
         l.notePlaybackConnections(1)
         val stream = l.playback(jelly, stream = true)
@@ -317,7 +487,7 @@ class ConnectionLedgerTest {
         l.notePlaybackConnections(3)
         val tbStream = l.playback(tb, stream = true)
         l.noteYield(true)
-        val held = (1..3).map { l.acquire(tb, maxWaitMs = 0) }
+        val held = (1..7).map { l.acquire(tb, maxWaitMs = 0) }
         assertTrue(noSlot(l, tb))
         held.forEach { it.close() }
         tbStream?.close()
@@ -374,5 +544,45 @@ class ConnectionLedgerTest {
         assertFalse(ConnectionLedger.sourceTrouble(5001))
         assertFalse(ConnectionLedger.sourceTrouble(4001))
         assertFalse(ConnectionLedger.sourceTrouble(null))
+    }
+
+    @Test fun aCappedServerNeverCarriesMoreThumbnailRequestsWhoeverAsks() {
+        val l = ledger()
+        val away = "https://silo.friend.example.com/api/v2/stream/abc"
+        val other = "https://silo.friend.example.com/Videos/2/stream?static=true"
+        assertTrue(l.thumbnailCap(away) > 1)
+        l.capThumbnails(away, 1)
+        assertEquals(1, l.thumbnailCap(away))
+        assertEquals(1, l.thumbnailRoom(other))
+        val seekSpot = l.acquire(away, maxWaitMs = 0)
+        assertTrue(noSlot(l, other))
+        seekSpot.close()
+        val copyRead = l.acquire(other, maxWaitMs = 0)
+        assertTrue(noSlot(l, away))
+        copyRead.close()
+        l.capThumbnails(away, 4)
+        assertEquals(1, l.thumbnailCap(away))
+        assertTrue(l.thumbnailCap(cdn) > 1)
+    }
+
+    @Test fun nothingPlayingLeavesTorBoxRoomUntilPlaybackOpensARequest() {
+        val l = ledger()
+        l.notePlaybackConnections(8)
+        assertTrue(noSlot(l, tb))
+        l.noteNothingPlays(true)
+        assertFalse(noSlot(l, tb))
+        val p = l.playback(tb)
+        assertTrue(noSlot(l, tb))
+        p?.close()
+        l.noteNothingPlays(false)
+        assertTrue(noSlot(l, tb))
+    }
+
+    @Test fun nothingPlayingLapsesAfterItsLease() {
+        val l = ledger()
+        l.notePlaybackConnections(8)
+        l.noteNothingPlays(true)
+        now += ConnectionLedger.IDLE_LEASE_MS
+        assertTrue(noSlot(l, tb))
     }
 }

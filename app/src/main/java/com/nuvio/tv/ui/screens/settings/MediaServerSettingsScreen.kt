@@ -44,6 +44,7 @@ import com.nuvio.tv.R
 import com.nuvio.tv.core.network.displayFingerprint
 import com.nuvio.tv.data.mediaserver.ServerCapability
 import com.nuvio.tv.data.mediaserver.messageRes
+import com.nuvio.tv.data.mediaserver.plex.PlexProvider
 import com.nuvio.tv.data.mediaserver.silo.SiloNativeProvider
 import com.nuvio.tv.data.mediaserver.silo.SiloProvider
 import com.nuvio.tv.data.mediaserver.supports
@@ -59,6 +60,7 @@ internal fun MediaServerSettingsContent(
     viewModel: MediaServersViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val autoPlayManual by viewModel.autoPlayManual.collectAsStateWithLifecycle(initialValue = false)
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     val connection = uiState.connections.firstOrNull { it.id == connectionId }
     if (connection == null) {
@@ -71,6 +73,8 @@ internal fun MediaServerSettingsContent(
     var signIn by remember { mutableStateOf<ServerSignInRequest?>(null) }
     var siloSignIn by remember { mutableStateOf<SiloSignInRequest?>(null) }
     val siloNative = connection.providerId == SiloNativeProvider.ID
+    val plex = connection.providerId == PlexProvider.ID
+    var plexSignIn by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
     var editAlternate by remember { mutableStateOf(false) }
     var editName by remember { mutableStateOf(false) }
@@ -140,6 +144,37 @@ internal fun MediaServerSettingsContent(
                             )
                         }
                     }
+                    if (plex) {
+                        item(key = "server_plex_connected_with") {
+                            SettingsActionRow(
+                                title = stringResource(R.string.servers_silo_connected_with),
+                                subtitle = stringResource(R.string.plex_connected_with_value),
+                                value = connection.userName,
+                                leadingIcon = Icons.Default.VpnKey,
+                                trailingIcon = null,
+                                onClick = {}
+                            )
+                        }
+                        item(key = "server_plex_user") {
+                            SettingsActionRow(
+                                title = stringResource(R.string.plex_home_user),
+                                subtitle = stringResource(R.string.plex_home_user_description),
+                                value = viewModel.plexUserName(connection),
+                                leadingIcon = Icons.Default.AccountCircle,
+                                enabled = connection.enabled,
+                                onClick = { viewModel.openPlexUsers(connection.id) }
+                            )
+                        }
+                        item(key = "server_plex_home_rows") {
+                            SettingsToggleRow(
+                                title = stringResource(R.string.plex_home_rows),
+                                subtitle = stringResource(R.string.plex_home_rows_description),
+                                checked = connection.showHomeRows,
+                                enabled = connection.enabled,
+                                onToggle = { viewModel.setShowHomeRows(connection.id, !connection.showHomeRows) }
+                            )
+                        }
+                    }
                     if (connection.providerId == SiloProvider.ID) {
                         item(key = "server_silo_switch") {
                             SettingsActionRow(
@@ -171,6 +206,20 @@ internal fun MediaServerSettingsContent(
                             )
                         }
                     }
+                    item(key = "server_autoplay_first") {
+                        val about = stringResource(R.string.servers_autoplay_first_description, connection.shownName)
+                        SettingsToggleRow(
+                            title = stringResource(R.string.servers_autoplay_first),
+                            subtitle = if (autoPlayManual) {
+                                about + "\n" + stringResource(R.string.servers_autoplay_first_manual, connection.shownName)
+                            } else {
+                                about
+                            },
+                            checked = connection.autoPlayFirst,
+                            enabled = connection.enabled,
+                            onToggle = { viewModel.setAutoPlayFirst(connection.id, !connection.autoPlayFirst) }
+                        )
+                    }
                     if (provider?.supports(ServerCapability.USER_STATE_READ) == true) {
                         item(key = "server_import_continue_watching") {
                             SettingsToggleRow(
@@ -187,7 +236,7 @@ internal fun MediaServerSettingsContent(
                             ServerSectionLabel(stringResource(R.string.servers_libraries))
                             Text(
                                 text = stringResource(
-                                    if (connection.libraries.isEmpty()) R.string.servers_no_libraries else R.string.servers_libraries_description
+                                    if (connection.libraries.isEmpty()) R.string.servers_no_libraries else R.string.servers_libraries_home_description
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = NuvioTheme.colors.TextSecondary,
@@ -253,6 +302,8 @@ internal fun MediaServerSettingsContent(
                                 onClick = {
                                     if (siloNative) {
                                         siloSignIn = SiloSignInRequest(connection.address)
+                                    } else if (plex) {
+                                        plexSignIn = true
                                     } else {
                                         signIn = ServerSignInRequest(provider, address = connection.address, username = connection.userName)
                                     }
@@ -301,6 +352,20 @@ internal fun MediaServerSettingsContent(
     }
 
     if (siloNative) SiloProfileDialog(viewModel, current = viewModel.siloProfileId(connection))
+
+    if (plex) PlexUserDialog(viewModel, current = viewModel.plexUserId(connection))
+
+    if (plexSignIn) {
+        PlexSignInDialog(
+            viewModel = viewModel,
+            onConnected = { connected ->
+                plexSignIn = false
+                if (connected.id != connection.id) onOpenServer(connected.id)
+            },
+            onDismiss = { plexSignIn = false },
+            replacing = connection.id
+        )
+    }
 
     if (editAlternate) {
         AlternateAddressDialog(

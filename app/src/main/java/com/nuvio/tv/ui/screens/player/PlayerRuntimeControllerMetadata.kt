@@ -6,9 +6,11 @@ import com.nuvio.tv.core.player.thumbnail.SeekThumbnailPreferences
 import com.nuvio.tv.core.player.thumbnail.ThumbSource
 import com.nuvio.tv.R
 import com.nuvio.tv.core.network.NetworkResult
+import com.nuvio.tv.core.player.PlayerSessionTracker
 import com.nuvio.tv.core.player.thumbnail.isThumbnailSource
 import com.nuvio.tv.data.local.AutoSkipSegmentType
 import com.nuvio.tv.data.repository.SkipInterval
+import com.nuvio.tv.data.repository.segmentCategory
 import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.model.Meta
 import com.nuvio.tv.domain.model.Stream
@@ -124,6 +126,8 @@ private suspend fun PlayerRuntimeController.enrichDescriptionFromTmdb(id: String
     val requestedVideoId = currentVideoId
     val season = currentSeason
     val episode = currentEpisode
+    PlayerSessionTracker.settled.first { it }
+    if (playerSession.isClosed) return
     val settings = tmdbSettingsDataStore.settings.first()
     if (!settings.enabled || !settings.useBasicInfo) return
 
@@ -237,6 +241,12 @@ private suspend fun PlayerRuntimeController.enrichDescriptionFromTmdb(id: String
 }
 
 internal fun PlayerRuntimeController.recomputeNextEpisode(resetVisibility: Boolean) {
+    if (episodeShufflePlayback.inMix(profileId, contentId, currentVideoId)) {
+        nextEpisodeVideo = null
+        val mixNext = mixNextEpisodeInfo()
+        if (mixNext == null) clearNextEpisodeAndCancelPostPlay() else applyRecomputedNextEpisode(mixNext, resetVisibility)
+        return
+    }
     val normalizedType = contentType?.lowercase()
     if (normalizedType !in listOf("series", "tv", "other", "cloud")) {
         nextEpisodeVideo = null
@@ -310,6 +320,88 @@ internal fun PlayerRuntimeController.recomputeNextEpisode(resetVisibility: Boole
     )
     applyRecomputedNextEpisode(nextInfo, resetVisibility)
 }
+
+/** The mix's next pick as the player's next episode. It may belong to another show. */
+private fun PlayerRuntimeController.mixNextEpisodeInfo(): NextEpisodeInfo? {
+    val next = episodeShufflePlayback.mixUpNext(profileId, contentId, currentVideoId) ?: return null
+    return NextEpisodeInfo(
+        videoId = next.videoId,
+        season = next.season ?: 0,
+        episode = next.episode ?: 0,
+        title = next.title,
+        thumbnail = next.thumbnail,
+        overview = null,
+        released = null,
+        hasAired = true,
+        unairedMessage = null,
+        mixName = next.mixName,
+        showName = next.showName
+    )
+}
+
+/** Inside a mix the card hands the next pick back to the mix page, which plays it. */
+private fun PlayerRuntimeController.evaluateMixNextCard(positionMs: Long, durationMs: Long) {
+    if (_uiState.value.nextEpisode == null) {
+        val mixNext = mixNextEpisodeInfo() ?: return
+        applyRecomputedNextEpisode(mixNext, resetVisibility = false)
+    }
+    val state = _uiState.value
+    val next = state.nextEpisode ?: return
+    val shouldShow = PlayerNextEpisodeRules.shouldShowNextEpisodeCard(
+        positionMs = positionMs,
+        durationMs = durationMs,
+        skipIntervals = skipIntervals,
+        thresholdMode = nextEpisodeThresholdModeSetting,
+        thresholdPercent = nextEpisodeThresholdPercentSetting,
+        thresholdMinutesBeforeEnd = nextEpisodeThresholdMinutesBeforeEndSetting
+    )
+    val mode = state.postPlayMode
+    if (mode is PostPlayMode.AutoPlay) {
+        val step = PlayerNextEpisodeRules.mixCardStep(
+            inWindow = shouldShow,
+            counting = mode.countdownSec != null,
+            previousPositionMs = mixCardPositionMs,
+            positionMs = positionMs
+        )
+        mixCardPositionMs = positionMs
+        if (step != PlayerNextEpisodeRules.MixCardStep.KEEP) {
+            nextEpisodeAutoPlayJob?.cancel()
+            nextEpisodeAutoPlayJob = null
+            val stays = if (step == PlayerNextEpisodeRules.MixCardStep.STOP_COUNTING) mode.copy(countdownSec = null) else null
+            _uiState.update { it.copy(postPlayMode = stays) }
+        }
+        return
+    }
+    if (mode != null || state.postPlayDismissedForCurrentEpisode || state.playbackEnded || !shouldShow) return
+    mixCardPositionMs = positionMs
+    val startsByItself = episodeShufflePlayback.mixUpNext(profileId, contentId, currentVideoId)?.startsByItself == true
+    if (!startsByItself) {
+        _uiState.update { it.copy(postPlayMode = PostPlayMode.AutoPlay(nextEpisode = next)) }
+        return
+    }
+    nextEpisodeAutoPlayJob?.cancel()
+    nextEpisodeAutoPlayJob = scope.launch {
+        PlayerNextEpisodeRules.countMixDown(
+            seconds = MIX_NEXT_COUNTDOWN_SECONDS,
+            running = { _uiState.value.run { isPlaying || playbackEnded } },
+            onSecond = { left ->
+                _uiState.update { it.copy(postPlayMode = PostPlayMode.AutoPlay(nextEpisode = next, countdownSec = left)) }
+            }
+        )
+        playMixNext()
+    }
+}
+
+internal fun PlayerRuntimeController.playMixNext(pressed: Boolean = false) {
+    if (pressed) episodeShufflePlayback.pressedMixNext(profileId, contentId, currentVideoId)
+    nextEpisodeAutoPlayJob?.cancel()
+    nextEpisodeAutoPlayJob = null
+    _uiState.update {
+        it.copy(postPlayMode = null, postPlayDismissedForCurrentEpisode = true, pendingExitReason = PlayerExitReason.ScoutMixNext)
+    }
+}
+
+private const val MIX_NEXT_COUNTDOWN_SECONDS = 8
 
 private fun PlayerRuntimeController.clearNextEpisodeAndCancelPostPlay() {
     val mode = _uiState.value.postPlayMode
@@ -431,11 +523,51 @@ internal fun PlayerRuntimeController.maybePrefetchNextEpisodeForBinge(
                 contentId = contentId,
                 season = nextVideo.season,
                 episode = nextVideo.episode,
-                bingeOverride = lookaheadBingeGroup
+                bingeOverride = lookaheadBingeGroup,
+                type = type,
+                videoId = nextVideo.id
             )
         }
     )
     maybeStartNextEpisodeThumbnails(type, nextVideo.id, nextVideo.season, nextVideo.episode)
+    maybePrepareNextEpisodeFromAccount(type, nextVideo.id, nextVideo.season, nextVideo.episode)
+}
+
+/**
+ * Gets the next episode's link ahead of the press when its release is already in the Real-Debrid or AllDebrid
+ * account (a season pack), so the next episode starts without the add step. Nothing new is added.
+ */
+internal fun PlayerRuntimeController.maybePrepareNextEpisodeFromAccount(
+    type: String,
+    videoId: String,
+    season: Int?,
+    episode: Int?
+) {
+    if (!NextEpisodeAccountLinks.mayTry(videoId)) return
+    val selection = com.nuvio.tv.core.stream.StreamPrefetchCache.selectionFor(type, videoId, season, episode) ?: return
+    NextEpisodeAccountLinks.markTried(videoId)
+    scope.launch {
+        runCatching { directDebridResolver.prepareFromAccount(selection.winner, season, episode) }
+    }
+}
+
+private object NextEpisodeAccountLinks {
+    private val tried = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+    private var lastLookAtMs = 0L
+
+    @Synchronized
+    fun mayTry(videoId: String): Boolean {
+        if (videoId in tried) return false
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastLookAtMs < 10_000L) return false
+        lastLookAtMs = now
+        return true
+    }
+
+    fun markTried(videoId: String) {
+        if (tried.size > 50) tried.clear()
+        tried += videoId
+    }
 }
 
 /**
@@ -461,7 +593,7 @@ internal fun PlayerRuntimeController.maybeStartNextEpisodeThumbnails(
         val winner = selection.winner
         val resolved = if (directDebridResolver.shouldResolveToPlayableStream(winner)) {
             // A resolved link is cached by the resolver; a failed lookup is not repeated for this episode.
-            val result = directDebridResolver.resolveToPlayableStream(winner, season, episode)
+            val result = directDebridResolver.resolveToPlayableStream(winner, season, episode, mayAddToAccount = false)
             (result as? com.nuvio.tv.core.debrid.DirectDebridPlayableResult.Success)?.stream ?: run {
                 nextEpisodeThumbsFailedFor = videoId
                 return@launch
@@ -492,7 +624,7 @@ internal fun PlayerRuntimeController.evaluatePostPlayOverlayVisibility(positionM
     // Short debrid/error clips must never arm next-episode auto-play (see #2819).
     // Prefer the largest known duration; the per-poll value can drop transiently.
     val effectiveDurationEarly = maxOf(durationMs, lastKnownDuration)
-    if (isShortPlaceholderDuration(effectiveDurationEarly)) return
+    if (isShortPlaceholderDuration(effectiveDurationEarly) || isPlaceholderPlayback()) return
     // Act only after this stream has reported a position away from its end.
     if (!endDetectionArmed) {
         if (!PlayerNextEpisodeRules.isAwayFromEnd(
@@ -507,6 +639,12 @@ internal fun PlayerRuntimeController.evaluatePostPlayOverlayVisibility(positionM
         endDetectionArmed = true
     }
     if (!_uiState.value.error.isNullOrBlank()) return
+    // The end of a disc extra is not the episode's.
+    if (isPlayingDiscExtra()) return
+    if (episodeShufflePlayback.inMix(profileId, contentId, currentVideoId)) {
+        evaluateMixNextCard(positionMs, effectiveDurationEarly)
+        return
+    }
 
     val state = _uiState.value
     if (state.nextEpisode == null || nextEpisodeVideo == null) {
@@ -521,8 +659,9 @@ internal fun PlayerRuntimeController.evaluatePostPlayOverlayVisibility(positionM
 
     // Preload: start fetching sources for next episode before the button appears.
     if (preloadNextEpisodeSourcesSetting && !nextEpisodePreloadTriggered && state.nextEpisode != null) {
-        val preloadLeadMs = streamAutoPlayTimeoutSecondsSetting.toLong() * 1_000L
-        val shouldPreload = PlayerNextEpisodeRules.shouldShowNextEpisodeCard(
+        val preloadLeadMs = maxOf(streamAutoPlayTimeoutSecondsSetting.toLong() * 1_000L, 10_000L)
+            .coerceAtMost(30_000L)
+        val shouldPreloadByCard = PlayerNextEpisodeRules.shouldShowNextEpisodeCard(
             positionMs = positionMs + preloadLeadMs,
             durationMs = effectiveDuration,
             skipIntervals = skipIntervals,
@@ -530,7 +669,9 @@ internal fun PlayerRuntimeController.evaluatePostPlayOverlayVisibility(positionM
             thresholdPercent = nextEpisodeThresholdPercentSetting,
             thresholdMinutesBeforeEnd = nextEpisodeThresholdMinutesBeforeEndSetting
         )
-        if (shouldPreload) {
+        val shouldPreloadByEnd = effectiveDuration > 0L &&
+            (effectiveDuration - positionMs) <= preloadLeadMs
+        if (shouldPreloadByCard || shouldPreloadByEnd) {
             preloadNextEpisodeSources()
         }
     }
@@ -609,11 +750,13 @@ internal fun PlayerRuntimeController.updateActiveSkipInterval(positionMs: Long) 
     if (active != null) {
         val targetsPostCredits = active.followingPostCreditsScene(skipIntervals, currentPlaybackDurationMs()) != null
         if (currentActive != active || targetsPostCredits != _uiState.value.activeSkipTargetsPostCredits) {
+            val keepDismissed = currentActive != null &&
+                segmentCategory(currentActive.type) == segmentCategory(active.type)
             lastActiveSkipType = active.type
             _uiState.update { it.copy(
                 activeSkipInterval = active,
                 activeSkipTargetsPostCredits = targetsPostCredits,
-                skipIntervalDismissed = false
+                skipIntervalDismissed = if (keepDismissed) it.skipIntervalDismissed else false
             ) }
         }
         val segmentType = AutoSkipSegmentType.fromSkipIntervalType(active.type)
@@ -627,7 +770,24 @@ internal fun PlayerRuntimeController.updateActiveSkipInterval(positionMs: Long) 
             skipInterval(active)
         }
     } else if (currentActive != null) {
-        _uiState.update { it.copy(activeSkipInterval = null, skipIntervalDismissed = false) }
+        // When the same segment type exists just ahead (within 2s), swap to keep the button
+        // visible during the brief gap when chapters replace an API interval with a slightly
+        // later start time. The 2s tolerance covers the typical 1s "Scene 1" -> "Recap" gap.
+        val positionSec = positionMs / 1000.0
+        val replacement = skipIntervals.firstOrNull {
+            segmentCategory(it.type) == segmentCategory(currentActive.type) &&
+                positionSec < it.startTime &&
+                it.startTime - positionSec <= 2.0
+        }
+        if (replacement != null) {
+            val targetsPostCredits = replacement.followingPostCreditsScene(skipIntervals, currentPlaybackDurationMs()) != null
+            _uiState.update { it.copy(
+                activeSkipInterval = replacement,
+                activeSkipTargetsPostCredits = targetsPostCredits
+            ) }
+        } else {
+            _uiState.update { it.copy(activeSkipInterval = null, skipIntervalDismissed = false) }
+        }
     }
 }
 

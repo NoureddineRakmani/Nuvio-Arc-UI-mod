@@ -8,6 +8,7 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +17,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -35,24 +37,62 @@ class CalendarRefresherTest {
     private val storage by lazy { CalendarStorage({ File(folder.root, "calendar") }, { now.toEpochMilli() }) }
     private val inputs = FakeInputs()
     private val remote = FakeRemote(now)
-    private val refresher by lazy { CalendarRefresher(storage, inputs, remote, Clock.fixed(now, ZoneOffset.UTC), scope) }
+    private var retries = listOf(Duration.ofMillis(50), Duration.ofMillis(50), Duration.ofMillis(50))
+    private val refresher by lazy {
+        CalendarRefresher(storage, inputs, remote, Clock.fixed(now, ZoneOffset.UTC), scope, retries)
+    }
 
     @After fun tearDown() = scope.cancel()
 
     private class FakeInputs : CalendarRefreshInputs {
         override val activeProfileId = MutableStateFlow(1)
         override val playbackActive = MutableStateFlow(false)
+        override val appVisible = MutableStateFlow(true)
         override val settings = MutableStateFlow<CalendarSettings?>(CalendarSettings(profileId = 1))
         val followed = ConcurrentHashMap<Int, CalendarFollowedSnapshot>()
+        val reads = AtomicInteger()
         var bells: Set<String> = emptySet()
         var concurrency = 1
+        var signedInToTrakt = false
+        val traktCalendarCalls = AtomicInteger()
 
         override suspend fun settings(profileId: Int) = CalendarSettings(profileId = profileId, bellOn = bells)
-        override suspend fun followed(profileId: Int) = followed[profileId] ?: CalendarFollowedSnapshot()
-        override fun traktSignedIn() = false
-        override suspend fun traktCalendar(today: LocalDate): List<TraktCalendarItem>? = null
+        var followedWith: ((Map<String, CalendarIds>) -> CalendarFollowedSnapshot)? = null
+        val knownIdsSeen: MutableList<Map<String, CalendarIds>> = Collections.synchronizedList(mutableListOf())
+        override suspend fun followed(profileId: Int, knownIds: Map<String, CalendarIds>): CalendarFollowedSnapshot {
+            knownIdsSeen += knownIds
+            val snapshot = followedWith?.invoke(knownIds) ?: followed[profileId] ?: CalendarFollowedSnapshot()
+            reads.incrementAndGet()
+            return snapshot
+        }
+        val lookups: MutableList<String> = Collections.synchronizedList(mutableListOf())
+        var lookup: (String) -> CalendarIds? = { null }
+        override suspend fun lookupIds(type: CalendarTitleType, contentId: String): CalendarIds? {
+            lookups += contentId
+            return lookup(contentId)
+        }
+        override fun traktSignedIn() = signedInToTrakt
+        override suspend fun traktCalendar(today: LocalDate): List<TraktCalendarItem> {
+            traktCalendarCalls.incrementAndGet()
+            return emptyList()
+        }
         override suspend fun refreshConcurrency() = concurrency
         override fun region() = "AU"
+        override fun zone() = ZoneOffset.UTC
+
+        val artCalls: MutableList<String> = Collections.synchronizedList(mutableListOf())
+        var art: (List<String>) -> CalendarArt? = { null }
+        var holdArtCall = 0
+        val artHeld = CompletableDeferred<Unit>()
+        val releaseArt = CompletableDeferred<Unit>()
+        override suspend fun fetchArt(type: String, ids: List<String>): CalendarArt? {
+            artCalls += "$type:${ids.first()}"
+            if (artCalls.size == holdArtCall) {
+                artHeld.complete(Unit)
+                releaseArt.await()
+            }
+            return art(ids)
+        }
 
         fun switchTo(profileId: Int) {
             settings.value = CalendarSettings(profileId = profileId)
@@ -96,6 +136,17 @@ class CalendarRefresherTest {
         }
     )
 
+    private fun show(n: Int, origin: CalendarOrigin) = CalendarTitleCandidate(
+        CalendarIds(imdb = "tt$n", tmdb = n.toLong()), CalendarTitleType.SERIES, origin,
+        lastActivity = now.minus(Duration.ofDays(n.toLong())), name = "Show $n"
+    )
+
+    private val traktNotLoaded = CalendarFollowedSnapshot(
+        candidates = listOf(show(1, CalendarOrigin.LIBRARY)),
+        notReady = mapOf("trakt" to "not loaded yet"),
+        unreadOrigins = setOf(CalendarOrigin.TRAKT_WATCHED, CalendarOrigin.TRAKT_CALENDAR)
+    )
+
     private suspend fun until(message: String, condition: suspend () -> Boolean) {
         try {
             withTimeout(5_000) { while (!condition()) delay(10) }
@@ -109,6 +160,72 @@ class CalendarRefresherTest {
     private suspend fun awaitIdle() = until("refresh to finish") {
         val state = refresher.state.value
         state.loaded && !state.refreshing && state.titles.isNotEmpty() && state.titles.none { it.isDue(now) }
+    }
+
+    @Test fun everyTitleIsAskedOnceAndWhatItFindsIsSaved() = runBlocking {
+        inputs.followed[1] = shows(1, 2, 3).copy(cachedArt = mapOf("tmdb:2" to CalendarArt("continue-watching.jpg")))
+        inputs.art = { ids -> if ("tt1" in ids) CalendarArt("fetched.jpg", "logo.png") else null }
+        refresher.requestRefresh(CalendarRefreshReason.CALENDAR_OPENED)
+        awaitIdle()
+
+        assertEquals(listOf("series:tt1", "series:tt2", "series:tt3"), inputs.artCalls.sorted())
+        val titles = titles()
+        assertEquals("fetched.jpg", titles.getValue(1).backdrop)
+        assertEquals("logo.png", titles.getValue(1).logo)
+        assertEquals("continue-watching.jpg", titles.getValue(2).backdrop)
+        assertEquals(null, titles.getValue(3).backdrop)
+        assertEquals(now.toEpochMilli(), titles.getValue(3).backdropCheckedAtMs)
+        val saved = storage.load(1).titles.associateBy { it.ids.tmdb!!.toInt() }
+        assertEquals("fetched.jpg", saved.getValue(1).backdrop)
+        assertEquals("continue-watching.jpg", saved.getValue(2).backdrop)
+
+        refresher.requestRefresh(CalendarRefreshReason.CALENDAR_OPENED)
+        until("the second refresh") { inputs.reads.get() >= 2 && !refresher.state.value.refreshing }
+        assertEquals(3, inputs.artCalls.size)
+        assertEquals("fetched.jpg", titles().getValue(1).backdrop)
+    }
+
+    @Test fun newBackdropsArePublishedTogetherAtTheEndOfThePass() = runBlocking {
+        inputs.followed[1] = shows(1, 2, 3)
+        inputs.art = { CalendarArt("fetched.jpg") }
+        inputs.holdArtCall = 3
+        refresher.requestRefresh(CalendarRefreshReason.CALENDAR_OPENED)
+        withTimeout(5_000) { inputs.artHeld.await() }
+        delay(100)
+        assertTrue(refresher.state.value.titles.isNotEmpty())
+        assertTrue(refresher.state.value.titles.none { it.backdrop != null })
+
+        inputs.releaseArt.complete(Unit)
+        awaitIdle()
+        until("the backdrops") { titles().values.all { it.backdrop == "fetched.jpg" } }
+        assertEquals(3, inputs.artCalls.size)
+    }
+
+    @Test fun aSavedTitleThatIsNotDueStillGetsItsBackdropOnceNothingPlays() = runBlocking {
+        val fresh = CalendarTitleRecord(
+            key = "series:imdb:tt1", type = CalendarTitleType.SERIES, ids = CalendarIds(imdb = "tt1", tmdb = 1),
+            name = "Show 1", contentId = "tt1", origins = setOf(CalendarOrigin.LIBRARY),
+            sources = mapOf(
+                CalendarSource.TVMAZE to listOf(
+                    CalendarEntry(season = 1, episode = 1, airInstantMs = now.plus(Duration.ofDays(2)).toEpochMilli())
+                )
+            ),
+            fetchedAtMs = now.toEpochMilli(),
+            nextRefreshAtMs = now.plus(Duration.ofHours(6)).toEpochMilli()
+        )
+        storage.save(1, CalendarSnapshot(titles = listOf(fresh)), storage.generation(), force = true)
+        inputs.followed[1] = shows(1)
+        inputs.art = { CalendarArt("fetched.jpg") }
+        inputs.playbackActive.value = true
+        refresher.requestRefresh(CalendarRefreshReason.HOME_SETTLED)
+        until("the refresh to start") { inputs.reads.get() >= 1 }
+        delay(200)
+        assertTrue(inputs.artCalls.isEmpty())
+
+        inputs.playbackActive.value = false
+        until("the backdrop") { titles()[1]?.backdrop == "fetched.jpg" }
+        assertTrue(remote.calls.isEmpty())
+        assertEquals(listOf("series:tt1"), inputs.artCalls.toList())
     }
 
     @Test fun oneTitleThatFailsWithAnyErrorDoesNotStopTheOthersAndBacksOff() = runBlocking {
@@ -260,9 +377,174 @@ class CalendarRefresherTest {
         assertFalse(refresher.state.value.watched!!.isWatched(CalendarIds(imdb = "tt1"), 1, 1))
     }
 
+    @Test fun watchedEpisodesWaitForPlaybackToStop() = runBlocking {
+        refresher.start()
+        until("cache to load") { refresher.state.value.loaded }
+        inputs.followed[1] = CalendarFollowedSnapshot(watched = CalendarWatchedIndex.Builder().add("tt1", 1, 1).build())
+        inputs.playbackActive.value = true
+        val reload = launch(Dispatchers.Default) { refresher.reloadWatched() }
+        delay(200)
+        assertEquals(null, refresher.state.value.watched)
+        inputs.playbackActive.value = false
+        reload.join()
+        assertTrue(refresher.state.value.watched!!.isWatched(CalendarIds(imdb = "tt1"), 1, 1))
+    }
+
     @Test fun dueRemindersPublishesTheWatchedIndexItRead() = runBlocking {
         inputs.followed[1] = CalendarFollowedSnapshot(watched = CalendarWatchedIndex.Builder().add("tt1", 1, 1).build())
         refresher.dueReminders()
         assertTrue(refresher.state.value.watched != null)
+    }
+
+    @Test fun aStartUpRefreshWithASourceNotReadyKeepsItsTitlesAndRunsAgainOnce() = runBlocking {
+        retries = listOf(Duration.ofMillis(50))
+        inputs.followed[1] = CalendarFollowedSnapshot(candidates = listOf(show(1, CalendarOrigin.LIBRARY), show(5, CalendarOrigin.TRAKT_WATCHED)))
+        refresher.requestRefresh(CalendarRefreshReason.CALENDAR_OPENED)
+        awaitIdle()
+        assertEquals(setOf(1, 5), titles().keys)
+
+        inputs.followed[1] = traktNotLoaded
+        inputs.playbackActive.value = true
+        refresher.requestRefresh(CalendarRefreshReason.HOME_SETTLED)
+        until("the incomplete refresh to finish") { inputs.reads.get() == 2 && !refresher.state.value.refreshing }
+        delay(200)
+        assertEquals(2, inputs.reads.get())
+        assertEquals(setOf(1, 5), titles().keys)
+        assertEquals(setOf(1L, 5L), storage.load(1).titles.map { it.ids.tmdb }.toSet())
+
+        inputs.followed[1] = CalendarFollowedSnapshot(
+            candidates = listOf(show(1, CalendarOrigin.LIBRARY), show(5, CalendarOrigin.TRAKT_WATCHED), show(6, CalendarOrigin.TRAKT_WATCHED))
+        )
+        remote.calls.clear()
+        inputs.playbackActive.value = false
+        until("the refresh to run again") { titles().keys == setOf(1, 5, 6) }
+        awaitIdle()
+        assertEquals(listOf("show:6"), remote.calls.toList())
+        delay(300)
+        assertEquals(3, inputs.reads.get())
+    }
+
+    @Test fun aSourceThatNeverBecomesReadyIsAskedOnlyAFewTimes() = runBlocking {
+        inputs.followed[1] = traktNotLoaded
+        refresher.requestRefresh(CalendarRefreshReason.HOME_SETTLED)
+        until("every retry to run") { inputs.reads.get() >= 4 }
+        delay(400)
+        assertEquals(4, inputs.reads.get())
+
+        refresher.requestRefresh(CalendarRefreshReason.CALENDAR_OPENED)
+        until("the opened refresh to run") { inputs.reads.get() == 5 }
+        delay(400)
+        assertEquals(5, inputs.reads.get())
+
+        inputs.followed[1] = shows(1)
+        refresher.requestRefresh(CalendarRefreshReason.CALENDAR_OPENED)
+        until("a complete refresh") { inputs.reads.get() == 6 && !refresher.state.value.refreshing }
+        inputs.followed[1] = traktNotLoaded
+        refresher.requestRefresh(CalendarRefreshReason.CALENDAR_OPENED)
+        until("retries to start again after a complete refresh") { inputs.reads.get() == 8 }
+    }
+
+    @Test fun opensWhileARefreshRunsAreKeptAndRunOnceAfterIt() = runBlocking {
+        inputs.followed[1] = shows(1)
+        remote.gates[1] = CompletableDeferred()
+        refresher.requestRefresh(CalendarRefreshReason.HOME_SETTLED)
+        remote.awaitStarted(1)
+
+        inputs.followed[1] = shows(1, 2)
+        repeat(3) { refresher.requestRefresh(CalendarRefreshReason.CALENDAR_OPENED) }
+        assertEquals(1, inputs.reads.get())
+        remote.gates.getValue(1).complete(Unit)
+
+        until("the kept request to add the new show") { titles().keys == setOf(1, 2) }
+        awaitIdle()
+        delay(200)
+        assertEquals(2, inputs.reads.get())
+        assertEquals(listOf("show:1", "show:2"), remote.calls.toList())
+    }
+
+    @Test fun theTraktCalendarWaitsForTraktsWatchedShowsAndThenKeepsItsSixHours() = runBlocking {
+        retries = listOf(Duration.ofMillis(300))
+        inputs.signedInToTrakt = true
+        inputs.followed[1] = traktNotLoaded.copy(traktWatchedLoaded = false)
+        refresher.requestRefresh(CalendarRefreshReason.HOME_SETTLED)
+        until("the first refresh") { inputs.reads.get() == 1 && !refresher.state.value.refreshing }
+        assertEquals(0, inputs.traktCalendarCalls.get())
+
+        inputs.followed[1] = CalendarFollowedSnapshot(candidates = listOf(show(1, CalendarOrigin.LIBRARY)))
+        until("the retry to ask the Trakt calendar") { inputs.traktCalendarCalls.get() == 1 }
+        until("the retry to finish") { inputs.reads.get() == 2 && !refresher.state.value.refreshing }
+
+        refresher.requestRefresh(CalendarRefreshReason.CALENDAR_OPENED)
+        until("the opened refresh") { inputs.reads.get() == 3 && !refresher.state.value.refreshing }
+        assertEquals(1, inputs.traktCalendarCalls.get())
+    }
+
+    @Test fun aProfileSwitchDropsAPendingRetry() = runBlocking {
+        retries = listOf(Duration.ofMillis(300))
+        inputs.followed[1] = traktNotLoaded
+        refresher.requestRefresh(CalendarRefreshReason.HOME_SETTLED)
+        until("the incomplete refresh") { inputs.reads.get() == 1 && !refresher.state.value.refreshing }
+        inputs.switchTo(2)
+        until("profile 2 to be shown") { refresher.state.value.profileId == 2 }
+        delay(700)
+        assertEquals(1, inputs.reads.get())
+    }
+
+    @Test fun aRetryWaitsUntilTheAppIsBackOnScreen() = runBlocking {
+        inputs.followed[1] = traktNotLoaded
+        inputs.appVisible.value = false
+        refresher.requestRefresh(CalendarRefreshReason.HOME_SETTLED)
+        until("the incomplete refresh") { inputs.reads.get() == 1 && !refresher.state.value.refreshing }
+        delay(300)
+        assertEquals(1, inputs.reads.get())
+        inputs.appVisible.value = true
+        until("the retry after coming back") { inputs.reads.get() == 2 }
+    }
+
+    @Test fun aShowGoneFromASourceReadInFullLeavesTheCalendar() = runBlocking {
+        inputs.followed[1] = CalendarFollowedSnapshot(candidates = listOf(show(1, CalendarOrigin.LIBRARY), show(5, CalendarOrigin.TRAKT_WATCHED)))
+        refresher.requestRefresh(CalendarRefreshReason.CALENDAR_OPENED)
+        awaitIdle()
+        inputs.followed[1] = CalendarFollowedSnapshot(candidates = listOf(show(1, CalendarOrigin.LIBRARY)))
+        refresher.requestRefresh(CalendarRefreshReason.CALENDAR_OPENED)
+        until("the show to leave") { titles().keys == setOf(1) }
+        assertEquals(listOf(1L), storage.load(1).titles.map { it.ids.tmdb })
+    }
+
+    @Test fun aKitsuShowIsLookedUpOnceAndItsIdsAreKeptForTheNextStart() = runBlocking {
+        val ids = CalendarIds(imdb = "tt7", tmdb = 7)
+        inputs.followedWith = { known ->
+            val found = known["kitsu:7"]
+            if (found == null) {
+                CalendarFollowedSnapshot(unresolved = listOf(CalendarTitleType.SERIES to "kitsu:7"))
+            } else {
+                CalendarFollowedSnapshot(
+                    candidates = listOf(CalendarTitleCandidate(found, CalendarTitleType.SERIES, CalendarOrigin.LIBRARY, contentId = "kitsu:7")),
+                    resolvedIds = mapOf("kitsu:7" to found)
+                )
+            }
+        }
+        inputs.lookup = { if (it == "kitsu:7") ids else null }
+        refresher.requestRefresh(CalendarRefreshReason.CALENDAR_OPENED)
+        until("the anime to show") { titles().keys == setOf(7) }
+        awaitIdle()
+        assertEquals(listOf("kitsu:7"), inputs.lookups.toList())
+        assertEquals(ids, storage.load(1).resolvedIds["kitsu:7"]?.ids)
+
+        inputs.knownIdsSeen.clear()
+        refresher.requestRefresh(CalendarRefreshReason.CALENDAR_OPENED)
+        until("the second refresh") { inputs.knownIdsSeen.isNotEmpty() && !refresher.state.value.refreshing }
+        assertEquals(ids, inputs.knownIdsSeen.first()["kitsu:7"])
+        assertEquals(1, inputs.lookups.size)
+    }
+
+    @Test fun aKitsuShowWithNoIdsInItsDetailsIsNotAskedAgainEveryRefresh() = runBlocking {
+        inputs.followedWith = { CalendarFollowedSnapshot(unresolved = listOf(CalendarTitleType.SERIES to "kitsu:8")) }
+        inputs.lookup = { CalendarIds() }
+        refresher.requestRefresh(CalendarRefreshReason.CALENDAR_OPENED)
+        until("the first refresh") { inputs.reads.get() == 1 && !refresher.state.value.refreshing }
+        refresher.requestRefresh(CalendarRefreshReason.CALENDAR_OPENED)
+        until("the second refresh") { inputs.reads.get() == 2 && !refresher.state.value.refreshing }
+        assertEquals(listOf("kitsu:8"), inputs.lookups.toList())
     }
 }

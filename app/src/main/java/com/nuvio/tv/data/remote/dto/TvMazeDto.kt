@@ -8,6 +8,8 @@ data class TvMazeShowDto(
     @Json(name = "id") val id: Int,
     @Json(name = "name") val name: String? = null,
     @Json(name = "status") val status: String? = null,
+    @Json(name = "type") val type: String? = null,
+    @Json(name = "language") val language: String? = null,
     @Json(name = "network") val network: TvMazeNetworkDto? = null,
     @Json(name = "webChannel") val webChannel: TvMazeNetworkDto? = null,
     @Json(name = "externals") val externals: TvMazeExternalsDto? = null,
@@ -24,7 +26,13 @@ data class TvMazeImageDto(
 @JsonClass(generateAdapter = true)
 data class TvMazeNetworkDto(
     @Json(name = "id") val id: Int? = null,
-    @Json(name = "name") val name: String? = null
+    @Json(name = "name") val name: String? = null,
+    @Json(name = "country") val country: TvMazeCountryDto? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class TvMazeCountryDto(
+    @Json(name = "timezone") val timezone: String? = null
 )
 
 @JsonClass(generateAdapter = true)

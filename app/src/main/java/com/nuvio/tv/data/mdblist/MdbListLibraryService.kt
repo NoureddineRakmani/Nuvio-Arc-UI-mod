@@ -1,5 +1,6 @@
 package com.nuvio.tv.data.mdblist
 
+import android.util.Log
 import com.nuvio.tv.core.tracking.TrackingListManager
 import com.nuvio.tv.core.tracking.TrackingLibrarySorter
 import com.nuvio.tv.core.tracking.TrackingRefreshGate
@@ -8,11 +9,14 @@ import com.nuvio.tv.domain.model.LibraryEntryInput
 import com.nuvio.tv.domain.model.ListMembershipChanges
 import com.nuvio.tv.domain.model.ListMembershipSnapshot
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
@@ -24,7 +28,8 @@ class MdbListLibraryService(
     auth: MdbListAuthStore,
     activeProfileId: StateFlow<Int>,
     private val coroutineScope: CoroutineScope,
-    private val now: () -> Long = System::currentTimeMillis
+    private val now: () -> Long = System::currentTimeMillis,
+    projectionDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) {
     private val writer = MdbListLibraryWriter(api, sync, now)
     val listManager: TrackingListManager = writer
@@ -37,7 +42,16 @@ class MdbListLibraryService(
         }
     }.distinctUntilChanged()
     private val snapshots = allSnapshots.onEach { refreshAsync() }
-    private val projection = snapshots.map { MdbListLibraryProjection(it?.visible() ?: MdbListLibrarySnapshot()) }
+    private val projectionLock = Any()
+    @Volatile
+    private var cachedProjection: CachedProjection? = null
+
+    // Every membership observer (each detail screen observes two) and the library items share one
+    // projection per snapshot and pending writes, built off the main thread: it walks every item of
+    // every visible list.
+    private val projection = combine(snapshots, writer.pendingWrites) { library, _ ->
+        projectionOf(library, writer.pendingWrites(runCatching { sync.currentScope() }.getOrNull()))
+    }.flowOn(projectionDispatcher)
 
     /** Every list that can be hidden, with whether it is shown in the library, for MDBList settings. */
     val listOptions = allSnapshots.map { it?.listOptions().orEmpty() }.distinctUntilChanged()
@@ -50,23 +64,60 @@ class MdbListLibraryService(
 
     fun observeMembership(id: String, type: String) = projection.map { it.membership(id, type) }.distinctUntilChanged()
 
+    private fun projectionOf(
+        library: MdbListLibrarySnapshot?,
+        writes: List<MdbListMembershipWrite>
+    ): MdbListLibraryProjection {
+        if (library == null) {
+            cachedProjection = null
+            return MdbListLibraryProjection(MdbListLibrarySnapshot().withWrites(writes).visible())
+        }
+        cachedProjection?.takeIf { it.library === library && it.writes == writes }?.let { return it.projection }
+        return synchronized(projectionLock) {
+            cachedProjection?.takeIf { it.library === library && it.writes == writes }?.projection
+                ?: MdbListLibraryProjection(library.withWrites(writes).visible())
+                    .also { cachedProjection = CachedProjection(library, writes, it) }
+        }
+    }
+
     suspend fun getMembershipSnapshot(input: LibraryEntryInput): ListMembershipSnapshot {
         val scope = sync.currentScope()
         refresh(TrackingRefreshIntent.AUTOMATIC)
         if (sync.currentScope() != scope) throw CancellationException("MDBList account changed")
-        val library = sync.currentSnapshot()?.library ?: throw loadState.value.error ?: MdbListDecodingException()
+        val library = writer.currentLibrary() ?: throw loadState.value.error ?: MdbListDecodingException()
+        return library.membership(input)
+    }
+
+    /**
+     * Membership for the Add to library button: the cached library as it is shown, so the press acts
+     * at once. Without a cached library only the watchlist is read.
+     */
+    suspend fun getDefaultMembershipSnapshot(input: LibraryEntryInput): ListMembershipSnapshot {
+        writer.currentLibrary()?.let { return it.membership(input) }
+        val scope = sync.currentScope()
+        val watchlist = MdbListLibraryRemote(api, scope).items(MDBLIST_WATCHLIST_KEY)
+        if (sync.currentScope() != scope) throw CancellationException("MDBList account changed")
+        return MdbListLibrarySnapshot(itemsByList = mapOf(MDBLIST_WATCHLIST_KEY to watchlist))
+            .withWrites(writer.pendingWrites(scope))
+            .membership(input)
+    }
+
+    /** Writes first; the cached library is updated and refreshed in the background afterwards. */
+    suspend fun applyMembershipChanges(input: LibraryEntryInput, changes: ListMembershipChanges) {
+        val scope = sync.currentScope()
+        writer.applyMembershipChanges(scope, input, changes, coroutineScope) {
+            refresh(TrackingRefreshIntent.AUTOMATIC)
+            writer.commitPending(scope)
+        }
+    }
+
+    private fun MdbListLibrarySnapshot.membership(input: LibraryEntryInput): ListMembershipSnapshot {
         val target = runCatching { input.mdbListLibraryItem() }.getOrNull()
-        return ListMembershipSnapshot(library.visibleTabs().associate { tab ->
-            tab.key to library.itemsByList[tab.key].orEmpty().any { item ->
+        return ListMembershipSnapshot(visibleTabs().associate { tab ->
+            tab.key to itemsByList[tab.key].orEmpty().any { item ->
                 target?.matches(item) == true || item.type == mdbListLibraryType(input.itemType) && input.itemId in item.media.ids.aliases()
             }
         })
-    }
-
-    suspend fun applyMembershipChanges(input: LibraryEntryInput, changes: ListMembershipChanges) {
-        val scope = sync.currentScope()
-        refresh(TrackingRefreshIntent.AUTOMATIC)
-        writer.applyMembershipChanges(scope, input, changes)
     }
 
     suspend fun setListVisible(key: String, visible: Boolean) {
@@ -114,6 +165,10 @@ class MdbListLibraryService(
                 loadState.value = LibraryLoadState(scope)
                 throw error
             } catch (error: Exception) {
+                val cached = sync.currentSnapshot()?.library
+                Log.w(TAG, "Library refresh failed (cached lists ${cached?.lists?.size ?: 0}, dynamic " +
+                    "${cached?.dynamicLists?.size ?: 0}, liked ${cached?.likedLists?.size ?: 0}, external " +
+                    "${cached?.externalLists?.size ?: 0}, hidden ${cached?.hiddenListKeys?.size ?: 0})", error)
                 loadState.value = LibraryLoadState(scope, error = error, attemptedAt = now())
             }
         }
@@ -134,6 +189,16 @@ class MdbListLibraryService(
         val library = sync.currentSnapshot()?.library ?: return true
         return library.invalidated || library.checkedAtEpochMs?.let { time - it !in 0 until MdbListSyncRepository.AUTOMATIC_INTERVAL_MS } != false
     }
+
+    private companion object {
+        const val TAG = "MdbListLibrary"
+    }
+
+    private class CachedProjection(
+        val library: MdbListLibrarySnapshot,
+        val writes: List<MdbListMembershipWrite>,
+        val projection: MdbListLibraryProjection
+    )
 
     private data class LibraryLoadState(
         val scope: MdbListAuthScope? = null,

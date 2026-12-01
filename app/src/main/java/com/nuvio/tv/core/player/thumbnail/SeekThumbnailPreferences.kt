@@ -1,5 +1,6 @@
 package com.nuvio.tv.core.player.thumbnail
 
+import androidx.datastore.core.DataStore
 import android.app.ActivityManager
 import android.content.Context
 import androidx.annotation.StringRes
@@ -22,13 +23,15 @@ import java.io.IOException
 private val Context.seekThumbnailDataStore by preferencesDataStore(
     name = "seek_thumbnails",
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
-    produceMigrations = { listOf(SeekThumbnailPreferences.copyDefaultMigration) }
+    produceMigrations = {
+        listOf(SeekThumbnailPreferences.beforePlayRemoval)
+    }
 )
 
 /** When 4K thumbnails are made is not a user choice; the engine decides per device and free memory. */
 enum class SeekThumbMode(@StringRes val label: Int, @StringRes val description: Int) {
     OFF(R.string.seek_thumbnails_mode_off, R.string.seek_thumbnails_mode_off_desc),
-    /** Every resolution up to 1080p. */
+    /** No longer offered; a stored value reads as [ALL]. */
     HD(R.string.seek_thumbnails_mode_hd, R.string.seek_thumbnails_mode_hd_desc),
     ALL(R.string.seek_thumbnails_mode_all, R.string.seek_thumbnails_mode_all_desc),
 }
@@ -47,10 +50,10 @@ object SeekThumbnailPreferences {
     private val legacyFourKKey = stringPreferencesKey("seek_thumbnails_4k_mode")
 
     /**
-     * Thumbnails start on only on boxes with 4 GB of RAM or more. Android reports less than the nominal size, 4 GB boxes
-     * well above this, 3 GB boxes below 3 GiB.
+     * Thumbnails start on only on boxes with 3 GB of RAM or more. Android reports less than the nominal size, 3 GB boxes
+     * from about 2.7 GiB, 2 GB boxes below 2 GiB.
      */
-    internal const val DEFAULT_ON_MIN_TOTAL_MB = 3_300L
+    internal const val DEFAULT_ON_MIN_TOTAL_MB = 2_600L
 
     /** The mode of an install that never chose one. [totalMemBytes] <= 0: not known. */
     internal fun defaultMode(totalMemBytes: Long): SeekThumbMode =
@@ -70,11 +73,16 @@ object SeekThumbnailPreferences {
 
     /** A stored choice (or an older key's) always wins; only an install without one gets [default]. */
     internal fun modeOf(prefs: Preferences, default: SeekThumbMode = SeekThumbMode.ALL): SeekThumbMode {
-        prefs[modeKey]?.let { v -> return SeekThumbMode.entries.firstOrNull { it.name == v } ?: SeekThumbMode.OFF }
+        prefs[modeKey]?.let { v ->
+            return when (SeekThumbMode.entries.firstOrNull { it.name == v }) {
+                null, SeekThumbMode.OFF -> SeekThumbMode.OFF
+                else -> SeekThumbMode.ALL
+            }
+        }
         return when (prefs[legacyEnabledKey]) {
             null -> default
             false -> SeekThumbMode.OFF
-            else -> if (prefs[legacyFourKKey] == "OFF") SeekThumbMode.HD else SeekThumbMode.ALL
+            else -> SeekThumbMode.ALL
         }
     }
 
@@ -110,33 +118,29 @@ object SeekThumbnailPreferences {
         context.applicationContext.seekThumbnailDataStore.edit { prefs -> prefs[prepareKey] = mode.name }
     }
 
-    private val copyKey = booleanPreferencesKey("seek_thumbnails_from_copy")
+    private val hardwareKey = booleanPreferencesKey("seek_thumbnails_hardware")
 
-    /**
-     * Stores the copy choice once: off for a store with no thumbnail choice yet, on for one that has
-     * a choice (the old default). After that the key is always present.
-     */
-    internal val copyDefaultMigration = object : DataMigration<Preferences> {
-        override suspend fun shouldMigrate(currentData: Preferences): Boolean = copyKey !in currentData
+    /** Thumbnails from the box's hardware decoder where it can make them; on until switched off. */
+    internal fun hardwareFlow(data: Flow<Preferences>): Flow<Boolean> = data.readOr(true) { it[hardwareKey] ?: true }
 
-        override suspend fun migrate(currentData: Preferences): Preferences {
-            if (copyKey in currentData) return currentData
-            val chosen = modeKey in currentData || legacyEnabledKey in currentData
-            return currentData.toMutablePreferences().apply { this[copyKey] = chosen }.toPreferences()
-        }
+    fun hardwareFlow(context: Context): Flow<Boolean> = hardwareFlow(context.applicationContext.seekThumbnailDataStore.data)
 
-        override suspend fun cleanUp() = Unit
+    suspend fun hardwareEnabled(context: Context): Boolean = hardwareFlow(context).first()
+
+    suspend fun setHardware(context: Context, on: Boolean) {
+        context.applicationContext.seekThumbnailDataStore.edit { prefs -> prefs[hardwareKey] = on }
     }
 
-    /** 4K thumbnails from a smaller copy of the same title; off until switched on. */
-    internal fun copyFlow(data: Flow<Preferences>): Flow<Boolean> = data.readOr(false) { it[copyKey] ?: false }
+    private val beforePlayKey = stringPreferencesKey("seek_thumbnails_before_play")
 
-    fun copyFlow(context: Context): Flow<Boolean> = copyFlow(context.applicationContext.seekThumbnailDataStore.data)
+    /** The Full / Faster / Fastest choice is gone (everyone gets what Faster did), so a stored one is dropped. */
+    internal val beforePlayRemoval = object : DataMigration<Preferences> {
+        override suspend fun shouldMigrate(currentData: Preferences): Boolean = beforePlayKey in currentData
 
-    suspend fun copyEnabled(context: Context): Boolean = copyFlow(context).first()
+        override suspend fun migrate(currentData: Preferences): Preferences =
+            currentData.toMutablePreferences().apply { remove(beforePlayKey) }.toPreferences()
 
-    suspend fun setCopy(context: Context, on: Boolean) {
-        context.applicationContext.seekThumbnailDataStore.edit { prefs -> prefs[copyKey] = on }
+        override suspend fun cleanUp() = Unit
     }
 
     suspend fun setMode(context: Context, mode: SeekThumbMode) {
@@ -147,3 +151,5 @@ object SeekThumbnailPreferences {
         }
     }
 }
+
+internal fun Context.backupSeekThumbnailStore(): DataStore<Preferences> = seekThumbnailDataStore

@@ -4,6 +4,7 @@ import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection
 import androidx.media3.exoplayer.upstream.Allocator
 import androidx.media3.exoplayer.upstream.DefaultAllocator
@@ -32,7 +33,8 @@ class BitrateAwareLoadControl(
     retainBackBufferFromKeyframe: Boolean,
     /** Memory ceiling in bytes. */
     budgetBytes: Long,
-    allocator: DefaultAllocator = DefaultAllocator(/* trimOnReset= */ true, C.DEFAULT_BUFFER_SEGMENT_SIZE, 64)
+    allocator: DefaultAllocator = DefaultAllocator(/* trimOnReset= */ false, C.DEFAULT_BUFFER_SEGMENT_SIZE, 64),
+    topUpPieceBytes: Long = BufferTopUp.DEFAULT_PIECE_BYTES
 ) : DefaultLoadControl(
     allocator,
     minBufferMs,
@@ -43,9 +45,29 @@ class BitrateAwareLoadControl(
     prioritizeTimeOverSizeThresholds,
     backBufferDurationMs,
     retainBackBufferFromKeyframe
-), PlaybackBufferReserve, BufferBudgetControl {
+), PlaybackBufferReserve, BufferBudgetControl, StartCushionControl {
 
     override val bufferAllocator: DefaultAllocator = allocator
+
+    override val stopTrim: AllocatorStopTrim = AllocatorStopTrim(allocator)
+
+    override fun onStopped(playerId: PlayerId) {
+        super.onStopped(playerId)
+        stopTrim.onPlayerGone()
+    }
+
+    override fun onReleased(playerId: PlayerId) {
+        super.onReleased(playerId)
+        stopTrim.onPlayerGone()
+    }
+
+    override val startCushion: StartCushion = StartCushion(bufferForPlaybackMs, maxBufferMs)
+
+    override val maxBufferMs: Int = maxBufferMs
+
+    override val topUp: BufferTopUp = BufferTopUp(maxBufferMs, minBufferMs, topUpPieceBytes)
+
+    @Volatile override var backBufferBytes: Long = 0L
 
     // Effective byte budget when >= 0, else the constructed budget. Re-read on track
     // (re)selection, so this can change mid-playback.
@@ -71,11 +93,19 @@ class BitrateAwareLoadControl(
     @Volatile
     private var pressureCapBytes: Long = -1L
 
+    @Volatile
+    private var growthBytes: Long = 0L
+
     override val uncappedBudgetBytes: Long
-        get() = if (budgetBytesOverride >= 0L) budgetBytesOverride else budgetBytes
+        get() = ((if (budgetBytesOverride >= 0L) budgetBytesOverride else budgetBytes) + growthBytes)
+            .coerceAtMost(MAX_BUDGET_BYTES)
 
     override fun setPressureCapBytes(bytes: Long) {
         pressureCapBytes = if (bytes < 0L) -1L else bytes
+    }
+
+    override fun setGrowthBytes(bytes: Long) {
+        growthBytes = bytes.coerceAtLeast(0L)
     }
 
     override fun allocatorTargetBytes(): Int =
@@ -101,6 +131,7 @@ class BitrateAwareLoadControl(
     override fun giveBack(): Long = reserveCore.giveBack()
     override fun release() = reserveCore.release()
     override fun yieldLoading(on: Boolean) = reserveCore.yieldLoading(on)
+    override val yieldHolding: Boolean get() = reserveCore.yieldHolding
 
     // Time before size lets the buffer pass the budget until minBufferMs is met. Once enough is
     // buffered to start playback, it stops a quarter over the budget instead.
@@ -116,10 +147,17 @@ class BitrateAwareLoadControl(
 
     override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean =
         if (reserveCore.holdsLoading(parameters) || overCeiling(parameters)) false
-        else super.shouldContinueLoading(parameters)
+        else super.shouldContinueLoading(parameters) || topUp.wantsLoading(
+            parameters.bufferedDurationUs, bufferAllocator.totalBytesAllocated.toLong(), allocatorTargetBytes().toLong()
+        )
 
-    override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean =
-        super.shouldStartPlayback(parameters) || overCeiling(parameters)
+    override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean = startCushion.shouldStart(
+        base = super.shouldStartPlayback(parameters) || overCeiling(parameters),
+        rebuffering = parameters.rebuffering,
+        bufferedDurationUs = parameters.bufferedDurationUs,
+        allocatedBytes = bufferAllocator.totalBytesAllocated.toLong(),
+        targetBytes = allocatorTargetBytes().toLong(),
+    )
 
     companion object {
         // The allocator counts its bytes in an int, which wraps at 2 GiB and then reads as "not full".

@@ -35,9 +35,17 @@ private val CALENDAR_READY: Pattern = Pattern.compile("Just aired|Today|Tomorrow
 private val CALENDAR_EMPTY: Pattern = Pattern.compile("Nothing followed yet|All quiet")
 private const val SORT_SOURCE_ORDER = "Source order"
 private const val SORT_BEST_FIRST = "Best quality first"
+private val PLAYER_CONTROLS: Pattern = Pattern.compile("Play|Pause")
 private val THUMBNAIL_PREPARE: Pattern = Pattern.compile("Generating thumbnails|Thumbnails ready")
 
-private val keepRule: (String) -> Boolean = { it.contains("Lcom/nuvio/tv/") || it.contains("Landroidx/media3/") }
+// The libraries every cold start runs through are kept too. Most of them (OkHttp, Moshi, Retrofit) ship
+// no profile of their own, so without these rules the Home loads through JIT-only code for its first seconds.
+// Keep in step with the baselineProfile filter in app/build.gradle.kts.
+private val KEPT_PACKAGES = listOf(
+    "Lcom/nuvio/tv/", "Landroidx/", "Lkotlin/", "Lkotlinx/coroutines/", "Lokhttp3/", "Lokio/",
+    "Lretrofit2/", "Lcom/squareup/moshi/", "Lcoil3/", "Ldagger/"
+)
+private val keepRule: (String) -> Boolean = { rule -> KEPT_PACKAGES.any { rule.contains(it) } }
 
 @RunWith(AndroidJUnit4::class)
 class BaselineProfileGenerator {
@@ -50,6 +58,7 @@ class BaselineProfileGenerator {
         .also { require(it in ALLOWED_PACKAGES) }
     private val clipId = arguments.getString("nuvioClipId", "am9dv:fmt-av1-10bit")
     private val clipStream = arguments.getString("nuvioClipStream", "AM9 local")
+    private val clipWatchMs = arguments.getString("nuvioClipWatchMs", "45000").toLong()
     private val calendarSeries = arguments.getString("nuvioCalendarSeries", "tt0096697")
 
     private fun collect(iterations: Int, startup: Boolean = false, block: MacrobenchmarkScope.() -> Unit) {
@@ -97,7 +106,7 @@ class BaselineProfileGenerator {
     @Test
     fun generatePlayer() {
         ensureInterface(targetPackage, STYLE_V2)
-        collect(iterations = 3) { playClip(targetPackage, clipId, clipStream) }
+        collect(iterations = 3) { playClip(targetPackage, clipId, clipStream, clipWatchMs) }
     }
 
     // A followed series gives the Calendar rows and a month; it is added before collection.
@@ -381,6 +390,22 @@ private fun MacrobenchmarkScope.visitSettings(targetPackage: String) {
             device.settle(500)
         }
         repeat(4) { device.profileKey(targetPackage, KeyEvent.KEYCODE_DPAD_DOWN); device.settle(300) }
+        if (device.moveFocusTo(targetPackage, "Atmosphere", KeyEvent.KEYCODE_DPAD_DOWN, 24)) {
+            device.settle(1_500)
+            repeat(3) { device.profileKey(targetPackage, KeyEvent.KEYCODE_DPAD_DOWN); device.settle(400) }
+        }
+        device.backToSettingsRail(targetPackage)
+    }
+    if (device.railTo(targetPackage, "Integrations")) {
+        device.profileKey(targetPackage, KeyEvent.KEYCODE_DPAD_RIGHT)
+        device.settle(400)
+        if (device.moveFocusTo(targetPackage, "Usenet", KeyEvent.KEYCODE_DPAD_DOWN, 4)) {
+            device.profileKey(targetPackage, KeyEvent.KEYCODE_DPAD_CENTER)
+            device.settle(1_500)
+            repeat(5) { device.profileKey(targetPackage, KeyEvent.KEYCODE_DPAD_DOWN); device.settle(400) }
+            device.profileKey(targetPackage, KeyEvent.KEYCODE_BACK)
+            device.settle(800)
+        }
         device.backToSettingsRail(targetPackage)
     }
     if (device.railTo(targetPackage, "Profiles")) {
@@ -412,7 +437,6 @@ private fun MacrobenchmarkScope.visitProfilePicker(targetPackage: String) {
 }
 
 private fun MacrobenchmarkScope.openSourceList(targetPackage: String, clipId: String) {
-    pressHome()
     startActivityAndWait(Intent(Intent.ACTION_MAIN).apply {
         setClassName(targetPackage, "com.nuvio.tv.MainActivity")
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -426,7 +450,7 @@ private fun MacrobenchmarkScope.openSourceList(targetPackage: String, clipId: St
     device.waitIntroGone()
 }
 
-private fun MacrobenchmarkScope.playClip(targetPackage: String, clipId: String, streamLabel: String) {
+private fun MacrobenchmarkScope.playClip(targetPackage: String, clipId: String, streamLabel: String, watchMs: Long) {
     openSourceList(targetPackage, clipId)
     if (device.waitFor(By.text(streamLabel), 20_000) != true) {
         saveFailure("streams")
@@ -436,17 +460,18 @@ private fun MacrobenchmarkScope.playClip(targetPackage: String, clipId: String, 
     device.profileKey(targetPackage, KeyEvent.KEYCODE_DPAD_CENTER)
     // Loading screen, first frames and the hidden controls; pausing then brings the control row up.
     device.waitGone(By.text(streamLabel), 10_000)
-    Thread.sleep(8_000)
     // With "Generate thumbnails before play" on, the generating screen holds playback; Back starts it.
-    if (device.freshHas(By.text(THUMBNAIL_PREPARE))) {
-        device.settle(3_000)
-        device.profileKey(targetPackage, KeyEvent.KEYCODE_BACK)
-        Thread.sleep(6_000)
+    if (device.waitFor(By.text(THUMBNAIL_PREPARE), 12_000) == true) {
+        device.settle(5_000)
+        if (device.freshHas(By.text(THUMBNAIL_PREPARE))) device.profileKey(targetPackage, KeyEvent.KEYCODE_BACK)
     }
+    // About a minute of plain playback, so the per-frame and per-buffer paths are recorded too.
+    Thread.sleep(watchMs)
     device.profileKey(targetPackage, KeyEvent.KEYCODE_DPAD_CENTER)
-    if (device.waitFor(By.desc("Subtitles"), 5_000) != true) {
+    // Subtitles and Audio tracks are missing on clips without such tracks; Play / Pause is always there.
+    if (device.waitFor(By.desc(PLAYER_CONTROLS), 5_000) != true) {
         device.profileKey(targetPackage, KeyEvent.KEYCODE_DPAD_DOWN)
-        if (device.waitFor(By.desc("Subtitles"), 5_000) != true) {
+        if (device.waitFor(By.desc(PLAYER_CONTROLS), 5_000) != true) {
             saveFailure("player")
             error("Player controls did not appear")
         }
@@ -505,7 +530,6 @@ private fun MacrobenchmarkScope.openPlayerPanel(
 }
 
 private fun MacrobenchmarkScope.openPreparedHome(targetPackage: String) {
-    pressHome()
     startActivityAndWait(Intent(Intent.ACTION_MAIN).apply {
         setClassName(targetPackage, "com.nuvio.tv.MainActivity")
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -596,8 +620,6 @@ private fun UiDevice.holdKey(targetPackage: String, key: Int, holdMs: Long) {
 private fun prepareCalendar(targetPackage: String, seriesId: String) {
     val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
     try {
-        device.executeShellCommand("input keyevent KEYCODE_WAKEUP")
-        device.pressHome()
         device.executeShellCommand(
             "am start -W -n $targetPackage/com.nuvio.tv.MainActivity -f 0x10008000 --es contentId $seriesId --es contentType series"
         )
@@ -616,7 +638,6 @@ private fun prepareCalendar(targetPackage: String, seriesId: String) {
                 Log.w(TAG, "Add to library not focusable")
             }
         }
-        device.pressHome()
         device.executeShellCommand("am start -W -n $targetPackage/com.nuvio.tv.MainActivity -f 0x10008000")
         device.waitForPreparedHome(targetPackage)
         if (device.openSection(targetPackage, "Calendar") && !device.waitFor(By.text(CALENDAR_READY), 45_000)) {
@@ -626,15 +647,12 @@ private fun prepareCalendar(targetPackage: String, seriesId: String) {
         Log.w(TAG, "Calendar preparation skipped", e)
         device.saveFailure("calendar-prepare")
     }
-    device.pressHome()
 }
 
 // Outside collection: Settings > Playback > Stream Selection > Sort sources.
 private fun setSortSources(targetPackage: String, option: String) {
     val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
     try {
-        device.executeShellCommand("input keyevent KEYCODE_WAKEUP")
-        device.pressHome()
         device.executeShellCommand("am start -W -n $targetPackage/com.nuvio.tv.MainActivity -f 0x10008000")
         device.waitForPreparedHome(targetPackage)
         check(device.openPlaybackPage(targetPackage)) { "Playback settings not reachable" }
@@ -654,7 +672,6 @@ private fun setSortSources(targetPackage: String, option: String) {
         Log.w(TAG, "Sort sources not set to $option", e)
         device.saveFailure("sort-sources")
     }
-    device.pressHome()
 }
 
 // Both choices are only on screen together inside the dialog.
@@ -701,8 +718,6 @@ private fun UiDevice.collapseSection(targetPackage: String, label: String) {
 // Runs before collection, so switching the interface never ends up in the recorded profile.
 private fun ensureInterface(targetPackage: String, style: String) {
     val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-    device.executeShellCommand("input keyevent KEYCODE_WAKEUP")
-    device.pressHome()
     device.executeShellCommand("am start -W -n $targetPackage/com.nuvio.tv.MainActivity -f 0x10008000")
     device.waitForPreparedHome(targetPackage)
     check(device.openSection(targetPackage, "Settings")) { "Settings not reachable for the interface switch" }
@@ -716,13 +731,11 @@ private fun ensureInterface(targetPackage: String, style: String) {
     }
     if (!onAppearance) {
         Log.w(TAG, "Appearance not reached, keeping the current interface")
-        device.pressHome()
         return
     }
     Thread.sleep(800)
     val other = if (style == STYLE_V2) STYLE_ORIGINAL else STYLE_V2
     if (device.freshHas(By.text(style)) && !device.freshHas(By.text(other))) {
-        device.pressHome()
         return
     }
     device.profileKey(targetPackage, KeyEvent.KEYCODE_DPAD_RIGHT)
@@ -735,7 +748,6 @@ private fun ensureInterface(targetPackage: String, style: String) {
     device.profileKey(targetPackage, KeyEvent.KEYCODE_DPAD_CENTER)
     check(device.waitFor(By.text(HOME_ROW), 20_000) == true) { "Home did not return after the switch" }
     Thread.sleep(1_500)
-    device.pressHome()
 }
 
 private fun UiDevice.settle(pauseMs: Long) {

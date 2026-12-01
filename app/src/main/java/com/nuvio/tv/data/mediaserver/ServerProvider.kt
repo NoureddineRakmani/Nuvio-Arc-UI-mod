@@ -1,6 +1,10 @@
 package com.nuvio.tv.data.mediaserver
 
 import com.nuvio.tv.core.tracking.TrackingExternalIds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 enum class ServerCapability {
     SEARCH,
@@ -39,8 +43,14 @@ interface ServerProvider {
         session: ServerSession,
         library: ServerLibrary,
         start: Int,
-        limit: Int
+        limit: Int,
+        sort: ServerSort = ServerSort.ADDED,
+        genreId: String? = null,
+        filter: ServerLibraryFilter = ServerLibraryFilter.NONE
     ): ServerPage<ServerTitle>
+
+    /** The genres [library] can be narrowed to; empty when the server lists none. */
+    suspend fun libraryGenres(session: ServerSession, library: ServerLibrary): List<ServerGenre> = emptyList()
 
     suspend fun details(session: ServerSession, itemId: String): ServerItemDetails
 
@@ -59,9 +69,11 @@ interface ServerProvider {
         limit: Int
     ): ServerPage<ServerTitle> = unsupported()
 
+    /** One search for [kind] across [libraries], which all hold that kind. */
     suspend fun search(
         session: ServerSession,
-        library: ServerLibrary,
+        kind: ServerMediaKind,
+        libraries: List<ServerLibrary>,
         query: String,
         limit: Int
     ): List<ServerTitle> = unsupported()
@@ -69,6 +81,9 @@ interface ServerProvider {
     suspend fun resumeItems(session: ServerSession, limit: Int): List<ServerResumeEntry> = unsupported()
 
     suspend fun externalIds(session: ServerSession, itemId: String): TrackingExternalIds = unsupported()
+
+    /** The provider ids of the title [itemId] belongs to: the show for an episode, the item itself otherwise. */
+    suspend fun titleExternalIds(session: ServerSession, itemId: String): TrackingExternalIds = externalIds(session, itemId)
 
     suspend fun setPlayed(session: ServerSession, itemId: String, played: Boolean): Unit = unsupported()
 
@@ -78,6 +93,9 @@ interface ServerProvider {
         start: Int,
         limit: Int
     ): ServerPage<ServerIndexEntry> = unsupported()
+
+    /** Where the server is now according to its account service, for when no saved address answers; null without one. */
+    suspend fun listedAddresses(session: ServerSession): ServerAddresses? = null
 
     /** Items of [library] that may be [query]; null when the server cannot look up a single title this way. */
     suspend fun lookupTitle(
@@ -96,6 +114,8 @@ interface ServerProvider {
     suspend fun episodeStates(session: ServerSession, seriesItemId: String): List<ServerUserState> = unsupported()
 
     suspend fun segments(session: ServerSession, itemId: String, mediaSourceId: String?): List<ServerSegment> = emptyList()
+
+    suspend fun chapters(session: ServerSession, itemId: String, mediaSourceId: String?): List<ServerChapter> = emptyList()
 
     /** How this server serves seek thumbnails, null when it has none. */
     val thumbnailFormat: ServerThumbnailFormat?
@@ -146,6 +166,36 @@ interface ServerProvider {
     fun staticStreamUrl(session: ServerSession, target: ServerPlaybackTarget): String? = null
 }
 
+enum class ServerSort(val key: String) {
+    ADDED("added"),
+    TITLE("title"),
+    RELEASED("released");
+
+    companion object {
+        fun fromKey(key: String?): ServerSort? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/** Narrows a library list: titles whose sort title starts with [letter], and only the ones not watched yet. */
+data class ServerLibraryFilter(val letter: Char? = null, val unwatched: Boolean = false) {
+    companion object {
+        val NONE = ServerLibraryFilter()
+        val LETTERS: List<Char> = ('A'..'Z').toList()
+
+        fun of(letter: String?, unwatched: String?): ServerLibraryFilter = ServerLibraryFilter(
+            letter = letter?.trim()?.singleOrNull()?.uppercaseChar()?.takeIf { it in LETTERS },
+            unwatched = unwatched.toBoolean()
+        )
+    }
+}
+
+data class ServerGenre(
+    val id: String,
+    val name: String
+)
+
+data class GenreSummary(val count: Int?, val picture: String?)
+
 data class ServerIndexEntry(
     val itemId: String,
     val ids: TrackingExternalIds,
@@ -165,5 +215,24 @@ data class ServerEpisode(
 )
 
 fun ServerProvider.supports(capability: ServerCapability): Boolean = capability in capabilities
+
+/** Runs [search] for every scope side by side; fails only when every scope failed. */
+internal suspend fun <S, T> searchEach(scopes: List<S>, search: suspend (S) -> List<T>): List<T> {
+    val results = coroutineScope {
+        scopes.map { scope ->
+            async {
+                try {
+                    Result.success(search(scope))
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Result.failure<List<T>>(error)
+                }
+            }
+        }.awaitAll()
+    }
+    results.firstOrNull { it.isFailure }?.takeIf { results.all { it.isFailure } }?.exceptionOrNull()?.let { throw it }
+    return results.flatMap { it.getOrDefault(emptyList()) }
+}
 
 private fun unsupported(): Nothing = throw ServerException(ServerFailure.UNSUPPORTED)

@@ -11,6 +11,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer
 import com.nuvio.tv.R
+import com.nuvio.tv.core.player.usenetFailureExplanation
+import com.nuvio.tv.core.player.usenetFailureKind
+import com.nuvio.tv.core.util.findCause
 import com.nuvio.tv.domain.model.Stream
 import com.nuvio.tv.ui.screens.player.iec.LiveDirectAudioPlayback
 import kotlinx.coroutines.delay
@@ -50,8 +53,11 @@ internal fun PlayerRuntimeController.attemptStartupRecovery(
     error: PlaybackException,
     detailedError: String
 ): Boolean {
-    if (currentVideoTrackIsLikelyVc1 ||
-        Vc1VideoFormatHeuristics.isLikelyVc1(streamName = _uiState.value.currentStreamName ?: streamName)
+    if (Vc1VideoFormatHeuristics.isVc1PlaybackFailure(
+            error,
+            currentVideoTrackIsLikelyVc1,
+            _uiState.value.currentStreamName ?: streamName
+        )
     ) {
         return false
     }
@@ -59,7 +65,7 @@ internal fun PlayerRuntimeController.attemptStartupRecovery(
     if (!isRetryablePlaybackError(error)) return false
     if (startupRetryCount >= MAX_STARTUP_AUTO_RETRIES) return false
 
-    val paused = userPausedManually
+    val paused = pausedByUser
     val attempt = startupRetryCount
     startupRetryCount++
 
@@ -83,7 +89,7 @@ internal fun PlayerRuntimeController.attemptStartupRecovery(
         delay(RETRY_DELAY_MS)
 
         releasePlayer(flushPlaybackState = false)
-        initializePlayer(currentStreamUrl, currentHeaders, startPaused = paused)
+        reinitializeCurrentStream(startPaused = paused)
     }
     return true
 }
@@ -107,10 +113,9 @@ internal fun isRetryablePlaybackError(error: PlaybackException): Boolean {
         PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE, -> true
 
         PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> {
-            val httpCause = error.findCauseOfType<HttpDataSource.InvalidResponseCodeException>()
+            val httpCause = error.findCause<HttpDataSource.InvalidResponseCodeException>()
             if (httpCause != null) {
-                val code = httpCause.responseCode
-                !(code == 400 || code == 401 || code == 403 || code == 404 || code == 410)
+                !isPermanentHttpStatus(httpCause.responseCode)
             } else {
                 true
             }
@@ -135,6 +140,12 @@ internal fun isRetryablePlaybackError(error: PlaybackException): Boolean {
         else -> false
     }
 }
+
+/** HTTP statuses a retry of the same request gets again, so retrying only delays the error. */
+internal fun isPermanentHttpStatus(code: Int): Boolean =
+    code in 400..499 && code !in RETRYABLE_CLIENT_STATUSES
+
+private val RETRYABLE_CLIENT_STATUSES = setOf(408, 416, 421, 425, 429)
 
 /**
  * Audio-track failures that the safe-audio → audio-disabled fallback ladder can recover from.
@@ -207,6 +218,9 @@ internal fun noteIecFailure(strikes: MutableMap<String, Int>, iecOff: MutableSet
 
 internal fun PlayerRuntimeController.onOwnIecOutputFailed() {
     val url = currentStreamUrl
+    val nowMs = SystemClock.elapsedRealtime()
+    if (IecFailureReturn.forgetsEarlierFailure(iecLastFailureMs[url], nowMs)) iecFailureStrikes.remove(url)
+    iecLastFailureMs[url] = nowMs
     val count = noteIecFailure(iecFailureStrikes, iecOffStreamUrls, url)
     Log.i(
         PlayerRuntimeController.TAG,
@@ -216,16 +230,42 @@ internal fun PlayerRuntimeController.onOwnIecOutputFailed() {
             "IEC_FAILURE_NOTED: own IEC output failed once, tried again on the next rebuild host=${url.safeHost()}"
         }
     )
+    val player = _exoPlayer
+    val mimeType = player?.audioFormat?.sampleMimeType
+    if (IecFailureReturn.retriesAfter(count, mimeType)) {
+        startIecFailureReturnChecks()
+    } else if (player != null && url in iecOffStreamUrls && decodeStreamAfterIecFailure(mimeType)) {
+        scheduleDeferredPlayerReinitialize(fromPositionMs = player.currentPosition)
+    }
 }
 
-internal fun PlayerRuntimeController.retryCurrentStreamWithoutIec(fromPositionMs: Long) {
+internal fun PlayerRuntimeController.retryCurrentStreamWithoutIec(
+    fromPositionMs: Long,
+    failingMimeType: String? = null
+) {
     iecOffStreamUrls.add(currentStreamUrl)
     Log.i(
         PlayerRuntimeController.TAG,
         "IEC_OFF_AUDIO_FALLBACK: rebuilding without IEC output host=${currentStreamUrl.safeHost()}"
     )
+    decodeStreamAfterIecFailure(failingMimeType ?: _exoPlayer?.audioFormat?.sampleMimeType)
     scheduleDeferredPlayerReinitialize(fromPositionMs = fromPositionMs)
 }
+
+/**
+ * A video decoder that throws while tunnelled (some TVs time out flushing their Dolby Vision decoder on the start
+ * seek) is retried once for the stream with tunnelling off; audio output failures keep their own ladder.
+ */
+internal fun tunnelledCodecRuntimeFailure(
+    errorCode: Int,
+    codecFailed: Boolean,
+    audioOutputFailure: Boolean,
+    tunnelled: Boolean,
+    tunnelAlreadyOff: Boolean,
+    /** The failing renderer's format; only a video one (or unknown) counts. */
+    failingMimeType: String? = null
+): Boolean = errorCode == PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK && codecFailed && !audioOutputFailure &&
+    tunnelled && !tunnelAlreadyOff && (failingMimeType == null || MimeTypes.isVideo(failingMimeType))
 
 internal fun isStuckBufferingWatchdog(errorCode: Int, combinedMessage: String): Boolean {
     if (errorCode != PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK) return false
@@ -258,7 +298,9 @@ internal fun PlaybackException.toDisplayMessage(context: android.content.Context
     if (responseException != null) {
         val code = responseException.responseCode
         val statusText = responseException.responseMessage?.takeIf { it.isNotBlank() }
-        val providerHint = httpStatusExplanation(context, code)
+        // A stream the Usenet engine gave up on says why instead of reading as an expired link.
+        val providerHint = usenetFailureExplanation(usenetFailureKind(responseException.headerFields))
+            ?.let(context::getString) ?: httpStatusExplanation(context, code)
         return buildString {
             append("HTTP $code")
             statusText?.let { append(" $it") }
@@ -268,12 +310,12 @@ internal fun PlaybackException.toDisplayMessage(context: android.content.Context
     }
 
     // Check for unrecognized format (provider returned non-video content)
-    val isUnrecognizedFormat = findCauseOfType<androidx.media3.exoplayer.source.UnrecognizedInputFormatException>() != null
+    val isUnrecognizedFormat = findCause<androidx.media3.exoplayer.source.UnrecognizedInputFormatException>() != null
     if (isUnrecognizedFormat) {
         return context.getString(com.nuvio.tv.R.string.player_error_source_invalid_content, errorCodeName)
     }
 
-    val decoderInit = findCauseOfType<MediaCodecRenderer.DecoderInitializationException>()
+    val decoderInit = findCause<MediaCodecRenderer.DecoderInitializationException>()
     if (decoderInit != null) {
         val decoderMessage = decoderInit.message?.trim()?.takeIf { it.isNotBlank() }
             ?: decoderInit.diagnosticInfo?.trim()?.takeIf { it.isNotBlank() }
@@ -290,15 +332,6 @@ internal fun PlaybackException.toDisplayMessage(context: android.content.Context
     } else {
         errorCodeName
     }
-}
-
-private inline fun <reified T : Throwable> Throwable.findCauseOfType(): T? {
-    var current: Throwable? = this
-    while (current != null) {
-        if (current is T) return current
-        current = current.cause
-    }
-    return null
 }
 
 internal fun Throwable.toDisplayMessage(context: android.content.Context, fallback: String? = null): String {
@@ -341,8 +374,11 @@ internal fun PlayerRuntimeController.attemptAutoRetry(
     error: PlaybackException,
     detailedError: String
 ): Boolean {
-    if (currentVideoTrackIsLikelyVc1 ||
-        Vc1VideoFormatHeuristics.isLikelyVc1(streamName = _uiState.value.currentStreamName ?: streamName)
+    if (Vc1VideoFormatHeuristics.isVc1PlaybackFailure(
+            error,
+            currentVideoTrackIsLikelyVc1,
+            _uiState.value.currentStreamName ?: streamName
+        )
     ) {
         return false
     }
@@ -351,10 +387,22 @@ internal fun PlayerRuntimeController.attemptAutoRetry(
     // they are handled by attemptDeadSourceFailover before this is reached.
     if (isDeadSourcePlaybackError(error)) return false
     if (errorRetryCount >= MAX_AUTO_RETRIES) return false
+    if (RateLimitStartGiveUp.skipsPlayerRetry(
+            httpStatus = error.findInvalidResponseCodeException()?.responseCode,
+            firstFrameRendered = hasRenderedFirstFrame,
+            mediaBytesRead = PlaybackByteCounter.mediaBytesFor(currentStreamUrl)
+        )
+    ) {
+        Log.w(PlayerRuntimeController.TAG, "429 since the start with no media bytes; no player retry for host=${currentStreamUrl.safeHost()}")
+        return false
+    }
 
-    val paused = userPausedManually
+    val paused = pausedByUser
     val attempt = errorRetryCount
     errorRetryCount++
+    RecoveryStepNote.record(
+        if (attempt == 0) RecoveryStepNote.SAME_PLAYER_RETRY else RecoveryStepNote.SAME_LINK_REBUILD
+    )
 
     Log.w(
         PlayerRuntimeController.TAG,
@@ -392,7 +440,7 @@ internal fun PlayerRuntimeController.attemptAutoRetry(
                 if (savedPosition > 0L) {
                     _uiState.update { it.copy(pendingSeekPosition = savedPosition) }
                 }
-                initializePlayer(currentStreamUrl, currentHeaders, startPaused = paused)
+                reinitializeCurrentStream(startPaused = paused)
             }
         } else {
             // Full teardown — clears any corrupt decoder/internal state.
@@ -400,14 +448,17 @@ internal fun PlayerRuntimeController.attemptAutoRetry(
             if (savedPosition > 0L) {
                 _uiState.update { it.copy(pendingSeekPosition = savedPosition) }
             }
-            initializePlayer(currentStreamUrl, currentHeaders, startPaused = paused)
+            reinitializeCurrentStream(startPaused = paused)
         }
     }
     return true
 }
 
-internal fun PlayerRuntimeController.markAudioPcmFallbackTried() {
+internal fun PlayerRuntimeController.markAudioPcmFallbackTried(
+    reason: AudioInitPcmRule.Reason = AudioInitPcmRule.Reason.OTHER
+) {
     hasTriedAudioPcmFallback = true
+    if (AudioInitPcmRule.keepsPcmForStream(reason)) pcmFallbackStreamUrls.add(currentStreamUrl)
     pendingAudioPcmFallbackRebuild = true
 }
 
@@ -434,8 +485,13 @@ internal fun PlayerRuntimeController.scheduleStableProgressReset() {
         delay(STABLE_PROGRESS_RESET_DELAY_MS)
         val player = _exoPlayer ?: return@launch
         if (player.playbackState == Player.STATE_READY && player.isPlaying) {
+            // Seconds of steady playback confirm a tunneled stream really decodes.
+            tunneledFirstFrameAssumed = false
             resetErrorRetryState()
             delay(PlaybackRecoveryGate.AUDIO_RETRY_STABLE_RESET_MS - STABLE_PROGRESS_RESET_DELAY_MS)
+            if (_exoPlayer === player && player.playbackState == Player.STATE_READY && player.isPlaying) {
+                autoRecoveryCountForCurrentStream = 0
+            }
             if (_exoPlayer === player && player.playbackState == Player.STATE_READY && player.isPlaying &&
                 playbackRecoveryGate.noteStablePlayback(playingSinceMs, android.os.SystemClock.elapsedRealtime())
             ) {
@@ -466,15 +522,9 @@ internal fun PlayerRuntimeController.refreshStableProgressResetGate() {
 /**
  * Silent PCM audio fallback for ERROR_CODE_AUDIO_TRACK_INIT_FAILED (5001).
  *
- * When the decoder is set to EXTENSION_RENDERER_MODE_ON (decoderPriority == 1,
- * the default) and tunneling is NOT active, audio passthrough may fail on certain devices/formats.
- * Instead of tearing down and re-building the entire player, we apply an
- * imperceptible speed change (1.00001×) which forces ExoPlayer to decode audio
- * through the software PCM pipeline — identical to what happens when the user
- * manually changes playback speed.
- *
- * This is a one-shot attempt per stream; if it fails again the normal retry
- * logic takes over.
+ * Whatever the decoder setting, with tunnelling off, the player is rebuilt once with PCM forced and
+ * Force AC-3 let go (see [AudioInitPcmRule]). The stream stays on PCM for later rebuilds of the same
+ * film; if it fails again the normal retry logic takes over.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal fun PlayerRuntimeController.tryAudioTrackPcmFallback(
@@ -483,11 +533,13 @@ internal fun PlayerRuntimeController.tryAudioTrackPcmFallback(
     if (error.errorCode != PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED) return false
     if (!audioTrackPcmFallbackAvailable()) return false
 
-    markAudioPcmFallbackTried()
+    markAudioPcmFallbackTried(
+        AudioInitPcmRule.reasonForInitFailure(outputBusy = bitstreamOutputReading(error)?.outputUnavailable == true)
+    )
 
     val player = _exoPlayer ?: return false
     val savedPosition = player.currentPosition.takeIf { it > 0L } ?: 0L
-    val paused = userPausedManually
+    val paused = pausedByUser
 
     Log.d(PlayerRuntimeController.TAG, "Audio track init failed (5001) — rebuilding player with PCM forcing, position=${savedPosition}ms")
     showRecoveryOverlay()
@@ -498,21 +550,55 @@ internal fun PlayerRuntimeController.tryAudioTrackPcmFallback(
         if (savedPosition > 0L) {
             _uiState.update { it.copy(pendingSeekPosition = savedPosition) }
         }
-        initializePlayer(currentStreamUrl, currentHeaders, startPaused = paused)
+        reinitializeCurrentStream(startPaused = paused)
     }
 
     return true
 }
 
 internal fun PlayerRuntimeController.audioTrackPcmFallbackAvailable(): Boolean =
-    !hasTriedAudioPcmFallback &&
-        cachedDecoderPriority == 1 && // Only for EXTENSION_RENDERER_MODE_ON
-        !_uiState.value.tunnelingEnabled
+    AudioInitPcmRule.pcmFallbackAvailable(
+        pcmTried = hasTriedAudioPcmFallback,
+        tunnelingEnabled = _uiState.value.tunnelingEnabled
+    )
+
+/**
+ * A passthrough output that keeps failing with recoverable errors never reaches the fatal-error chain:
+ * Media3 resets the renderers at the same position forever. Decode to PCM once for this stream instead.
+ */
+internal fun PlayerRuntimeController.tryStuckAudioSinkPcmFallback(trigger: AudioSinkStuckDetector.Trigger): Boolean {
+    if (hasTriedAudioPcmFallback || !isAudioOutputBypassing) return false
+    val player = _exoPlayer ?: return false
+    val routeKey = runCatching { AudioOutputRouteDetector.detect(context)?.key }.getOrNull()
+    val decision = AudioSinkStuckDetector.decide(
+        outputReady = AudioSinkStuckDetector.outputPresent(PassthroughOutputReturn.liveEncodings(context), routeKey),
+        recoveryRunning = playbackRecoveryJob?.isActive == true,
+        tunneling = _uiState.value.tunnelingEnabled,
+        nowMs = SystemClock.elapsedRealtime(),
+        lastOutputChangeMs = lastOutputChangeForTunnelMs
+    )
+    if (decision != AudioSinkStuckDetector.Decision.FIRE) {
+        Log.i(PlayerRuntimeController.TAG, "audio_pcm_fallback held decision=$decision reason=${trigger.reason.label} route=$routeKey")
+        audioSinkStuckDetector.reset()
+        return false
+    }
+    if (!consumeAutoRecoveryBudget("stuck audio output PCM fallback")) return false
+    val positionMs = player.currentPosition.coerceAtLeast(0L)
+    val line = "audio_pcm_fallback reason=${trigger.reason.label} count=${trigger.count} positionMs=$positionMs"
+    Log.w(PlayerRuntimeController.TAG, line)
+    com.nuvio.tv.core.report.PlaybackRecorder.event(com.nuvio.tv.core.report.RecorderEvent.AUDIO_OUTPUT, line)
+    markAudioPcmFallbackTried()
+    showRecoveryOverlay()
+    retryCurrentStreamWithSafeAudioFallback(positionMs)
+    return true
+}
 
 /** Bounded retry of a verified bitstream sink configuration; delays are policy, not a root-cause claim. */
 internal fun PlayerRuntimeController.tryBitstreamAudioTrackSameConfigRetry(error: PlaybackException): Boolean {
     if (error.errorCode != PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED) return false
-    if (hasTriedAudioPcmFallback) return false
+    if (!AudioInitPcmRule.sameOutputRetryAllowed(hasTriedAudioPcmFallback, isSafeAudioModeActiveForCurrentPlayback)) {
+        return false
+    }
     val mime = failedAudioTrackInputFormat(error)?.sampleMimeType
     if (AudioTrackRejectionLog.labelForMime(mime) == null || currentAudioPassthroughPolicy?.deniesPassthrough(mime) != false) return false
     val pcmFallbackAvailable = audioTrackPcmFallbackAvailable()
@@ -596,10 +682,21 @@ internal fun PlayerRuntimeController.scheduleOwnedPlaybackRecovery(
     val url = currentStreamUrl
     val headers = currentHeaders.toMap()
     val generation = playbackRecoveryGate.generation
-    var route = runCatching { AudioOutputRouteDetector.detect(context)?.key }.getOrNull()
-    val paused = userPausedManually
+    val stableRoute = currentAudioOutputRoute?.key
+    val routeAtError = runCatching { AudioOutputRouteDetector.detect(context)?.key }.getOrNull()
+    val paused = pausedByUser
     val position = _uiState.value.pendingSeekPosition ?: positionMs.coerceAtLeast(0L)
-    val preference = rememberedTrackPreference ?: persistedTrackPreference
+    // The track that plays is kept: a restored choice is cleared once it matched, so it is not always remembered.
+    val playingAudio = _uiState.value.audioTracks.firstOrNull { it.isSelected }
+    val preference = (rememberedTrackPreference ?: persistedTrackPreference).let { base ->
+        if (playingAudio == null) base else (base ?: currentTrackPreferenceForPersistence()).copy(
+            audio = PlayerRuntimeController.RememberedTrackSelection(
+                language = playingAudio.language,
+                name = playingAudio.name,
+                trackId = playingAudio.trackId
+            )
+        )
+    }
     cancelFirstFrameWatchdog()
     cancelTunnelAvSyncWatchdog()
     cancelStallWatchdog()
@@ -613,22 +710,39 @@ internal fun PlayerRuntimeController.scheduleOwnedPlaybackRecovery(
         releasePlayer(flushPlaybackState = false, preserveRecovery = true)
         delay(delayMs)
         if (!playbackRecoveryGate.isCurrent(generation, url, headers) || currentStreamUrl != url || currentHeaders != headers) return@launch
-        if (awaitOutputFor != null) {
-            val waited = awaitAudioOutputForRetry(awaitOutputFor) {
+        val waited = if (awaitOutputFor != null) {
+            awaitAudioOutputForRetry(awaitOutputFor) {
                 playbackRecoveryGate.isCurrent(generation, url, headers)
             } ?: return@launch
-            if (waited) route = runCatching { AudioOutputRouteDetector.detect(context)?.key }.getOrNull()
+        } else {
+            false
         }
-        if (runCatching { AudioOutputRouteDetector.detect(context)?.key }.getOrNull() != route) {
-            _uiState.update { it.copy(error = "Audio output changed during recovery. Start playback again.", showLoadingOverlay = false) }
-            return@launch
+        val routeNow = runCatching { AudioOutputRouteDetector.detect(context)?.key }.getOrNull()
+        when (
+            RecoveryRouteCheck.decide(
+                stableRoute = stableRoute,
+                routeAtError = routeAtError,
+                routeNow = routeNow,
+                waitedForOutput = waited,
+                pcmFallbackAvailable = audioTrackPcmFallbackAvailable()
+            )
+        ) {
+            RecoveryRouteCheck.Action.RETRY -> Unit
+            RecoveryRouteCheck.Action.RETRY_PCM -> {
+                Log.w(PlayerRuntimeController.TAG, "RECOVERY output changed $stableRoute -> $routeNow, decoding to PCM")
+                markAudioPcmFallbackTried()
+            }
+            RecoveryRouteCheck.Action.STOP -> {
+                _uiState.update { it.copy(error = "Audio output changed during recovery. Start playback again.", showLoadingOverlay = false) }
+                return@launch
+            }
         }
         if (preference != null) pendingEngineSwitchTrackPreference = PlayerRuntimeController.PendingEngineSwitchTrackPreference(
             streamUrl = url, preference = preference, sourceEngine = InternalPlayerEngine.EXOPLAYER
         )
         _uiState.update { it.copy(pendingSeekPosition = position, error = null) }
         playbackRecoveryJob = null
-        initializePlayer(url, headers, startPaused = paused || userPausedManually)
+        initializePlayer(url, headers, startPaused = paused || pausedByUser)
     }
     playbackRecoveryJob = job
     job.start()
@@ -696,7 +810,7 @@ internal fun PlayerRuntimeController.tryDeniedAudioFfmpegFallback(
 
     preferFfmpegAudioStreamUrls.add(currentStreamUrl)
 
-    val paused = userPausedManually
+    val paused = pausedByUser
     val savedPosition = _exoPlayer?.currentPosition?.takeIf { it > 0L } ?: 0L
 
     Log.d(
@@ -714,6 +828,34 @@ internal fun PlayerRuntimeController.tryDeniedAudioFfmpegFallback(
             _uiState.update { it.copy(pendingSeekPosition = savedPosition) }
         }
         initializePlayer(currentStreamUrl, currentHeaders, startPaused = paused)
+    }
+    return true
+}
+
+/**
+ * Takes the next step of [PlayerAudioFallbackPolicy] for an audio failure on the current stream.
+ * Returns false once every step is in force, so the caller falls through to the rest of the chain.
+ */
+internal fun PlayerRuntimeController.tryNextAudioFallbackStep(positionMs: Long): Boolean {
+    val step = PlayerAudioFallbackPolicy.nextStep(
+        safeAudioActive = isSafeAudioModeActiveForCurrentPlayback,
+        pcmForced = hasTriedAudioPcmFallback,
+        audioDisabled = isAudioDisabledForCurrentPlayback
+    ) ?: return false
+    when (step) {
+        PlayerAudioFallbackPolicy.Step.SAFE_AUDIO -> {
+            safeAudioForcedStreamUrls.add(currentStreamUrl)
+            retryCurrentStreamWithSafeAudioFallback(positionMs)
+        }
+        PlayerAudioFallbackPolicy.Step.FORCE_PCM -> {
+            markAudioPcmFallbackTried()
+            retryCurrentStreamWithSafeAudioFallback(positionMs)
+        }
+        PlayerAudioFallbackPolicy.Step.DISABLE_AUDIO -> {
+            pendingAudioPcmFallbackRebuild = true
+            audioDisabledForcedStreamUrls.add(currentStreamUrl)
+            retryCurrentStreamWithAudioDisabled(positionMs)
+        }
     }
     return true
 }
@@ -743,7 +885,7 @@ internal fun PlayerRuntimeController.tryDv7HevcFallback(
     hasTriedDv7HevcFallback = true
     forceDv7ToHevc = true
 
-    val paused = userPausedManually
+    val paused = pausedByUser
     val savedPosition = _exoPlayer?.currentPosition?.takeIf { it > 0L } ?: 0L
 
     Log.d(
@@ -761,7 +903,7 @@ internal fun PlayerRuntimeController.tryDv7HevcFallback(
         if (savedPosition > 0L) {
             _uiState.update { it.copy(pendingSeekPosition = savedPosition) }
         }
-        initializePlayer(currentStreamUrl, currentHeaders, startPaused = paused)
+        reinitializeCurrentStream(startPaused = paused)
     }
     return true
 }
@@ -771,10 +913,13 @@ internal fun PlayerRuntimeController.tryParsingErrorProbeFallback(
     detailedError: String,
     allowEngineFailover: Boolean,
     savedPosition: Long = 0L,
-    paused: Boolean = userPausedManually
+    paused: Boolean = pausedByUser
 ): Boolean {
-    if (currentVideoTrackIsLikelyVc1 ||
-        Vc1VideoFormatHeuristics.isLikelyVc1(streamName = _uiState.value.currentStreamName ?: streamName)
+    if (Vc1VideoFormatHeuristics.isVc1PlaybackFailure(
+            error,
+            currentVideoTrackIsLikelyVc1,
+            _uiState.value.currentStreamName ?: streamName
+        )
     ) {
         return false
     }
@@ -784,7 +929,7 @@ internal fun PlayerRuntimeController.tryParsingErrorProbeFallback(
         error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ||
         error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW ||
         error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
-        error.findCauseOfType<androidx.media3.exoplayer.source.UnrecognizedInputFormatException>() != null ||
+        error.findCause<androidx.media3.exoplayer.source.UnrecognizedInputFormatException>() != null ||
         error.cause?.toString()?.contains("UnrecognizedInputFormatException") == true
 
     if (!isSourceOrParsingError) return false
@@ -813,10 +958,65 @@ internal fun PlayerRuntimeController.tryParsingErrorProbeFallback(
     errorRetryJob?.cancel()
     errorRetryJob = scope.launch {
         showRecoveryOverlay()
-        val probedMime = PlayerMediaSourceFactory.probeNetworkMimeType(
-            url = currentStreamUrl,
-            headers = currentHeaders
+        val probedUrl = currentStreamUrl
+        // A Blu-ray clip under another name, or a web listing of a disc folder. Probed only now,
+        // so streams that play never pay for it.
+        if (BlurayPlaylistResolver.READ_IN_EXOPLAYER && !isInBackground && currentStreamBluray == null &&
+            !BlurayPlaylistResolver.isLikelyBdavM2tsName(probedUrl, currentFilename)
+        ) {
+            val bluray = PlayerMediaSourceFactory.probeBlurayLayout(url = probedUrl, headers = currentHeaders)
+            if (currentStreamUrl != probedUrl) return@launch
+            if (bluray != null && !isInBackground) {
+                Log.i(PlayerRuntimeController.TAG, "Stream probe found Blu-ray ${bluray::class.simpleName}. Retrying playback...")
+                currentStreamBluray = bluray
+                releasePlayer(flushPlaybackState = false)
+                if (savedPosition > 0L) {
+                    _uiState.update { it.copy(pendingSeekPosition = savedPosition) }
+                }
+                initializePlayer(
+                    currentStreamUrl,
+                    currentHeaders,
+                    overrideInternalPlayerEngine = runtimeInternalPlayerEngineOverride,
+                    startPaused = paused
+                )
+                return@launch
+            }
+        }
+        val checkedBluray = mayBeBlurayTransportStream(error)
+        val probe = PlayerMediaSourceFactory.probeNetworkFormat(
+            url = probedUrl,
+            headers = currentHeaders,
+            checkBluray = checkedBluray
         )
+        // Named like a Blu-ray clip but made of plain 188-byte packets: once more without the Blu-ray reader.
+        if (checkedBluray && !probe.isBlurayTransportStream &&
+            (probe.mimeType != null || probe.isPlainTransportStream) && !isInBackground &&
+            currentStreamUrl == probedUrl && mediaSourceFactory.markPlainTransportStream(probedUrl, currentFilename)
+        ) {
+            currentStreamBluray = null
+            releasePlayer(flushPlaybackState = false)
+            if (savedPosition > 0L) {
+                _uiState.update { it.copy(pendingSeekPosition = savedPosition) }
+            }
+            reinitializeCurrentStream(startPaused = paused)
+            return@launch
+        }
+        if (probe.isBlurayTransportStream) {
+            if (currentStreamUrl != probedUrl) return@launch
+            if (isInBackground) {
+                // The rebuild on return meets the same refusal; let the probe run again then.
+                parsingErrorProbeAttempted = false
+                backgroundCrashSavedPositionMs = savedPosition.coerceAtLeast(0L)
+                pendingBackgroundCrashRecovery = true
+                releasePlayer(flushPlaybackState = false)
+                return@launch
+            }
+            if (mayBeBlurayTransportStream(error) && switchToMpvForUnsupportedFormat("bluray-transport-stream")) {
+                return@launch
+            }
+        }
+        // A Blu-ray file ExoPlayer cannot read gains nothing from a transport stream override; let it fail over.
+        val probedMime = probe.mimeType.takeUnless { probe.isBlurayTransportStream }
 
         if (probedMime != null && probedMime != previousMimeType) {
             Log.i(
@@ -829,7 +1029,7 @@ internal fun PlayerRuntimeController.tryParsingErrorProbeFallback(
             if (savedPosition > 0L) {
                 _uiState.update { it.copy(pendingSeekPosition = savedPosition) }
             }
-            initializePlayer(currentStreamUrl, currentHeaders, startPaused = paused)
+            reinitializeCurrentStream(startPaused = paused)
         } else if (previousMimeType == androidx.media3.common.MimeTypes.APPLICATION_M3U8) {
             currentStreamMimeType = null
             currentStreamResponseHeaders = emptyMap()
@@ -837,7 +1037,7 @@ internal fun PlayerRuntimeController.tryParsingErrorProbeFallback(
             if (savedPosition > 0L) {
                 _uiState.update { it.copy(pendingSeekPosition = savedPosition) }
             }
-            initializePlayer(currentStreamUrl, currentHeaders, startPaused = paused)
+            reinitializeCurrentStream(startPaused = paused)
         } else {
             // Dead-source rung: the probe failed to
             // name a better container, so a sniff-failure body (HTML page behind
@@ -846,6 +1046,13 @@ internal fun PlayerRuntimeController.tryParsingErrorProbeFallback(
             // retries on a doomed link. Checked before the engine failover: a
             // dead URL is dead on either engine.
             if (isDeadSourcePlaybackError(error) && attemptDeadSourceFailover(error, detailedError)) {
+                return@launch
+            }
+            val linkError = ReusedLinkRefresh.isLinkError(
+                error.findInvalidResponseCodeException()?.responseCode,
+                isDeadSourcePlaybackError(error)
+            )
+            if (tryRefreshExpiredLinkAfterError(detailedError, linkError)) {
                 return@launch
             }
             if (maybeAutoSwitchInternalPlayerOnStartupError(detailedError = detailedError, allowEngineFailover = allowEngineFailover)) {
@@ -857,13 +1064,17 @@ internal fun PlayerRuntimeController.tryParsingErrorProbeFallback(
             if (tryServerFallback(error)) {
                 return@launch
             }
+            if (tryNextStream(detailedError)) return@launch
             if (isServerDirectPlay && advanceToNextLiveSource(detailedError)) {
                 return@launch
             }
-            val userFacingError = error.toDisplayMessage(context)
+            val card = errorCardFor(error)
+            val userFacingError = card?.message ?: error.toDisplayMessage(context)
+            cancelStartupWatchdog()
             _uiState.update {
                 it.copy(
                     error = userFacingError,
+                    errorCard = card,
                     isBuffering = false,
                     showLoadingOverlay = false,
                     showPauseOverlay = false
@@ -873,6 +1084,22 @@ internal fun PlayerRuntimeController.tryParsingErrorProbeFallback(
     }
     return true
 }
+
+/**
+ * A link ExoPlayer refused before the first frame that is named .m2ts / .mts, or has no name that says what it is,
+ * gets its first bytes checked for the Blu-ray layout during the probe; MPV reads those files. Checked again after
+ * the probe, since the viewer may have left or the stream changed meanwhile.
+ */
+private fun PlayerRuntimeController.mayBeBlurayTransportStream(error: PlaybackException): Boolean =
+    isExoPlayerActiveForFormatFallback &&
+        !hasRenderedFirstFrame &&
+        !isInBackground &&
+        error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED &&
+        currentStreamUrl !in mpvFormatFallbackStreamUrls &&
+        UnsupportedFormatMpvFallbackPolicy.shouldCheckForBlurayTransportStream(
+            fileName = currentFilename ?: currentStreamUrl,
+            streamMimeType = currentStreamMimeType
+        )
 
 /** @return true if a mimeType override was present and has been cleared. */
 private fun PlayerRuntimeController.clearMimeOverrideForParsingError(error: PlaybackException): Boolean {
@@ -905,14 +1132,14 @@ private fun PlayerRuntimeController.clearMimeOverrideForParsingError(error: Play
  * HTTP 404/410 are equally permanent for the URL. Same-URL retries only make the
  * user sit through doomed rebuild cycles.
  *
- * Deliberately NOT classified dead: HTTP 429 and timeouts - auto-advancing on a
+ * Deliberately NOT classified dead: timeouts and short 429s - auto-advancing on a
  * debrid rate limit (TorBox parallel-connection 429s are transient) would wrongly
- * burn perfectly good sources.
+ * burn perfectly good sources. A 429 naming a long wait is dead for that long.
  */
 internal fun PlayerRuntimeController.isDeadSourcePlaybackError(error: PlaybackException): Boolean {
     if (isDeadSourceHttpError(error)) return true
     return error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED &&
-        error.findCauseOfType<androidx.media3.exoplayer.source.UnrecognizedInputFormatException>() != null
+        error.findCause<androidx.media3.exoplayer.source.UnrecognizedInputFormatException>() != null
 }
 
 /**
@@ -922,7 +1149,7 @@ internal fun PlayerRuntimeController.isDeadSourcePlaybackError(error: PlaybackEx
  */
 internal fun PlayerRuntimeController.isDeadSourceHttpError(error: PlaybackException): Boolean {
     val http = error.findInvalidResponseCodeException()
-    return http != null && (http.responseCode == 404 || http.responseCode == 410)
+    return http != null && (http.responseCode == 404 || http.responseCode == 410 || longRefusalMs(http) != null)
 }
 
 /**
@@ -941,11 +1168,13 @@ internal fun PlayerRuntimeController.attemptDeadSourceFailover(
     // attempt never fixed this case). One full retry, then the URL is treated as dead.
     if (clearMimeOverrideForParsingError(error) && !hasRetriedAfterMimeOverrideClear) {
         hasRetriedAfterMimeOverrideClear = true
-        val paused = userPausedManually
+        val paused = pausedByUser
         val savedPosition = _exoPlayer?.currentPosition?.takeIf { it > 0L } ?: 0L
         Log.w(
             PlayerRuntimeController.TAG,
-            "Dead-source check: mimeType override cleared; one full re-init for: ${detailedError.redactLinksForLog()}"
+            "Dead-source check: mimeType override cleared; one full re-init (" +
+                "${com.nuvio.tv.core.player.thumbnail.ConnectionLedger.app.inFlightNote(currentStreamUrl)}, " +
+                "speed-up requests ${AutoSpeedup.requestsNow()}) for: ${detailedError.redactLinksForLog()}"
         )
         errorRetryJob?.cancel()
         errorRetryJob = scope.launch {
@@ -965,7 +1194,7 @@ internal fun PlayerRuntimeController.attemptDeadSourceFailover(
     val serverKey = serverPlayback.session(currentStreamUrl)?.target?.key()
     if (ServerDeadAnswerRetry.shouldRetry(serverKey, isDeadSourceHttpError(error), serverDeadAnswerRetried)) {
         serverKey?.let { serverDeadAnswerRetried += it }
-        val paused = userPausedManually
+        val paused = pausedByUser
         val savedPosition = _exoPlayer?.currentPosition?.takeIf { it > 0L } ?: 0L
         Log.w(
             PlayerRuntimeController.TAG,
@@ -987,7 +1216,11 @@ internal fun PlayerRuntimeController.attemptDeadSourceFailover(
         return true
     }
 
-    return advanceToNextLiveSource(detailedError)
+    val refusal = error.findInvalidResponseCodeException()?.let { longRefusalMs(it) }
+    val message = if (refusal == null) detailedError
+        else context.getString(com.nuvio.tv.R.string.player_source_rate_limited, ((refusal + 59_999L) / 60_000L).toInt())
+    if (refusal != null) heldFailoverCard = heldFailoverCard?.shownAs(detailedError, message)
+    return advanceToNextLiveSource(message)
 }
 
 /**
@@ -1004,6 +1237,8 @@ internal fun PlayerRuntimeController.attemptDeadSourceFailover(
  * usable turned up.
  */
 internal fun PlayerRuntimeController.advanceToNextLiveSource(detailedError: String): Boolean {
+    // A built-in Usenet release moves on within its own queue; every other source takes the failover below.
+    if (tryNextStream(detailedError)) return true
     deadSourceStreamUrls.add(currentStreamUrl)
     serverPlayback.session(currentStreamUrl)?.target?.let { deadSourceStreamUrls.add(it.key()) }
     _uiState.update { it.copy(deadSourceStreamUrls = deadSourceStreamUrls.toSet()) }
@@ -1071,7 +1306,9 @@ private fun PlayerRuntimeController.nextFailoverSource(): Stream? {
         currentStreamFileIdx = state.currentStreamFileIdx,
         currentStreamAddonName = state.currentStreamAddonName,
         currentStreamUrl = state.currentStreamUrl,
-        currentStreamName = state.currentStreamName
+        currentStreamName = state.currentStreamName,
+        currentStreamDescription = state.currentStreamDescription,
+        currentFilename = currentFilename
     ).takeIf { it >= 0 } ?: indexOfServerTarget(streams, serverTarget)
     if (currentIdx >= 0) {
         streams.getOrNull(currentIdx)?.let(SourceFailoverSelection::failoverKey)?.let { url ->
@@ -1111,6 +1348,7 @@ private fun PlayerRuntimeController.showSourceFailoverOverlay(attemptNo: Int, sa
 private fun PlayerRuntimeController.failOverToSource(next: Stream, detailedError: String, savedPosition: Long) {
     deadSourceFailoverCount++
     if (serverPlayback.session(currentStreamUrl) != null) stopServerPlayback()
+    RecoveryStepNote.record(RecoveryStepNote.NEXT_SOURCE)
     val attemptNo = deadSourceFailoverCount
     Log.w(
         PlayerRuntimeController.TAG,
@@ -1124,9 +1362,11 @@ private fun PlayerRuntimeController.failOverToSource(next: Stream, detailedError
 
 internal fun PlayerRuntimeController.surfaceSourceFailoverError(detailedError: String) {
     cancelNextEpisodeAutoPlayOnFatalError()
+    val card = takeHeldFailoverCard(detailedError)
     _uiState.update {
         it.copy(
-            error = detailedError,
+            error = card?.message ?: detailedError,
+            errorCard = card,
             isBuffering = false,
             showLoadingOverlay = false,
             showPauseOverlay = false
@@ -1142,12 +1382,47 @@ internal fun PlayerRuntimeController.surfaceSourceFailoverError(detailedError: S
  * source for this session.
  */
 internal fun PlayerRuntimeController.attemptStartupExhaustedSourceFailover(detailedError: String): Boolean {
-    if (hasRenderedFirstFrame) return false
+    if (hasRenderedFirstFrame && !tunneledFirstFrameAssumed) return false
     Log.w(
         PlayerRuntimeController.TAG,
         "Startup recovery exhausted; attempting next-source failover for: ${detailedError.redactLinksForLog()}"
     )
+    if (tryFreshLinkAfterStartupExhausted(detailedError)) return true
     return advanceToNextLiveSource(detailedError)
+}
+
+/**
+ * See [ServerErrorStartMoveOn]. Media server playback keeps its own fallback. [afterWatchdogCard]: the start-up
+ * watchdog's card is already up, so the card for this error is held here for the end of the search.
+ */
+internal fun PlayerRuntimeController.movedOnAfterServerErrorAtStart(
+    error: PlaybackException,
+    detailedError: String,
+    afterWatchdogCard: Boolean = false
+): Boolean {
+    if (serverPlayback.session(currentStreamUrl) != null) return false
+    val http = error.findInvalidResponseCodeException()
+    val retryAfter = http?.headerFields?.entries
+        ?.firstOrNull { it.key?.equals("Retry-After", ignoreCase = true) == true }?.value?.firstOrNull()
+    val chosenByArc = deadSourceFailoverCount > 0 ||
+        (currentStreamUrl.isNotBlank() && currentStreamUrl == autoSelectedSourceUrl)
+    return ServerErrorStartMoveOn.movesOn(
+        errorCode = error.errorCode,
+        httpStatus = http?.responseCode,
+        retryAfter = retryAfter,
+        chosenByArc = chosenByArc,
+        firstFrameRendered = hasRenderedFirstFrame
+    ) {
+        Log.w(
+            PlayerRuntimeController.TAG,
+            "Server error ${http?.responseCode} before the first frame on an automatically chosen source; " +
+                "trying the next source"
+        )
+        if (afterWatchdogCard) holdFailoverCard(error, detailedError)
+        advanceToNextLiveSource(detailedError).also { moved ->
+            if (moved) cancelStartupWatchdog() else if (afterWatchdogCard) heldFailoverCard = null
+        }
+    }
 }
 
 /**

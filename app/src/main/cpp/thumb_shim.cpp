@@ -1,6 +1,6 @@
 /*
- * JNI side of the thumbnail keyframe decoder. Picks one FFmpeg backend per process (thumb_backend.h).
- * `setprop debug.nuvio.thumb.backend ff60` (or `mpv`) before app start forces the choice.
+ * JNI side of the thumbnail keyframe decoder. Picks one FFmpeg backend per process (thumb_backend.h); when none
+ * loads, the next nativeInit tries again. `setprop debug.nuvio.thumb.backend ff60` (or `mpv`) forces the choice.
  *
  * One handle = one decoder context, used from one thread at a time (the Kotlin side serialises).
  */
@@ -11,9 +11,13 @@
 #include <pthread.h>
 #include <sys/system_properties.h>
 #include <cerrno>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <sched.h>
+#include <thread>
 
+#include "hevc_strips.h"
 #include "thumb_backend.h"
 
 #define TAG "ThumbDecode"
@@ -23,23 +27,53 @@
 namespace {
 
 const thumb::Backend *g_backend = nullptr;
-bool g_chosen = false;
 pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+char g_error[512] = "";
+pthread_mutex_t g_error_lock = PTHREAD_MUTEX_INITIALIZER;
+
+void clear_failures() {
+    pthread_mutex_lock(&g_error_lock);
+    g_error[0] = '\0';
+    pthread_mutex_unlock(&g_error_lock);
+}
 
 const thumb::Backend *backend() {
     pthread_mutex_lock(&g_lock);
-    if (!g_chosen) {
-        g_chosen = true;
+    if (!g_backend) {
+        clear_failures();
         char forced[PROP_VALUE_MAX] = "";
         __system_property_get("debug.nuvio.thumb.backend", forced);
         if (strcmp(forced, "ff60") != 0) g_backend = thumb::backend_mpv();
         if (!g_backend && strcmp(forced, "mpv") != 0) g_backend = thumb::backend_ff60();
         if (g_backend) LOGI("backend=%s %s%s", g_backend->name, g_backend->version, forced[0] ? " (forced)" : "");
-        else LOGW("no FFmpeg backend available");
+        else thumb::note_failure("no FFmpeg backend available%s", forced[0] ? " (forced)" : "");
     }
     const thumb::Backend *b = g_backend;
     pthread_mutex_unlock(&g_lock);
     return b;
+}
+
+/**
+ * Runs a decode or render on a short-lived thread in the idle scheduling class, below every playback thread; the strip
+ * decoders it starts inherit the class. The caller's pool thread keeps its own scheduling.
+ */
+int run_idle(int (*work)(void *), void *arg) {
+    int r = 0;
+    try {
+        std::thread t([&] {
+            sched_param none{};
+            static bool warned = false;
+            if (sched_setscheduler(0, SCHED_IDLE, &none) != 0 && !warned) {
+                warned = true;
+                LOGW("idle scheduling refused (errno %d), decoding at the caller's priority", errno);
+            }
+            r = work(arg);
+        });
+        t.join();
+    } catch (...) {
+        r = work(arg);
+    }
+    return r;
 }
 
 struct JHandle {
@@ -49,11 +83,38 @@ struct JHandle {
 
 }  // namespace
 
+void thumb::note_failure(const char *fmt, ...) {
+    char line[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    LOGW("%s", line);
+    pthread_mutex_lock(&g_error_lock);
+    size_t used = strlen(g_error);
+    if (used > 0 && used + 2 < sizeof g_error) {
+        strcat(g_error, "; ");
+        used += 2;
+    }
+    if (used < sizeof g_error) snprintf(g_error + used, sizeof g_error - used, "%s", line);
+    pthread_mutex_unlock(&g_error_lock);
+}
+
 extern "C" {
 
 JNIEXPORT jboolean JNICALL
 Java_com_nuvio_tv_core_player_thumbnail_ThumbNative_nativeInit(JNIEnv *, jclass) {
     return backend() ? JNI_TRUE : JNI_FALSE;
+}
+
+/** What failed while loading the backends at the last attempt; "" when nothing did. */
+JNIEXPORT jstring JNICALL
+Java_com_nuvio_tv_core_player_thumbnail_ThumbNative_nativeLastError(JNIEnv *env, jclass) {
+    char s[sizeof g_error];
+    pthread_mutex_lock(&g_error_lock);
+    snprintf(s, sizeof s, "%s", g_error);
+    pthread_mutex_unlock(&g_error_lock);
+    return env->NewStringUTF(s);
 }
 
 /** "<name> <version>", "" when none. */
@@ -96,7 +157,8 @@ Java_com_nuvio_tv_core_player_thumbnail_ThumbNative_nativeDecode(JNIEnv *env, jc
     if (!buf) return -ENOMEM;
     env->GetByteArrayRegion(data, 0, len, reinterpret_cast<jbyte *>(buf));
     int32_t out[thumb::INFO_COUNT];
-    int r = j->b->decode(j->h, out);
+    struct Call { JHandle *j; int32_t *out; } call{j, out};
+    int r = run_idle([](void *a) { auto *c = static_cast<Call *>(a); return c->j->b->decode(c->j->h, c->out); }, &call);
     if (r == 0) env->SetIntArrayRegion(info, 0, thumb::INFO_COUNT, reinterpret_cast<jint *>(out));
     return r;
 }
@@ -113,7 +175,8 @@ Java_com_nuvio_tv_core_player_thumbnail_ThumbNative_nativeDecodeDirect(JNIEnv *e
     if (!buf) return -ENOMEM;
     memcpy(buf, src, static_cast<size_t>(len));
     int32_t out[thumb::INFO_COUNT];
-    int r = j->b->decode(j->h, out);
+    struct Call { JHandle *j; int32_t *out; } call{j, out};
+    int r = run_idle([](void *a) { auto *c = static_cast<Call *>(a); return c->j->b->decode(c->j->h, c->out); }, &call);
     if (r == 0) env->SetIntArrayRegion(info, 0, thumb::INFO_COUNT, reinterpret_cast<jint *>(out));
     return r;
 }
@@ -134,10 +197,31 @@ Java_com_nuvio_tv_core_player_thumbnail_ThumbNative_nativeRender(JNIEnv *env, jc
     if (!rgb565 && bi.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return -EINVAL;
     void *pixels = nullptr;
     if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) return -EINVAL;
-    int r = j->b->render(j->h, static_cast<uint8_t *>(pixels), static_cast<int>(bi.stride), static_cast<int>(bi.width),
-                         static_cast<int>(bi.height), rgb565, transfer, bt2020, fullRange, peakNits, rowSkip);
+    struct Call {
+        JHandle *j; uint8_t *pixels; int stride, w, h; bool rgb565; int transfer; bool bt2020, fullRange; float peak;
+        bool rowSkip;
+    } call{j, static_cast<uint8_t *>(pixels), static_cast<int>(bi.stride), static_cast<int>(bi.width),
+           static_cast<int>(bi.height), rgb565, transfer, bt2020 == JNI_TRUE, fullRange == JNI_TRUE, peakNits,
+           rowSkip == JNI_TRUE};
+    int r = run_idle([](void *a) {
+        auto *c = static_cast<Call *>(a);
+        return c->j->b->render(c->j->h, c->pixels, c->stride, c->w, c->h, c->rgb565, c->transfer, c->bt2020,
+                               c->fullRange, c->peak, c->rowSkip);
+    }, &call);
     AndroidBitmap_unlockPixels(env, bitmap);
     return r;
+}
+
+/** Strips an HEVC keyframe access unit (Annex B) would be decoded in, 0 when it decodes whole. No FFmpeg needed. */
+JNIEXPORT jint JNICALL
+Java_com_nuvio_tv_core_player_thumbnail_ThumbNative_nativeStripCount(JNIEnv *env, jclass, jbyteArray data, jint len) {
+    if (!data || len <= 0 || env->GetArrayLength(data) < len) return 0;
+    jbyte *b = env->GetByteArrayElements(data, nullptr);
+    if (!b) return 0;
+    thumb::Strips s;
+    const bool ok = thumb::split_hevc(reinterpret_cast<const uint8_t *>(b), static_cast<size_t>(len), &s);
+    env->ReleaseByteArrayElements(data, b, JNI_ABORT);
+    return ok ? static_cast<jint>(s.pieces.size()) : 0;
 }
 
 JNIEXPORT void JNICALL

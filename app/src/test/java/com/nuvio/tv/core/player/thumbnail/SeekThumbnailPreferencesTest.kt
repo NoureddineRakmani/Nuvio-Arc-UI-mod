@@ -29,13 +29,14 @@ class SeekThumbnailPreferencesTest {
     private val legacyFourKKey = stringPreferencesKey("seek_thumbnails_4k_mode")
     private val copyKey = booleanPreferencesKey("seek_thumbnails_from_copy")
     private val prepareKey = stringPreferencesKey("seek_thumbnails_prepare")
-    private val migration = SeekThumbnailPreferences.copyDefaultMigration
+    private val beforePlayKey = stringPreferencesKey("seek_thumbnails_before_play")
+    private val beforePlayRemoval = SeekThumbnailPreferences.beforePlayRemoval
 
     private fun prefs(block: MutablePreferences.() -> Unit = {}): Preferences =
         emptyPreferences().toMutablePreferences().apply(block).toPreferences()
 
     private fun migrated(p: Preferences): Preferences = runBlocking {
-        if (migration.shouldMigrate(p)) migration.migrate(p) else p
+        if (beforePlayRemoval.shouldMigrate(p)) beforePlayRemoval.migrate(p) else p
     }
 
     @Test
@@ -44,22 +45,37 @@ class SeekThumbnailPreferencesTest {
     }
 
     @Test
-    fun `untouched store is on with 4 GB of RAM and off below`() {
+    fun `untouched store is on with 3 GB of RAM and off with 2 GB`() {
         val mb = 1024L * 1024
-        val am9 = SeekThumbnailPreferences.defaultMode(3_712 * mb)
-        val shield = SeekThumbnailPreferences.defaultMode(2_900 * mb)
-        val fireStick = SeekThumbnailPreferences.defaultMode(1_669 * mb)
-        assertEquals(SeekThumbMode.ALL, SeekThumbnailPreferences.modeOf(emptyPreferences(), am9))
-        assertEquals(SeekThumbMode.OFF, SeekThumbnailPreferences.modeOf(emptyPreferences(), shield))
-        assertEquals(SeekThumbMode.OFF, SeekThumbnailPreferences.modeOf(emptyPreferences(), fireStick))
+        mapOf(
+            1_669L to SeekThumbMode.OFF,
+            1_946L to SeekThumbMode.OFF,
+            2_048L to SeekThumbMode.OFF,
+            2_867L to SeekThumbMode.ALL,
+            2_900L to SeekThumbMode.ALL,
+            3_174L to SeekThumbMode.ALL,
+            3_712L to SeekThumbMode.ALL,
+            4_096L to SeekThumbMode.ALL,
+        ).forEach { (totalMb, expected) ->
+            val default = SeekThumbnailPreferences.defaultMode(totalMb * mb)
+            assertEquals("$totalMb MB", expected, SeekThumbnailPreferences.modeOf(emptyPreferences(), default))
+        }
         assertEquals(SeekThumbMode.ALL, SeekThumbnailPreferences.defaultMode(0L))
+    }
+
+    @Test
+    fun `a 3 GB box keeps a stored Off`() {
+        val default = SeekThumbnailPreferences.defaultMode(2_900L * 1024 * 1024)
+        assertEquals(SeekThumbMode.OFF, SeekThumbnailPreferences.modeOf(prefs { this[modeKey] = SeekThumbMode.OFF.name }, default))
+        assertEquals(SeekThumbMode.OFF, SeekThumbnailPreferences.modeOf(prefs { this[legacyEnabledKey] = false }, default))
+        assertEquals(SeekThumbMode.ALL, SeekThumbnailPreferences.modeOf(prefs { this[modeKey] = SeekThumbMode.HD.name }, default))
     }
 
     @Test
     fun `a stored choice is kept whatever the RAM`() {
         listOf(SeekThumbMode.ALL, SeekThumbMode.OFF).forEach { default ->
             SeekThumbMode.entries.forEach { mode ->
-                assertEquals(mode, SeekThumbnailPreferences.modeOf(prefs { this[modeKey] = mode.name }, default))
+                assertEquals(onOrOff(mode), SeekThumbnailPreferences.modeOf(prefs { this[modeKey] = mode.name }, default))
             }
             assertEquals(SeekThumbMode.ALL, SeekThumbnailPreferences.modeOf(prefs { this[legacyEnabledKey] = true }, default))
             assertEquals(SeekThumbMode.OFF, SeekThumbnailPreferences.modeOf(prefs { this[legacyEnabledKey] = false }, default))
@@ -69,9 +85,17 @@ class SeekThumbnailPreferencesTest {
     @Test
     fun `stored mode is kept`() {
         SeekThumbMode.entries.forEach { mode ->
-            assertEquals(mode, SeekThumbnailPreferences.modeOf(prefs { this[modeKey] = mode.name }))
+            assertEquals(onOrOff(mode), SeekThumbnailPreferences.modeOf(prefs { this[modeKey] = mode.name }))
         }
     }
+
+    @Test
+    fun `a stored up to 1080p reads as on`() {
+        assertEquals(SeekThumbMode.ALL, SeekThumbnailPreferences.modeOf(prefs { this[modeKey] = SeekThumbMode.HD.name }))
+        assertEquals(SeekThumbMode.ALL, SeekThumbnailPreferences.modeOf(prefs { this[modeKey] = SeekThumbMode.HD.name }, SeekThumbMode.OFF))
+    }
+
+    private fun onOrOff(mode: SeekThumbMode) = if (mode == SeekThumbMode.OFF) SeekThumbMode.OFF else SeekThumbMode.ALL
 
     @Test
     fun `unknown stored mode reads as off`() {
@@ -79,14 +103,14 @@ class SeekThumbnailPreferencesTest {
     }
 
     @Test
-    fun `legacy switch on reads as all, with 4K off as up to 1080p`() {
+    fun `legacy switch on reads as on, with 4K off too`() {
         assertEquals(SeekThumbMode.ALL, SeekThumbnailPreferences.modeOf(prefs { this[legacyEnabledKey] = true }))
         assertEquals(
             SeekThumbMode.ALL,
             SeekThumbnailPreferences.modeOf(prefs { this[legacyEnabledKey] = true; this[legacyFourKKey] = "AUTO" })
         )
         assertEquals(
-            SeekThumbMode.HD,
+            SeekThumbMode.ALL,
             SeekThumbnailPreferences.modeOf(prefs { this[legacyEnabledKey] = true; this[legacyFourKKey] = "OFF" })
         )
     }
@@ -101,70 +125,45 @@ class SeekThumbnailPreferencesTest {
     }
 
     @Test
-    fun `untouched store gets copies off`() {
-        val out = migrated(emptyPreferences())
-        assertEquals(false, out[copyKey])
-        assertEquals(SeekThumbMode.ALL, SeekThumbnailPreferences.modeOf(out))
-    }
-
-    @Test
-    fun `store with only other settings counts as untouched`() {
-        val out = migrated(prefs { this[prepareKey] = ThumbPrepareMode.ALWAYS.name })
-        assertEquals(false, out[copyKey])
-        assertEquals(ThumbPrepareMode.ALWAYS.name, out[prepareKey])
-    }
-
-    @Test
-    fun `chosen mode without copy key keeps copies on`() {
-        listOf(SeekThumbMode.ALL, SeekThumbMode.HD, SeekThumbMode.OFF).forEach { mode ->
-            val out = migrated(prefs { this[modeKey] = mode.name })
+    fun `a stored before-play choice is dropped and nothing else changes`() {
+        listOf("FULL", "FASTER", "FASTEST", "QUICK").forEach { choice ->
+            val out = migrated(prefs {
+                this[beforePlayKey] = choice
+                this[modeKey] = SeekThumbMode.HD.name
+                this[prepareKey] = ThumbPrepareMode.ALWAYS.name
+                this[copyKey] = true
+            })
+            assertFalse(beforePlayKey in out)
+            assertEquals(SeekThumbMode.HD.name, out[modeKey])
+            assertEquals(ThumbPrepareMode.ALWAYS.name, out[prepareKey])
             assertEquals(true, out[copyKey])
-            assertEquals(mode, SeekThumbnailPreferences.modeOf(out))
         }
     }
 
     @Test
-    fun `legacy switch without copy key keeps copies on and the mode`() {
-        val on = migrated(prefs { this[legacyEnabledKey] = true; this[legacyFourKKey] = "OFF" })
-        assertEquals(true, on[copyKey])
-        assertEquals(SeekThumbMode.HD, SeekThumbnailPreferences.modeOf(on))
-        val off = migrated(prefs { this[legacyEnabledKey] = false })
-        assertEquals(true, off[copyKey])
-        assertEquals(SeekThumbMode.OFF, SeekThumbnailPreferences.modeOf(off))
+    fun `before-play removal only runs when the old key is there`() = runBlocking {
+        assertFalse(beforePlayRemoval.shouldMigrate(emptyPreferences()))
+        assertFalse(beforePlayRemoval.shouldMigrate(prefs { this[modeKey] = "ALL" }))
+        assertTrue(beforePlayRemoval.shouldMigrate(prefs { this[beforePlayKey] = "FULL" }))
+        assertFalse(beforePlayRemoval.shouldMigrate(migrated(prefs { this[beforePlayKey] = "FULL" })))
     }
 
     @Test
-    fun `stored copy choice is never changed`() = runBlocking {
-        listOf(true, false).forEach { choice ->
-            listOf(prefs { this[copyKey] = choice }, prefs { this[modeKey] = "ALL"; this[copyKey] = choice }).forEach { p ->
-                assertFalse(migration.shouldMigrate(p))
-                assertEquals(choice, migration.migrate(p)[copyKey])
-            }
-        }
-    }
-
-    @Test
-    fun `migration runs once`() = runBlocking {
-        val first = migration.migrate(emptyPreferences())
-        assertFalse(migration.shouldMigrate(first))
-        assertTrue(migration.shouldMigrate(emptyPreferences()))
-    }
-
-    @Test
-    fun `changing the mode later leaves copies off for a new install`() {
-        val out = migrated(emptyPreferences()).toMutablePreferences().apply {
-            this[modeKey] = SeekThumbMode.HD.name
-            remove(legacyEnabledKey)
-        }.toPreferences()
-        assertEquals(false, migrated(out)[copyKey])
-    }
-
-    @Test
-    fun `unreadable store reads as off with no copies`() = runBlocking {
+    fun `unreadable store reads as off`() = runBlocking {
         val failing: Flow<Preferences> = flow { throw IOException("disk full") }
         assertEquals(SeekThumbMode.OFF, SeekThumbnailPreferences.modeFlow(failing).first())
-        assertEquals(false, SeekThumbnailPreferences.copyFlow(failing).first())
         assertEquals(ThumbPrepareMode.OFF, SeekThumbnailPreferences.prepareModeFlow(failing).first())
+    }
+
+    @Test
+    fun `hardware decoder is on until switched off`() = runBlocking {
+        val hardwareKey = booleanPreferencesKey("seek_thumbnails_hardware")
+        fun read(p: Preferences) = runBlocking { SeekThumbnailPreferences.hardwareFlow(flow { emit(p) }).first() }
+        assertTrue(read(emptyPreferences()))
+        assertTrue(read(prefs { this[modeKey] = "OFF"; this[copyKey] = false }))
+        assertFalse(read(prefs { this[hardwareKey] = false }))
+        assertTrue(read(prefs { this[hardwareKey] = true }))
+        assertTrue(SeekThumbnailPreferences.hardwareFlow(flow { throw IOException("disk full") }).first())
     }
 
     @Test(expected = IllegalStateException::class)
@@ -177,7 +176,7 @@ class SeekThumbnailPreferencesTest {
         try {
             val store = PreferenceDataStoreFactory.create(
                 corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
-                migrations = listOf(migration),
+                migrations = listOf(beforePlayRemoval),
                 scope = scope,
                 produceFile = { file }
             )
@@ -191,13 +190,11 @@ class SeekThumbnailPreferencesTest {
         File(Files.createTempDirectory("seek-thumbs").toFile(), "seek_thumbnails.preferences_pb")
 
     @Test
-    fun `new store is migrated before the first read and saved`() {
+    fun `new store reads as all resolutions`() {
         val file = tempStoreFile()
         withStore(file) { data ->
             assertEquals(SeekThumbMode.ALL, SeekThumbnailPreferences.modeFlow(data).first())
-            assertEquals(false, SeekThumbnailPreferences.copyFlow(data).first())
         }
-        assertTrue(file.length() > 0)
         file.parentFile?.deleteRecursively()
     }
 
@@ -207,7 +204,6 @@ class SeekThumbnailPreferencesTest {
         file.writeBytes(byteArrayOf(0x7f, 0x01, 0x02, 0x03, 0x04, 0x05))
         withStore(file) { data ->
             assertEquals(SeekThumbMode.ALL, SeekThumbnailPreferences.modeFlow(data).first())
-            assertEquals(false, SeekThumbnailPreferences.copyFlow(data).first())
             assertEquals(ThumbPrepareMode.OFF, SeekThumbnailPreferences.prepareModeFlow(data).first())
         }
         file.parentFile?.deleteRecursively()

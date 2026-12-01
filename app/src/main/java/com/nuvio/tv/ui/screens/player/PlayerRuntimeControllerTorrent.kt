@@ -1,12 +1,13 @@
 package com.nuvio.tv.ui.screens.player
 
+import android.os.SystemClock
 import android.util.Log
 import com.nuvio.tv.R
 import com.nuvio.tv.core.torrent.TorrentState
 import com.nuvio.tv.core.torrent.torrentInitialLoadingProgress
 import com.nuvio.tv.domain.model.Stream
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -16,11 +17,14 @@ internal suspend fun PlayerRuntimeController.startTorrentStream(
     infoHash: String,
     fileIdx: Int?,
     filename: String? = null,
-    trackers: List<String> = emptyList()
+    trackers: List<String> = emptyList(),
+    freshTorrent: Boolean = false
 ): String {
     isTorrentStream = true
+    if (torrentErrorRecoveryHash != infoHash) torrentErrorRecoveryHash = null
     currentInfoHash = infoHash
     currentFileIdx = fileIdx
+    lastTorrentRetryTarget = TorrentRetryTarget(infoHash, fileIdx)
 
     setLoadingStatus(
         phase = "torrent_starting_engine",
@@ -37,10 +41,16 @@ internal suspend fun PlayerRuntimeController.startTorrentStream(
     }
 
     val effectiveFilename = filename ?: currentFilename
-    return torrentService.startStream(infoHash, fileIdx, effectiveFilename, trackers)
+    return torrentService.startStream(infoHash, fileIdx, effectiveFilename, trackers, freshTorrent)
 }
 
+/** What this stream's torrent has loaded so far; 0 when no torrent is streaming. */
+internal fun PlayerRuntimeController.torrentLoadedBytes(): Long =
+    if (isTorrentStream) (torrentService.state.value as? TorrentState.Streaming)?.ownLoadedBytes ?: 0L else 0L
+
 internal fun PlayerRuntimeController.stopTorrentStream() {
+    torrentMetadataWatchJob?.cancel()
+    torrentMetadataWatchJob = null
     torrentStreamJob?.cancel()
     torrentStreamJob = null
     torrentStateObserverJob?.cancel()
@@ -58,23 +68,141 @@ internal fun PlayerRuntimeController.stopTorrentStream() {
 internal fun PlayerRuntimeController.observeTorrentState() {
     torrentStateObserverJob?.cancel()
     torrentStateObserverJob = scope.launch {
-        torrentService.state.collectLatest { torrentState ->
+        collectTorrentStates(torrentService.state, torrentRecoveryStartGuard) { torrentState ->
             when (torrentState) {
                 is TorrentState.Idle -> Unit
                 is TorrentState.Connecting -> onTorrentConnecting(torrentState)
                 is TorrentState.Streaming -> onTorrentStreaming(torrentState)
-                is TorrentState.Error -> {
-                    Log.e(TAG, "Torrent error: ${torrentState.message}")
-                    _uiState.update {
-                        it.copy(
-                            error = context.getString(R.string.player_error_torrent, torrentState.message),
-                            showLoadingOverlay = false,
-                            torrentBufferingMessage = null
-                        )
-                    }
-                }
+                is TorrentState.Error -> onTorrentError(torrentState.message)
             }
         }
+    }
+}
+
+private fun PlayerRuntimeController.onTorrentError(errorMessage: String) {
+    val infoHash = currentInfoHash
+    val action = TorrentErrorRecovery.decide(
+        firstFrameRendered = hasRenderedFirstFrame,
+        recoveryUsed = infoHash != null && torrentErrorRecoveryHash == infoHash,
+        canRecover = infoHash != null,
+        fileError = TorrentErrorRecovery.isFileError(errorMessage),
+        recoveredBeforeFirstFrame = torrentRecoveredBeforeFirstFrame
+    )
+    Log.e(TAG, "Torrent error: $errorMessage action=$action")
+    when (action) {
+        TorrentErrorRecovery.Action.Recover -> recoverTorrentAfterError(infoHash!!, errorMessage)
+        TorrentErrorRecovery.Action.NextSource -> moveOnAfterTorrentError(errorMessage)
+        TorrentErrorRecovery.Action.ShowError -> _uiState.update {
+            it.copy(
+                error = torrentCardText(R.string.player_error_torrent, errorMessage),
+                showLoadingOverlay = false,
+                torrentBufferingMessage = null
+            )
+        }
+    }
+}
+
+private fun PlayerRuntimeController.torrentCardText(format: Int, errorMessage: String): String =
+    if (TorrentErrorRecovery.isNoSpace(errorMessage)) {
+        context.getString(R.string.player_error_torrent_no_space)
+    } else {
+        context.getString(format, errorMessage)
+    }
+
+private fun PlayerRuntimeController.recoverTorrentAfterError(infoHash: String, errorMessage: String) {
+    torrentErrorRecoveryHash = infoHash
+    torrentRecoveredBeforeFirstFrame = !hasRenderedFirstFrame
+    val positionMs = currentPlaybackPositionMs()?.takeIf { it > 0L } ?: 0L
+    val stream = Stream(
+        name = _uiState.value.currentStreamName,
+        title = null,
+        description = null,
+        url = null,
+        ytId = null,
+        infoHash = infoHash,
+        fileIdx = currentFileIdx,
+        externalUrl = null,
+        behaviorHints = null,
+        addonName = currentAddonName ?: "",
+        addonLogo = currentAddonLogo,
+        sources = currentTorrentSources
+    )
+    Log.w(
+        TAG,
+        "TORRENT_RECOVER hash=${infoHash.take(8)} positionMs=$positionMs error=$errorMessage; " +
+            "removing the torrent and adding it again"
+    )
+    releasePlayer()
+    resetLoadingOverlayForNewStream()
+    _uiState.update {
+        it.copy(
+            error = null,
+            showLoadingOverlay = it.loadingOverlayEnabled,
+            torrentBufferingMessage = null,
+            pendingSeekPosition = if (positionMs > 0L) positionMs else it.pendingSeekPosition
+        )
+    }
+    launchTorrentSourceStream(stream, infoHash, loadSavedProgress = true, recovering = true)
+}
+
+private fun PlayerRuntimeController.moveOnAfterTorrentError(
+    errorMessage: String,
+    cancelStart: Boolean = true
+) {
+    if (cancelStart) {
+        torrentStreamJob?.cancel()
+        torrentStreamJob = null
+    }
+    torrentErrorRecoveryHash = null
+    val positionMs = currentPlaybackPositionMs()?.takeIf { it > 0L } ?: 0L
+    Log.w(TAG, "TORRENT_RECOVER failed positionMs=$positionMs error=$errorMessage; moving on")
+    val message = torrentCardText(R.string.player_error_torrent, errorMessage)
+    releasePlayer()
+    if (positionMs > 0L) _uiState.update { it.copy(pendingSeekPosition = positionMs) }
+    if (!advanceToNextLiveSource(message)) {
+        surfaceSourceFailoverError(message)
+    }
+}
+
+private fun PlayerRuntimeController.watchTorrentMetadata(infoHash: String) {
+    torrentMetadataWatchJob?.cancel()
+    torrentMetadataWatchJob = scope.launch {
+        var waitingSinceMs = 0L
+        var lastDownloadAtMs: Long? = null
+        while (true) {
+            delay(TorrentMetadataGiveUp.CHECK_INTERVAL_MS)
+            if (currentInfoHash != infoHash || hasRenderedFirstFrame) return@launch
+            val state = torrentService.state.value
+            if (state is TorrentState.Streaming || state is TorrentState.Error) return@launch
+            if (state !is TorrentState.Connecting || state.phase != "add_magnet") continue
+            val now = SystemClock.elapsedRealtime()
+            if (waitingSinceMs == 0L) waitingSinceMs = now
+            if (state.downloadSpeed > 0L) lastDownloadAtMs = now
+            val waitedMs = now - waitingSinceMs
+            if (TorrentMetadataGiveUp.shouldGiveUp(waitedMs, lastDownloadAtMs?.let { now - it })) {
+                giveUpOnTorrentMetadata(state, waitedMs)
+                return@launch
+            }
+        }
+    }
+}
+
+private fun PlayerRuntimeController.giveUpOnTorrentMetadata(state: TorrentState.Connecting, waitedMs: Long) {
+    Log.w(
+        TAG,
+        "No torrent metadata after ${waitedMs}ms seeds=${state.seeds} peers=${state.peers} " +
+            "speed=${state.downloadSpeed}; stopping and moving on"
+    )
+    val detail = context.getString(
+        R.string.player_torrent_connecting_status,
+        context.getString(R.string.player_torrent_fetching_metadata),
+        context.getString(R.string.player_torrent_peer_info, state.seeds, state.peers),
+        formatSpeed(context, state.downloadSpeed)
+    )
+    val message = context.getString(R.string.player_error_failed_start_torrent, detail)
+    stopTorrentStream()
+    if (!advanceToNextLiveSource(message)) {
+        surfaceSourceFailoverError(message)
     }
 }
 
@@ -175,12 +303,15 @@ private fun PlayerRuntimeController.onTorrentStreaming(torrentState: TorrentStat
 internal fun PlayerRuntimeController.launchTorrentSourceStream(
     stream: Stream,
     infoHash: String,
-    loadSavedProgress: Boolean
+    loadSavedProgress: Boolean,
+    recovering: Boolean = false
 ) {
     torrentStreamJob?.cancel()
+    val recoveryToken = if (recovering) torrentRecoveryStartGuard.begin() else 0L
     torrentStreamJob = scope.launch {
         try {
             observeTorrentState()
+            watchTorrentMetadata(infoHash)
 
             currentTorrentSources = stream.sources
             val trackers = stream.sources
@@ -191,25 +322,45 @@ internal fun PlayerRuntimeController.launchTorrentSourceStream(
                 infoHash = infoHash,
                 fileIdx = stream.getEffectiveFileIdx(),
                 filename = stream.behaviorHints?.filename,
-                trackers = trackers
+                trackers = trackers,
+                freshTorrent = recovering
             )
 
             currentStreamUrl = localUrl
             currentHeaders = emptyMap()
+            currentClearKeys = null
             currentStreamMimeType = null
+            recordDistinctPluginPlay(
+                bingeGroup = stream.behaviorHints?.bingeGroup ?: currentStreamBingeGroup,
+                playbackIdentity = infoHash
+            )
 
             preparePlaybackBeforeStart(
                 url = localUrl,
                 headers = emptyMap(),
                 loadSavedProgress = loadSavedProgress
             )
+            if (recovering) {
+                torrentRecoveryStartGuard.end(recoveryToken)
+                val state = torrentService.state.value
+                if (currentInfoHash == infoHash && state is TorrentState.Error) onTorrentError(state.message)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start torrent stream", e)
+            if (recovering && !torrentRecoveredBeforeFirstFrame) {
+                if (currentInfoHash == infoHash) {
+                    moveOnAfterTorrentError(
+                        e.message ?: context.getString(R.string.error_unknown),
+                        cancelStart = false
+                    )
+                }
+                return@launch
+            }
             _uiState.update {
                 it.copy(
-                    error = context.getString(
+                    error = torrentCardText(
                         R.string.player_error_failed_start_torrent,
                         e.message ?: context.getString(R.string.error_unknown)
                     ),
@@ -217,6 +368,8 @@ internal fun PlayerRuntimeController.launchTorrentSourceStream(
                     loadingProgress = null
                 )
             }
+        } finally {
+            if (recovering) torrentRecoveryStartGuard.end(recoveryToken)
         }
     }
 }

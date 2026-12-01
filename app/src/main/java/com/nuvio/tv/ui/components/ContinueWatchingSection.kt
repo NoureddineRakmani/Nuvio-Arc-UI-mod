@@ -1,10 +1,16 @@
 package com.nuvio.tv.ui.components
 
 import com.nuvio.tv.ui.screens.home.rowFocusRing
+import com.nuvio.tv.ui.screens.home.rowOwnFocusEdge
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import com.nuvio.tv.ui.screens.home.shuffleFocusKey
+import com.nuvio.tv.ui.screens.home.continueWatchingItemKey
 
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.foundation.BorderStroke
@@ -44,6 +50,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import com.nuvio.tv.R
@@ -54,9 +61,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.BringIntoViewSpec
@@ -68,11 +73,11 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.tv.material3.Border
 import androidx.compose.ui.zIndex
-import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.nuvio.tv.ui.screens.home.ContinueWatchingItem
+import com.nuvio.tv.ui.screens.home.canMarkWatched
 import com.nuvio.tv.ui.screens.home.showsEpisodeCode
 import com.nuvio.tv.ui.v2.appearance.LocalV2Appearance
 import com.nuvio.tv.ui.v2.components.nuvioV2Focus
@@ -114,6 +119,11 @@ private const val POSTER_TITLE_SCALE = 0.85f
 // Line height multiplier for the poster title, kept near 1 so the row below the artwork stays compact.
 private const val POSTER_TITLE_LINE_HEIGHT = 1.1f
 
+internal fun TextStyle.posterTitleStyle(): TextStyle {
+    val scaled = fontSize * POSTER_TITLE_SCALE
+    return copy(fontSize = scaled, lineHeight = scaled * POSTER_TITLE_LINE_HEIGHT)
+}
+
 // Fixed height of the poster title row, sized for the two lines the mobile card allows.
 private val POSTER_TITLE_BLOCK_HEIGHT = 30.dp
 
@@ -137,6 +147,7 @@ fun ContinueWatchingSection(
     onStartFromBeginning: (ContinueWatchingItem) -> Unit = {},
     showManualPlayOption: Boolean = false,
     onPlayManually: (ContinueWatchingItem) -> Unit = {},
+    onMarkWatched: (ContinueWatchingItem) -> Unit = {},
     modifier: Modifier = Modifier,
     title: String? = null,
     focusedItemIndex: Int = -1,
@@ -253,14 +264,7 @@ fun ContinueWatchingSection(
         ) {
             itemsIndexed(
                 items = items,
-                key = { _, progress ->
-                    progress.shuffleFocusKey ?: when (progress) {
-                        is ContinueWatchingItem.InProgress ->
-                            "cw_${progress.progress.contentId}_${progress.progress.videoId}_${progress.progress.season ?: -1}_${progress.progress.episode ?: -1}"
-                        is ContinueWatchingItem.NextUp ->
-                            "nextup_${progress.info.contentId}_${progress.info.videoId}_${progress.info.season}_${progress.info.episode}"
-                    }
-                }
+                key = { _, progress -> continueWatchingItemKey(progress) }
             ) { index, progress ->
                 val requester = focusRequesters.getOrPut(index) { FocusRequester() }
                 val focusModifier = Modifier.focusRequester(requester)
@@ -268,7 +272,8 @@ fun ContinueWatchingSection(
                 val stableOnLongPress = remember(progress, onLongPress) {
                     { if (onLongPress != null) onLongPress(progress) else { optionsItem = progress } }
                 }
-                var isCardFocused by remember { mutableStateOf(false) }
+                val isCardFocusedState = remember { mutableStateOf(false) }
+                var isCardFocused by isCardFocusedState
 
                     ContinueWatchingCard(
                     item = progress,
@@ -280,7 +285,7 @@ fun ContinueWatchingSection(
                     imageHeight = imageHeight,
                     cardStyle = cardStyle,
                     cornerRadius = cornerRadius,
-                    isFocused = isCardFocused,
+                    isFocused = isCardFocusedState,
                     posterTitleOverride = posterTitleOverride,
                     modifier = Modifier
                         .onFocusChanged { focusState ->
@@ -326,6 +331,11 @@ fun ContinueWatchingSection(
             showPlayManually = showManualPlayOption,
             onPlayManually = {
                 onPlayManually(menuItem)
+                optionsItem = null
+            },
+            onMarkWatched = {
+                pendingFocusIndex = if (items.size <= 1) null else minOf(lastFocusedIndex, items.lastIndex)
+                onMarkWatched(menuItem)
                 optionsItem = null
             }
         )
@@ -452,7 +462,7 @@ fun ContinueWatchingCard(
     blurUnwatchedEpisodes: Boolean = false,
     useEpisodeThumbnails: Boolean = true,
     cardStyle: ContinueWatchingCardStyle = ContinueWatchingCardStyle.CARD,
-    isFocused: Boolean = false,
+    isFocused: State<Boolean> = NotFocused,
     cornerRadius: Dp = NuvioTheme.radii.md,
     posterTitleOverride: TextStyle? = null
 ) {
@@ -491,6 +501,10 @@ fun ContinueWatchingCard(
             null
         }
     }
+    val episodesLeft = when (item) {
+        is ContinueWatchingItem.InProgress -> item.episodesLeft
+        is ContinueWatchingItem.NextUp -> item.episodesLeft
+    }
     val strUpcoming = stringResource(R.string.cw_upcoming)
     val strNextUp = stringResource(R.string.cw_next_up)
     val strNextUpShort = stringResource(R.string.cw_next_up_short)
@@ -505,11 +519,19 @@ fun ContinueWatchingCard(
     val useShortLabels = isPosterStyle || isWideStyle
     val effectiveNextUpLabel = if (useShortLabels) strNextUpShort else strNextUp
     val effectiveNewEpisodeLabel = if (useShortLabels) strNewEpisodeShort else strNewEpisode
-    val nextUpBadgeText = nextUp?.let { info ->
+    val epochDay = java.time.LocalDate.now().toEpochDay()
+    val nextUpBadgeText = remember(
+        nextUp, useShortLabels, isPosterStyle, episodesLeft != null, epochDay,
+        strNewSeason, effectiveNewEpisodeLabel, effectiveNextUpLabel, strUpcoming
+    ) { nextUp?.let { info ->
         if (info.badgeLabel != null) {
             info.badgeLabel
         } else if (info.isReleaseAlert) {
-            if (info.isNewSeasonRelease) strNewSeason else effectiveNewEpisodeLabel
+            if (info.isNewSeasonRelease) {
+                cwNewSeasonLabel(isPosterStyle, episodesLeft != null, strNewSeason, effectiveNewEpisodeLabel)
+            } else {
+                effectiveNewEpisodeLabel
+            }
         } else if (!info.hasAired) {
             val airDateText = if (useShortLabels) {
                 computeAirDateBadgeTextShort(cardContext, info.released, info.airDateLabel)
@@ -520,7 +542,7 @@ fun ContinueWatchingCard(
         } else {
             effectiveNextUpLabel
         }
-    }
+    } }
     val remainingText = progress?.let {
         remember(it.position, it.duration, it.progressPercent) {
             formatContinueWatchingProgressLabel(
@@ -548,18 +570,16 @@ fun ContinueWatchingCard(
             else -> firstNonBlank(progress?.backdrop, progress?.poster)
         }
     }
-    var usesFallbackImage by remember { mutableStateOf(false) }
-    // Reset fallback state when the item changes
-    LaunchedEffect(imageModel) { usesFallbackImage = false }
+    var usesFallbackImage by remember(imageModel) { mutableStateOf(false) }
 
     val effectiveImageModel = if (usesFallbackImage) fallbackImageModel else imageModel
     val titleText = remember(progress, nextUp) { progress?.name ?: nextUp?.name.orEmpty() }
     val context = LocalContext.current
-    val strAirsDateForEpisode = computeAirDateBadgeText(context, nextUp?.released, nextUp?.airDateLabel)
-    val episodeTitle = remember(progress, nextUp, context, strAirsDateForEpisode) {
+    val episodeTitle = remember(progress, nextUp, context, epochDay) {
         when {
             progress != null -> progress.episodeTitle?.localizeEpisodeTitle(context)
-            nextUp != null && !nextUp.hasAired -> nextUp.episodeTitle?.localizeEpisodeTitle(context) ?: strAirsDateForEpisode
+            nextUp != null && !nextUp.hasAired -> nextUp.episodeTitle?.localizeEpisodeTitle(context)
+                ?: computeAirDateBadgeText(context, nextUp.released, nextUp.airDateLabel)
             else -> nextUp?.episodeTitle?.localizeEpisodeTitle(context)
         }
     }
@@ -580,28 +600,25 @@ fun ContinueWatchingCard(
             posterTitleOverride
         } else if (isPosterStyle) {
             // Tight line height keeps the title row short so the poster can stay catalog sized.
-            val scaled = baseTitleStyle.fontSize * POSTER_TITLE_SCALE
-            baseTitleStyle.copy(fontSize = scaled, lineHeight = scaled * POSTER_TITLE_LINE_HEIGHT)
+            baseTitleStyle.posterTitleStyle()
         } else {
             baseTitleStyle
         }
     }
 
     // Hold the title still until focus has settled, then let it scroll if it overflows.
-    var titleMarqueeActive by remember { mutableStateOf(false) }
-    LaunchedEffect(isFocused, titleText) {
-        titleMarqueeActive = false
-        if (isFocused) {
-            delay(TITLE_MARQUEE_DELAY_MS)
-            titleMarqueeActive = true
-        }
+    // Focus is read by the small scopes below, so a focus change does not recompose the card.
+    val titleSettled = remember(titleText) { mutableStateOf(false) }
+    TitleSettleWork(isFocused, titleText, titleSettled)
+    val titleMarqueeActive = remember(isFocused, titleSettled) {
+        derivedStateOf { isFocused.value && titleSettled.value }
     }
     val homeImagePriority = com.nuvio.tv.core.image.LocalHomePosterPriority.current
     val imageRequest = remember(effectiveImageModel, requestWidthPx, requestHeightPx, shouldBlur, homeImagePriority) {
         val builder = ImageRequest.Builder(context)
             .data(effectiveImageModel)
             .homePosterPriority(homeImagePriority)
-            .crossfade(true)
+            .crossfade(false)
             .memoryCacheKey(
                 continueWatchingImageCacheKey(
                     effectiveImageModel, requestWidthPx, requestHeightPx, shouldBlur
@@ -611,23 +628,23 @@ fun ContinueWatchingCard(
             .apply {
                 if (shouldBlur) transformations(com.nuvio.tv.ui.util.BlurTransformation())
             }
-        val fallbackUrl = when (item) {
-            is ContinueWatchingItem.InProgress -> item.originalPoster
-            is ContinueWatchingItem.NextUp -> item.originalPoster
-        }
-        if (!fallbackUrl.isNullOrBlank() && fallbackUrl != effectiveImageModel) {
-            builder.memoryCacheKeyExtras(
-                mapOf(com.nuvio.tv.core.image.CustomPosterFallbackInterceptor.FALLBACK_URL_KEY to fallbackUrl)
-            )
-        }
+        continueWatchingFallbackExtras(item, effectiveImageModel).takeIf { it.isNotEmpty() }
+            ?.let(builder::memoryCacheKeyExtras)
         builder.build()
     }
 
     val bgColor = NuvioTheme.colors.Background
     val badgeBackground = remember { Color.Black.copy(alpha = 0.7f) }
+    val episodesLeftText = episodesLeft?.let {
+        pluralStringResource(R.plurals.cw_episodes_left, it, it)
+    }
     
-    val cardDescription = remember(titleText, episodeStr, episodeTitle, badgeText) {
-        listOfNotNull(titleText, episodeStr, episodeTitle, badgeText).filter { it.isNotBlank() }.joinToString(", ")
+    val episodesLeftPillText = episodesLeftText?.let { text ->
+        episodesLeft?.let { count -> cwEpisodesLeftPillText(count, isPosterStyle, text) }
+    }
+
+    val cardDescription = remember(titleText, episodeStr, episodeTitle, badgeText, episodesLeftText) {
+        listOfNotNull(titleText, episodeStr, episodeTitle, badgeText, episodesLeftText).filter { it.isNotBlank() }.joinToString(", ")
     }
     val bgCardColor = NuvioTheme.colors.BackgroundCard
     val backgroundPainter = remember(bgCardColor) { androidx.compose.ui.graphics.painter.ColorPainter(bgCardColor) }
@@ -643,7 +660,7 @@ fun ContinueWatchingCard(
         shape = cwCardShape,
         light = isV2,
         modifier = modifier
-            .then(if (isV2) Modifier.zIndex(if (isFocused) 0.5f else 0f) else Modifier)
+            .then(if (isV2) Modifier.focusZIndex(isFocused, 0.5f) else Modifier)
             .width(cardWidth)
             // One description per card: the artwork, texts and badge inside are not read one by one.
             .semantics { contentDescription = cardDescription }
@@ -678,16 +695,13 @@ fun ContinueWatchingCard(
                 false
             },
         // With text under the artwork the card border would ring the text too, so the artwork draws its own.
-        border = if (isV2 || textBelowArtwork) {
-            CardDefaults.border(focusedBorder = Border.None)
+        focusedBorder = if (isV2 || textBelowArtwork) {
+            Border.None
         } else {
-            CardDefaults.border(
-                focusedBorder = Border(
-                    border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-                    shape = cwCardShape
-                )
-            )
-        }
+            val ring = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)
+            remember(ring, cwCardShape) { Border(border = ring, shape = cwCardShape) }
+        },
+        ownFocusEdge = rowOwnFocusEdge(isFocused, cwCardShape)
     ) {
         if (isWideStyle) {
             WideCardContent(
@@ -706,6 +720,7 @@ fun ContinueWatchingCard(
                 episodeTitle = episodeTitle,
                 badgeText = badgeText,
                 badgeBackground = badgeBackground,
+                episodesLeftText = episodesLeftText,
                 showBadge = progress == null,
                 shufflePlayback = item.shufflePlayback,
                 progressFraction = progressFraction,
@@ -751,16 +766,6 @@ fun ContinueWatchingCard(
                         }
                     )
                     .clip(cwClipShape)
-                    .then(
-                        if (!isV2 && textBelowArtwork && isFocused) {
-                            Modifier.border(
-                                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-                                shape = cwClipShape
-                            )
-                        } else {
-                            Modifier
-                        }
-                    )
             ) {
                 // Background image with size hints for efficient decoding
                 if (effectiveImageModel.isNullOrBlank()) {
@@ -768,37 +773,36 @@ fun ContinueWatchingCard(
                 } else {
                     AsyncImage(
                         model = imageRequest,
-                        contentDescription = titleText,
+                        contentDescription = null,
+                        // The box above clips to the same shape. The gradient keeps text on the artwork legible.
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer {
-                                compositingStrategy =
-                                    CompositingStrategy.Offscreen
-                            }
-                            .clip(cwClipShape)
-
-                            // Gradient overlay for text legibility, only needed when text sits on the artwork.
-                            .drawWithContent {
-                                drawContent()
-                                if (textBelowArtwork) return@drawWithContent
-
-                                val startYPos = size.height * 0.45f
-                                val gradient = Brush.verticalGradient(
-                                    colorStops = arrayOf(
-                                        0.0f to Color.Transparent,
-                                        0.6f to bgColor.copy(alpha = 0.7f),
-                                        1.0f to bgColor.copy(alpha = 0.95f)
-                                    ),
-                                    startY = startYPos,
-                                    endY = size.height
-                                )
-
-                                drawRect(
-                                    brush = gradient,
-                                    topLeft = Offset(-2f, startYPos),
-                                    size = Size(size.width + 4f, (size.height - startYPos) + 4f)
-                                )
-                            },
+                            .then(
+                                if (textBelowArtwork) {
+                                    Modifier
+                                } else {
+                                    Modifier.drawWithCache {
+                                        val startYPos = size.height * 0.45f
+                                        val gradient = Brush.verticalGradient(
+                                            colorStops = arrayOf(
+                                                0.0f to Color.Transparent,
+                                                0.6f to bgColor.copy(alpha = 0.7f),
+                                                1.0f to bgColor.copy(alpha = 0.95f)
+                                            ),
+                                            startY = startYPos,
+                                            endY = size.height
+                                        )
+                                        onDrawWithContent {
+                                            drawContent()
+                                            drawRect(
+                                                brush = gradient,
+                                                topLeft = Offset(-2f, startYPos),
+                                                size = Size(size.width + 4f, (size.height - startYPos) + 4f)
+                                            )
+                                        }
+                                    }
+                                }
+                            ),
                         placeholder = backgroundPainter,
                         error = backgroundPainter,
                         fallback = backgroundPainter,
@@ -816,6 +820,9 @@ fun ContinueWatchingCard(
                 }
 
                 if (item.shufflePlayback) EpisodeShuffleBadge(Modifier.align(Alignment.TopStart))
+                episodesLeftPillText?.let {
+                    EpisodesLeftBadge(it, badgeBackground, Modifier.align(Alignment.TopStart))
+                }
 
                 // Content info at bottom
                 if (!textBelowArtwork) {
@@ -890,6 +897,10 @@ fun ContinueWatchingCard(
                         }
                     }
                 }
+                // Drawn over everything in the artwork, as the focused artwork's own border was.
+                if (!isV2 && textBelowArtwork) {
+                    ArtworkFocusBorder(isFocused, cwClipShape, Modifier.matchParentSize().zIndex(ARTWORK_BORDER_Z))
+                }
             }
 
             if (textBelowArtwork) {
@@ -949,11 +960,12 @@ private fun WideCardContent(
     cardDepthStyle: CardDepthStyle,
     titleText: String,
     titleStyle: TextStyle,
-    titleMarqueeActive: Boolean,
+    titleMarqueeActive: State<Boolean>,
     episodeStr: String?,
     episodeTitle: String?,
     badgeText: String,
     badgeBackground: Color,
+    episodesLeftText: String?,
     showBadge: Boolean,
     shufflePlayback: Boolean,
     progressFraction: Float,
@@ -984,7 +996,7 @@ private fun WideCardContent(
             } else {
                 AsyncImage(
                     model = imageRequest,
-                    contentDescription = titleText,
+                    contentDescription = null,
                     modifier = Modifier
                         .fillMaxSize()
                         .then(if (shouldBlur) Modifier.blur(12.dp) else Modifier),
@@ -996,6 +1008,9 @@ private fun WideCardContent(
                 )
             }
             if (shufflePlayback) EpisodeShuffleBadge(Modifier.align(Alignment.TopStart))
+            episodesLeftText?.let {
+                EpisodesLeftBadge(it, badgeBackground, Modifier.align(Alignment.TopStart))
+            }
         }
 
         Column(
@@ -1019,9 +1034,9 @@ private fun WideCardContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
-                        FocusMarqueeText(
+                        CardMarqueeText(
                             text = titleText,
-                            focused = titleMarqueeActive,
+                            active = titleMarqueeActive,
                             style = titleStyle,
                             color = NuvioTheme.colors.TextPrimary
                         )
@@ -1055,9 +1070,9 @@ private fun WideCardContent(
                     overflow = TextOverflow.Ellipsis
                 )
                 Box(modifier = Modifier.fillMaxWidth()) {
-                    FocusMarqueeText(
+                    CardMarqueeText(
                         text = episodeTitle.orEmpty(),
-                        focused = titleMarqueeActive,
+                        active = titleMarqueeActive,
                         style = MaterialTheme.typography.bodySmall,
                         color = NuvioTheme.extendedColors.textSecondary
                     )
@@ -1098,13 +1113,77 @@ private fun WideCardContent(
     }
 }
 
+/** The extras that are part of a card's memory entry when it has a custom poster to fall back from. */
+internal fun continueWatchingFallbackExtras(item: ContinueWatchingItem, model: String?): Map<String, String> {
+    val fallbackUrl = when (item) {
+        is ContinueWatchingItem.InProgress -> item.originalPoster
+        is ContinueWatchingItem.NextUp -> item.originalPoster
+    }
+    return if (!fallbackUrl.isNullOrBlank() && fallbackUrl != model) {
+        mapOf(com.nuvio.tv.core.image.CustomPosterFallbackInterceptor.FALLBACK_URL_KEY to fallbackUrl)
+    } else {
+        emptyMap()
+    }
+}
+
+/** A poster card is too narrow for two worded pills: the count stands alone there. */
+internal fun cwEpisodesLeftPillText(count: Int, posterCard: Boolean, fullText: String): String =
+    if (posterCard) count.toString() else fullText
+
+internal fun cwNewSeasonLabel(posterCard: Boolean, showsEpisodesLeft: Boolean, newSeason: String, shortNew: String): String =
+    if (posterCard && showsEpisodesLeft) shortNew else newSeason
+
+@Composable
+private fun EpisodesLeftBadge(text: String, background: Color, modifier: Modifier) {
+    Box(
+        modifier = modifier
+            .padding(NuvioTheme.spacing.sm)
+            .clip(BadgeShape)
+            .background(background)
+            .padding(horizontal = NuvioTheme.spacing.sm, vertical = NuvioTheme.spacing.xs)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = NuvioTheme.colors.TextPrimary,
+            maxLines = 1
+        )
+    }
+}
+
+private val NotFocused: State<Boolean> = mutableStateOf(false)
+private const val ARTWORK_BORDER_Z = 10f
+
+/** Sets [settled] once the card has held focus for the marquee delay; focus is read in this scope. */
+@Composable
+private fun TitleSettleWork(focused: State<Boolean>, titleText: String, settled: MutableState<Boolean>) {
+    if (!focused.value) return
+    DisposableEffect(titleText) { onDispose { settled.value = false } }
+    LaunchedEffect(titleText) {
+        delay(TITLE_MARQUEE_DELAY_MS)
+        settled.value = true
+    }
+}
+
+@Composable
+private fun CardMarqueeText(text: String, active: State<Boolean>, style: TextStyle, color: Color) {
+    FocusMarqueeText(text = text, focused = active.value, style = style, color = color)
+}
+
+/** The focus ring an Original poster card draws on its artwork, shown while [focused]. */
+@Composable
+private fun ArtworkFocusBorder(focused: State<Boolean>, shape: Shape, modifier: Modifier) {
+    if (!focused.value) return
+    Box(modifier.border(border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs), shape = shape))
+}
+
 // Title block drawn on top of the artwork by the landscape card.
 @Composable
 private fun ContinueWatchingCardText(
     episodeStr: String?,
     titleText: String,
     titleStyle: TextStyle,
-    titleMarqueeActive: Boolean,
+    titleMarqueeActive: State<Boolean>,
     episodeTitle: String?
 ) {
     if (episodeStr != null) {
@@ -1115,9 +1194,9 @@ private fun ContinueWatchingCardText(
         )
     }
 
-    FocusMarqueeText(
+    CardMarqueeText(
         text = titleText,
-        focused = titleMarqueeActive,
+        active = titleMarqueeActive,
         style = titleStyle,
         color = NuvioTheme.colors.TextPrimary
     )
@@ -1142,7 +1221,10 @@ fun ContinueWatchingOptionsDialog(
     onDetails: () -> Unit,
     onStartFromBeginning: () -> Unit = {},
     showPlayManually: Boolean = false,
-    onPlayManually: () -> Unit = {}
+    onPlayManually: () -> Unit = {},
+    showRemove: Boolean = true,
+    onHideFromComingUp: (() -> Unit)? = null,
+    onMarkWatched: (() -> Unit)? = null
 ) {
     val isPlayEnabled = LocalPlaybackAvailability.current.canStream(item)
     val title = when (item) {
@@ -1181,10 +1263,30 @@ fun ContinueWatchingOptionsDialog(
             )
         }
 
-        PanelActionRow(
-            label = stringResource(R.string.cw_action_remove),
-            onClick = onRemove
-        )
+        if (onMarkWatched != null && item.canMarkWatched()) {
+            PanelActionRow(
+                label = stringResource(R.string.hero_mark_watched),
+                onClick = onMarkWatched
+            )
+        }
+
+        if (onHideFromComingUp != null) {
+            PanelActionRow(
+                label = stringResource(R.string.calendar_coming_up_hide),
+                onClick = onHideFromComingUp
+            )
+        }
+
+        if (showRemove) {
+            PanelActionRow(
+                label = stringResource(R.string.cw_action_remove),
+                onClick = onRemove
+            )
+        }
+
+        remember(item) { com.nuvio.tv.ui.screens.scout.scoutMixPreview(item) }?.let {
+            com.nuvio.tv.ui.screens.scout.ScoutAddToMixLine(it, onDone = onDismiss)
+        }
     }
 }
 

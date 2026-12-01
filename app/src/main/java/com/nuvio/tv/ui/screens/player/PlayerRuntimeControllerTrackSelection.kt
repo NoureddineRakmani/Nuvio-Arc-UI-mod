@@ -8,9 +8,12 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import com.nuvio.tv.domain.model.Subtitle
 import com.nuvio.tv.data.local.InternalPlayerEngine
+import com.nuvio.tv.data.local.PlayerControlsHide
 import com.nuvio.tv.data.local.SubtitleLanguageRanking
 import com.nuvio.tv.data.local.SubtitleStyleSettings
 import com.nuvio.tv.data.local.subtitleLanguagesAfterPlayerChoice
+import com.nuvio.tv.ui.screens.player.autosync.AutoSyncSyncedSubtitle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -37,11 +40,14 @@ internal fun PlayerRuntimeController.showControlsTemporarily() {
     scheduleHideControls()
 }
 
-internal fun PlayerRuntimeController.showSeekOverlayTemporarily() {
+internal fun PlayerRuntimeController.showSeekOverlayTemporarily(held: Boolean = false) {
+    val state = _uiState.value
+    if (!PlayerControlsHide.skipBarShows(state.skipBarEnabled, held, state.showSeekOverlay)) return
     hideSeekOverlayJob?.cancel()
     _uiState.update { it.copy(showSeekOverlay = true) }
     hideSeekOverlayJob = scope.launch {
         delay(1500)
+        while (seekSettle.open) delay(250)
         _uiState.update { it.copy(showSeekOverlay = false) }
     }
 }
@@ -90,23 +96,36 @@ internal fun PlayerRuntimeController.selectAudioTrack(trackIndex: Int) {
 }
 
 /**
- * Tunnelled-playback guard for mid-stream audio track switches. The in-place
- * switch recreates the AudioTrack inside a live tunnel, and on some vendor
- * HALs the tunnel comes back with bad frame pacing until the player is
- * rebuilt. This rebuilds the player at the current position instead.
+ * A switch inside a live tunnel only recreates the AudioTrack when the sound format changes; a track of the same
+ * format and layout is switched in place. Tunnelling asked for but not running never needs a rebuild.
+ */
+internal fun tunneledAudioSwitchNeedsRebuild(tunnelingRunning: Boolean, current: TrackInfo?, target: TrackInfo): Boolean {
+    if (!tunnelingRunning) return false
+    if (current == null || current.codec == null || target.codec == null) return true
+    return !current.codec.equals(target.codec, ignoreCase = true) ||
+        current.channelCount != target.channelCount ||
+        current.sampleRate != target.sampleRate
+}
+
+/**
+ * Tunnelled-playback guard for mid-stream audio track switches. Recreating the
+ * AudioTrack inside a live tunnel leaves bad frame pacing on some vendor HALs
+ * until the player is rebuilt, so a switch to another sound format rebuilds the
+ * player at the current position instead.
  *
  * Must be called after rememberAudioSelection(): the rebuild restores the
  * target audio and subtitle preference from rememberedTrackPreference.
  *
  * Returns true when the rebuild path was taken (caller must skip the in-place
- * switch). Always false with tunneling off.
+ * switch).
  */
 internal fun PlayerRuntimeController.maybeRebuildForTunneledAudioSwitch(trackIndex: Int): Boolean {
     if (isUsingMpvEngine()) return false
-    if (!_uiState.value.tunnelingEnabled) return false
     val player = _exoPlayer ?: return false
-    val track = _uiState.value.audioTracks.getOrNull(trackIndex) ?: return false
+    val tracks = _uiState.value.audioTracks
+    val track = tracks.getOrNull(trackIndex) ?: return false
     if (track.isSelected) return false
+    if (!tunneledAudioSwitchNeedsRebuild(player.isTunnelingEnabled, tracks.firstOrNull { it.isSelected }, track)) return false
     // Seeded by rememberAudioSelection() immediately before this call; if the
     // preference is somehow absent, fall back to the in-place path rather than
     // rebuild without a restorable pick.
@@ -117,7 +136,7 @@ internal fun PlayerRuntimeController.maybeRebuildForTunneledAudioSwitch(trackInd
         sourceEngine = InternalPlayerEngine.EXOPLAYER
     )
     val savedPosition = player.currentPosition.takeIf { it > 0L } ?: 0L
-    val paused = userPausedManually
+    val paused = pausedByUser
     logSwitchTrace(
         stage = "tunneled-audio-switch-rebuild",
         message = "trackIndex=$trackIndex position=$savedPosition paused=$paused " +
@@ -325,27 +344,18 @@ internal fun PlayerRuntimeController.rememberInternalSubtitleSelection(trackInde
 }
 
 /**
- * A subtitle choice made in the player becomes the profile's subtitle preference for every title:
- * a language, or off when [language] is null. A language the settings do not offer changes nothing.
+ * A subtitle language picked in the player becomes the profile's subtitle preference for every title.
+ * Turning subtitles off is kept for that title only and never changes this preference. A language the
+ * settings do not offer changes nothing.
  */
-private fun PlayerRuntimeController.rememberSubtitleLanguagePreference(language: String?) {
-    val chosen = if (language == null) {
-        "none"
-    } else {
-        playerSettingsDataStore.selectableSubtitleLanguage(language) ?: return
-    }
-    if (chosen == "none") {
-        if (lastSubtitlePreferredLanguage == chosen) return
-        // Recorded first, so the settings observer does not treat this as a change to re-select for.
-        lastSubtitlePreferredLanguage = chosen
-    } else {
-        val after = subtitleLanguagesAfterPlayerChoice(_uiState.value.subtitleStyle, chosen) ?: return
-        lastSubtitlePreferredLanguage = after.first
-        lastSubtitleSecondaryLanguage = after.second
-        lastSubtitleTertiaryLanguage = after.third
-    }
+private fun PlayerRuntimeController.rememberSubtitleLanguagePreference(language: String) {
+    val chosen = playerSettingsDataStore.selectableSubtitleLanguage(language) ?: return
+    val after = subtitleLanguagesAfterPlayerChoice(_uiState.value.subtitleStyle, chosen) ?: return
+    lastSubtitlePreferredLanguage = after.first
+    lastSubtitleSecondaryLanguage = after.second
+    lastSubtitleTertiaryLanguage = after.third
     scope.launch {
-        runCatching { playerSettingsDataStore.rememberPlayerSubtitleChoice(chosen.takeUnless { it == "none" }) }
+        runCatching { playerSettingsDataStore.rememberPlayerSubtitleChoice(chosen) }
     }
 }
 
@@ -490,7 +500,6 @@ internal fun PlayerRuntimeController.rememberSubtitleDisabled() {
         basePreference
             .copy(subtitle = PlayerRuntimeController.RememberedSubtitleSelection.Disabled)
     persistTrackPreference()
-    rememberSubtitleLanguagePreference(null)
 }
 
 internal fun PlayerRuntimeController.buildAddonSubtitleTrackId(subtitle: Subtitle): String {
@@ -504,7 +513,7 @@ internal fun PlayerRuntimeController.isMpvAddonSubtitleTrackActive(
     if (!isUsingMpvEngine()) return false
 
     val targetTrackId = buildAddonSubtitleTrackId(subtitle)
-    return mpvView?.readTrackSnapshot()?.subtitleTracks?.any { track ->
+    return mpvView?.latestTrackSnapshot()?.subtitleTracks?.any { track ->
         if (!track.isExternal || !track.isSelected) return@any false
         val normalizedTrackName = track.name.trim()
         normalizedTrackName.equals(targetTrackId, ignoreCase = true) ||
@@ -564,8 +573,12 @@ internal fun PlayerRuntimeController.selectAddonSubtitle(subtitle: Subtitle) {
         val wasPlaying = isPlaybackCurrentlyPlaying()
         val normalizedLang = PlayerSubtitleUtils.normalizeLanguageCode(subtitle.lang)
         val trackTitle = buildAddonSubtitleTrackId(subtitle)
-        scope.launch {
-            val localPath = try {
+        AutoSyncSyncedSubtitle.clear() // AutoSync hook
+        mpvAddonSubtitleSelectionJob?.cancel()
+        val view = mpvView ?: return
+        val mediaToken = view.mediaToken()
+        mpvAddonSubtitleSelectionJob = scope.launch {
+            val localPath = if (com.nuvio.tv.core.usenet.UsenetSidecar.isSubtitleUrl(subtitle.url)) subtitle.url else try {
                 val decodedBody = downloadSubtitleBody(subtitle.url, subtitle.lang, subtitle.headers)
                 val sanitized = SubtitleMojibakeSanitizer.sanitize(decodedBody).toString()
                 val cacheDir = java.io.File(context.cacheDir, "subtitles").also { it.mkdirs() }
@@ -573,17 +586,21 @@ internal fun PlayerRuntimeController.selectAddonSubtitle(subtitle: Subtitle) {
                 val file = java.io.File(cacheDir, "mpv_${subtitle.id.hashCode()}.$ext")
                 file.writeText(sanitized, Charsets.UTF_8)
                 file.absolutePath
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(PlayerRuntimeController.TAG, "Failed to cache normalized subtitle for MPV, falling back to URL", e)
                 subtitle.url
             }
 
-            val added = mpvView?.addAndSelectExternalSubtitle(
+            if (mpvView !== view) return@launch
+            val added = view.addAndSelectExternalSubtitle(
                 url = localPath,
                 title = trackTitle,
-                language = normalizedLang
-            ) == true
-            if (!added) return@launch
+                language = normalizedLang,
+                expectedMedia = mediaToken
+            )
+            if (!added || mpvView !== view || !view.isMediaCurrent(mediaToken)) return@launch
 
             pendingAddonSubtitleLanguage = null
             pendingAddonSubtitleTrackId = null
@@ -723,7 +740,9 @@ internal fun PlayerRuntimeController.attachAddonSubtitleViaMediaReload(subtitle:
             responseHeaders = currentStreamResponseHeaders,
             mimeTypeOverride = currentStreamMimeType,
             audioDelayUsProvider = audioDelayUs::get,
-            cacheKey = currentStreamCacheKey
+            cacheKey = currentStreamCacheKey,
+            bluray = currentStreamBluray,
+            clearKeys = currentClearKeys
         ),
         currentPosition
     )
@@ -781,8 +800,28 @@ internal fun PlayerRuntimeController.rememberAddonSubtitleSelection(subtitle: Su
     rememberSubtitleLanguagePreference(PlayerSubtitleUtils.normalizeLanguageCode(subtitle.lang))
 }
 
-private fun PlayerRuntimeController.currentTrackPreferenceForPersistence(): PlayerRuntimeController.TrackPreference {
-    return rememberedTrackPreference ?: persistedTrackPreference ?: PlayerRuntimeController.TrackPreference()
+internal fun PlayerRuntimeController.currentTrackPreferenceForPersistence(): PlayerRuntimeController.TrackPreference {
+    return trackPreferenceForPersistence(
+        remembered = rememberedTrackPreference,
+        pending = persistedTrackPreference,
+        loaded = loadedTrackPreference?.takeIf { it.first == contentId }?.second
+    )
+}
+
+/**
+ * What gets saved for the title. A restore drops the fields it has applied (or could not match on this stream) from
+ * [pending], so the loaded copy fills them back in and a later save keeps them.
+ */
+internal fun trackPreferenceForPersistence(
+    remembered: PlayerRuntimeController.TrackPreference?,
+    pending: PlayerRuntimeController.TrackPreference?,
+    loaded: PlayerRuntimeController.TrackPreference?
+): PlayerRuntimeController.TrackPreference {
+    if (remembered != null) return remembered
+    return PlayerRuntimeController.TrackPreference(
+        audio = pending?.audio ?: loaded?.audio,
+        subtitle = pending?.subtitle ?: loaded?.subtitle
+    )
 }
 
 internal fun PlayerRuntimeController.persistTrackPreference() {

@@ -8,6 +8,14 @@ import com.nuvio.tv.ui.components.canStream
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import com.nuvio.tv.R
+import com.nuvio.tv.LocalRootContentInset
+import com.nuvio.tv.LocalRootRoutes
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavGraphBuilder
 
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.EnterTransition
@@ -15,11 +23,14 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
@@ -29,6 +40,7 @@ import com.nuvio.tv.ui.screens.CatalogSeeAllScreen
 import com.nuvio.tv.ui.screens.ExperienceModeSelectionScreen
 import com.nuvio.tv.ui.screens.LayoutSelectionScreen
 import com.nuvio.tv.ui.screens.detail.MetaDetailsScreen
+import com.nuvio.tv.ui.screens.calendar.openCalendarWatchTarget
 import com.nuvio.tv.ui.screens.home.HomeScreen
 import com.nuvio.tv.ui.screens.addon.AddonManagerScreen
 import com.nuvio.tv.ui.screens.addon.CatalogOrderScreen
@@ -67,7 +79,33 @@ fun NuvioNavHost(
     hideBuiltInHeaders: Boolean = false
 ) {
     PlaybackAvailabilityProvider {
-        PlaybackNavHost(navController, startDestination, hideBuiltInHeaders)
+        // The NavController keeps its back stack ViewModels in the store of the owner it is
+        // composed under, so use the session store when MainActivity provides one.
+        val navViewModelStoreOwner = LocalNavViewModelStoreOwner.current
+            ?: checkNotNull(LocalViewModelStoreOwner.current)
+        CompositionLocalProvider(LocalViewModelStoreOwner provides navViewModelStoreOwner) {
+            PlaybackNavHost(navController, startDestination, hideBuiltInHeaders)
+            if (com.nuvio.tv.domain.model.ScoutFeature.available) {
+                val entry = navController.currentBackStackEntryAsState().value
+                com.nuvio.tv.ui.scout.ScoutAskHost(
+                    isPlayerShowing = entry?.destination?.route?.startsWith("player/") == true
+                )
+            }
+        }
+    }
+}
+
+// Root destinations carry the legacy sidebar inset themselves so the NavHost container
+// keeps a constant width while navigating between root and non-root routes.
+private fun NavGraphBuilder.rootComposable(
+    route: String,
+    content: @Composable (NavBackStackEntry) -> Unit
+) {
+    composable(route) { backStackEntry ->
+        val inset = if (route in LocalRootRoutes.current) LocalRootContentInset.current else 0.dp
+        Box(modifier = Modifier.padding(start = inset)) {
+            content(backStackEntry)
+        }
     }
 }
 
@@ -79,6 +117,8 @@ private fun PlaybackNavHost(
 ) {
     val playbackAvailability = LocalPlaybackAvailability.current
     val context = LocalContext.current
+    val scoutNav: com.nuvio.tv.ui.screens.scout.ScoutNavViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+    val scoutMixNav: com.nuvio.tv.ui.screens.scout.ScoutMixNavViewModel = androidx.hilt.navigation.compose.hiltViewModel()
     fun isStreamToPlayer(from: String, to: String): Boolean {
         return from.startsWith("stream/") && to.startsWith("player/")
     }
@@ -167,7 +207,7 @@ private fun PlaybackNavHost(
             )
         }
 
-        composable(Screen.Home.route) {
+        rootComposable(Screen.Home.route) {
             fun createContinueWatchingRoute(
                 item: ContinueWatchingItem,
                 manualSelection: Boolean = false,
@@ -232,6 +272,7 @@ private fun PlaybackNavHost(
             }
 
             HomeScreen(
+                onNavigateToAddons = { navController.navigate(Screen.AddonManager.route) },
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
                     com.nuvio.tv.core.performance.DetailEntryTrace.begin()
                     val heroArtwork = HeroBackdropState.consumeArtworkForTitle(itemId, itemType)
@@ -274,7 +315,23 @@ private fun PlaybackNavHost(
                     navController.navigate(Screen.CatalogSeeAll.createRoute(catalogId, addonId, type))
                 },
                 onNavigateToFolderDetail = { collectionId, folderId ->
-                    navController.navigate(Screen.FolderDetail.createRoute(collectionId, folderId))
+                    val scoutTile = collectionId == com.nuvio.tv.core.scout.ScoutCatalogProvider.TILES_COLLECTION_ID
+                    val surprise = if (scoutTile && folderId == com.nuvio.tv.core.scout.ScoutCatalogProvider.FOLDER_SURPRISE) scoutNav.surprisePick() else null
+                    when {
+                        collectionId == com.nuvio.tv.core.scout.ScoutMixCatalogProvider.COLLECTION_ID &&
+                            folderId == com.nuvio.tv.core.scout.ScoutMixCatalogProvider.FOLDER_MORE ->
+                            navController.navigate(Screen.ScoutMixes.route)
+                        collectionId == com.nuvio.tv.core.scout.ScoutMixCatalogProvider.COLLECTION_ID ->
+                            navController.navigate(Screen.ScoutMix.createRoute(folderId))
+                        surprise != null -> navController.navigate(
+                            Screen.Detail.createRoute("tmdb:${surprise.tmdbId}", if (surprise.tv) "series" else "movie", null)
+                        )
+                        scoutTile && folderId in setOf(
+                            com.nuvio.tv.core.scout.ScoutCatalogProvider.FOLDER_SURPRISE,
+                            com.nuvio.tv.core.scout.ScoutCatalogProvider.FOLDER_MORE
+                        ) -> navController.navigate(Screen.Scout.route)
+                        else -> navController.navigate(Screen.FolderDetail.createRoute(collectionId, folderId))
+                    }
                 }
             )
         }
@@ -465,7 +522,10 @@ private fun PlaybackNavHost(
             arguments = listOf(
                 navArgument("videoId") { type = NavType.StringType },
                 navArgument("contentType") { type = NavType.StringType },
-                navArgument("title") { type = NavType.StringType },
+                navArgument("title") {
+                    type = NavType.StringType
+                    nullable = true
+                },
                 navArgument("poster") {
                     type = NavType.StringType
                     nullable = true
@@ -522,6 +582,11 @@ private fun PlaybackNavHost(
                     defaultValue = null
                 },
                 navArgument("manualSelection") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = "false"
+                },
+                navArgument("pickForMe") {
                     type = NavType.StringType
                     nullable = true
                     defaultValue = "false"
@@ -643,7 +708,11 @@ private fun PlaybackNavHost(
                                 contentLanguage = playbackInfo.contentLanguage,
                                 launchStartedAtMs = playbackInfo.launchStartedAtMs
                                     ?: SystemClock.elapsedRealtime(),
-                                profileId = playbackInfo.profileId
+                                profileId = playbackInfo.profileId,
+                                audioDelayMs = playbackInfo.audioDelayMs,
+                                audioDelayLanguage = playbackInfo.audioDelayLanguage,
+                                clearKeys = playbackInfo.clearKeys,
+                                streamType = playbackInfo.streamType
                             )
                         )
                     }
@@ -687,7 +756,12 @@ private fun PlaybackNavHost(
                                 contentLanguage = playbackInfo.contentLanguage,
                                 launchStartedAtMs = playbackInfo.launchStartedAtMs
                                     ?: SystemClock.elapsedRealtime(),
-                                profileId = playbackInfo.profileId
+                                profileId = playbackInfo.profileId,
+                                audioDelayMs = playbackInfo.audioDelayMs,
+                                audioDelayLanguage = playbackInfo.audioDelayLanguage,
+                                clearKeys = playbackInfo.clearKeys,
+                                fromLinkCache = playbackInfo.fromLinkCache,
+                                streamType = playbackInfo.streamType
                             )
                         ) {
                             popUpTo(Screen.Stream.route) { inclusive = true }
@@ -701,7 +775,10 @@ private fun PlaybackNavHost(
             route = Screen.Player.route,
             arguments = listOf(
                 navArgument("streamUrl") { type = NavType.StringType },
-                navArgument("title") { type = NavType.StringType },
+                navArgument("title") {
+                    type = NavType.StringType
+                    nullable = true
+                },
                 navArgument("streamName") {
                     type = NavType.StringType
                     nullable = true
@@ -777,6 +854,16 @@ private fun PlaybackNavHost(
                     nullable = true
                     defaultValue = "false"
                 },
+                navArgument("fromLinkCache") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = "false"
+                },
+                navArgument("streamType") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
                 navArgument("returnToDetailOnBack") {
                     type = NavType.StringType
                     nullable = true
@@ -846,6 +933,21 @@ private fun PlaybackNavHost(
                     type = NavType.StringType
                     nullable = true
                     defaultValue = null
+                },
+                navArgument("audioDelayMs") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("audioDelayLanguage") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("clearKeys") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
                 }
             )
         ) { backStackEntry ->
@@ -893,8 +995,11 @@ private fun PlaybackNavHost(
             }
 
             PlayerScreen(
-                onBackPress = { currentVideoId, currentSeason, currentEpisode, autoPlayEnabled, playbackCompleted ->
+                onBackPress = onBackPress@{ currentVideoId, currentSeason, currentEpisode, autoPlayEnabled, playbackCompleted ->
                     val args = backStackEntry.arguments
+                    if (scoutMixNav.backPressed(args?.getString("contentId"), watched = playbackCompleted) &&
+                        navController.popBackStack(Screen.ScoutMix.route, inclusive = false)
+                    ) return@onBackPress
                     val initialSeason = args?.getString("season")?.toIntOrNull()
                     val initialEpisode = args?.getString("episode")?.toIntOrNull()
                     val episodeChangedInPlace = (currentSeason != null || currentEpisode != null) &&
@@ -946,6 +1051,20 @@ private fun PlaybackNavHost(
                             // autoplay moved to next episode — skip Stream, go to detail
                             if (returnToDetailOnBack && contentType.equals("series", ignoreCase = true) && contentId.isNotBlank()) {
                                 returnToDetail()
+                            } else if (
+                                navController.previousBackStackEntry?.destination?.route
+                                    ?.startsWith("stream/") == true
+                            ) {
+                                // Binge group reuse keeps the first episode's manual Stream screen
+                                // below the player; drop it like the autoplay path does
+                                navController.popBackStack(Screen.Stream.route, inclusive = true)
+                                navController.currentBackStackEntry
+                                    ?.takeIf { it.destination.route?.startsWith("detail/") == true }
+                                    ?.savedStateHandle
+                                    ?.let { state ->
+                                        state["returnFocusSeason"] = focusSeason
+                                        state["returnFocusEpisode"] = focusEpisode
+                                    }
                             } else {
                                 navController.popBackStack()
                             }
@@ -992,8 +1111,14 @@ private fun PlaybackNavHost(
                         }
                     }
                 },
-                onPlaybackEnded = { nextVideoId, nextSeason, nextEpisode, exitReason ->
+                onPlaybackEnded = onPlaybackEnded@{ nextVideoId, nextSeason, nextEpisode, exitReason ->
                     val args = backStackEntry.arguments
+                    if (exitReason == PlayerExitReason.ScoutMixNext && scoutMixNav.nextChosen(args?.getString("contentId")) &&
+                        navController.popBackStack(Screen.ScoutMix.route, inclusive = false)
+                    ) return@onPlaybackEnded
+                    if (nextVideoId == null && scoutMixNav.playbackEnded(args?.getString("contentId")) &&
+                        navController.popBackStack(Screen.ScoutMix.route, inclusive = false)
+                    ) return@onPlaybackEnded
                     val contentType = args?.getString("contentType").orEmpty()
                     val contentId = args?.getString("contentId").orEmpty()
                     val returnToDetailOnBack = args?.getString("returnToDetailOnBack")
@@ -1160,11 +1285,81 @@ private fun PlaybackNavHost(
             )
         }
 
-        composable(Screen.Search.route) { backStackEntry ->
+        composable(Screen.ScoutAsk.route) {
+            com.nuvio.tv.ui.screens.scout.ask.AskScreen(
+                onOpenTitle = { itemId, itemType ->
+                    navController.navigate(Screen.Detail.createRoute(itemId = itemId, itemType = itemType))
+                },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(
+            route = Screen.ScoutAskQuestion.route,
+            arguments = listOf(navArgument("q") { type = NavType.StringType })
+        ) {
+            com.nuvio.tv.ui.screens.scout.ask.AskScreen(
+                onOpenTitle = { itemId, itemType ->
+                    navController.navigate(Screen.Detail.createRoute(itemId = itemId, itemType = itemType))
+                },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(
+            route = Screen.ScoutMix.route,
+            arguments = listOf(
+                navArgument("mixId") { type = NavType.StringType },
+                navArgument("play") { type = NavType.StringType; nullable = true; defaultValue = null }
+            )
+        ) {
+            com.nuvio.tv.ui.screens.scout.ScoutMixScreen(
+                onBack = { navController.popBackStack() },
+                onPlay = { pick, pickForMe ->
+                    navController.navigate(
+                        Screen.Stream.createRoute(
+                            videoId = pick.video.id,
+                            contentType = pick.meta.apiType,
+                            title = pick.meta.name,
+                            poster = pick.meta.poster,
+                            backdrop = pick.meta.backdropUrl,
+                            logo = pick.meta.logo,
+                            season = pick.video.season,
+                            episode = pick.video.episode,
+                            episodeName = pick.video.title,
+                            genres = pick.meta.genres.joinToString(", "),
+                            year = pick.meta.releaseInfo,
+                            contentId = pick.meta.id,
+                            contentName = pick.meta.name,
+                            runtime = pick.video.runtime,
+                            pickForMe = pickForMe
+                        )
+                    )
+                },
+                onOpenShow = { show ->
+                    navController.navigate(Screen.Detail.createRoute(show.id, show.type, show.addonBaseUrl))
+                },
+                onFindShow = { navController.navigate(Screen.Search.route) },
+                onAdjust = { recipe -> navController.navigate(Screen.ScoutMixOwn.createRoute(recipe)) }
+            )
+        }
+
+        composable(
+            route = Screen.ScoutMixOwn.route,
+            arguments = listOf(navArgument("recipe") { type = NavType.StringType; nullable = true; defaultValue = null })
+        ) {
+            com.nuvio.tv.ui.screens.scout.ScoutMixOwnScreen(
+                onBack = { navController.popBackStack() },
+                onMade = { id -> navController.navigate(Screen.ScoutMix.createRoute(id, play = true)) }
+            )
+        }
+
+        rootComposable(Screen.Search.route) { backStackEntry ->
             val searchViewModel: com.nuvio.tv.ui.screens.search.SearchViewModel =
                 androidx.hilt.navigation.compose.hiltViewModel(backStackEntry)
             SearchScreen(
                 viewModel = searchViewModel,
+                onAskScout = { question -> navController.navigate(Screen.ScoutAskQuestion.createRoute(question)) },
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
                     val heroBackdrop = HeroBackdropState.consumeAndClear()
                     navController.navigate(
@@ -1185,7 +1380,7 @@ private fun PlaybackNavHost(
             )
         }
 
-        composable(Screen.Discover.route) {
+        rootComposable(Screen.Discover.route) {
             DiscoverScreen(
                 showBuiltInHeader = !hideBuiltInHeaders,
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
@@ -1202,7 +1397,7 @@ private fun PlaybackNavHost(
             )
         }
 
-        composable(Screen.Library.route) {
+        rootComposable(Screen.Library.route) {
             LibraryScreen(
                 showBuiltInHeader = !hideBuiltInHeaders,
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
@@ -1235,21 +1430,24 @@ private fun PlaybackNavHost(
             )
         }
 
-        composable(Screen.Calendar.route) {
+        rootComposable(Screen.Calendar.route) {
             com.nuvio.tv.ui.screens.calendar.CalendarScreen(
                 showBuiltInHeader = !hideBuiltInHeaders,
                 onOpenTitle = { row ->
                     val itemId = row.contentId ?: return@CalendarScreen
                     navController.navigate(Screen.Detail.createRoute(itemId, row.apiType))
-                }
+                },
+                onWatch = { target -> navController.openCalendarWatchTarget(target) }
             )
         }
 
-        composable(Screen.Settings.route) {
+        rootComposable(Screen.Settings.route) {
             SettingsScreen(
                 showBuiltInHeader = !hideBuiltInHeaders,
                 onNavigateToAddons = { navController.navigate(Screen.AddonManager.route) },
                 onNavigateToPlugins = { navController.navigate(Screen.Plugins.route) },
+                onNavigateToScoutTaste = { navController.navigate(Screen.ScoutTaste.route) },
+                onNavigateToScoutRoute = { route -> navController.navigate(route) },
                 onNavigateToWatchParty = { navController.navigate(Screen.WatchParty.route) },
                 onNavigateToAuthQrSignIn = { navController.navigate(Screen.AuthQrSignIn.route) },
                 onNavigateToManageProfiles = { navController.navigate(Screen.ManageProfiles.route) },
@@ -1284,7 +1482,8 @@ private fun PlaybackNavHost(
 
         composable(Screen.WatchParty.route) {
             PartyScreen(
-                onBackPress = { navController.popBackStack() }
+                onBackPress = { navController.popBackStack() },
+                onSignIn = { navController.navigate(Screen.AuthQrSignIn.route) }
             )
         }
 
@@ -1326,6 +1525,10 @@ private fun PlaybackNavHost(
             )
         }
 
+        composable(Screen.FormatCheck.route) {
+            com.nuvio.tv.ui.screens.settings.FormatCheckScreen(onBackPress = { navController.popBackStack() })
+        }
+
         composable(Screen.AddonManager.route) {
             AddonManagerScreen(
                 showBuiltInHeader = !hideBuiltInHeaders,
@@ -1361,6 +1564,44 @@ private fun PlaybackNavHost(
             )
         ) {
             com.nuvio.tv.ui.screens.collection.CollectionEditorScreen(
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(Screen.ScoutQuickStart.route) {
+            com.nuvio.tv.ui.screens.scout.ScoutQuickStartScreen(onDone = { navController.popBackStack() })
+        }
+
+        composable(Screen.ScoutWords.route) {
+            com.nuvio.tv.ui.screens.scout.ScoutWordsScreen()
+        }
+
+        rootComposable(Screen.Scout.route) {
+            com.nuvio.tv.ui.screens.scout.ScoutQuickStartGate(onOffer = { navController.navigate(Screen.ScoutQuickStart.route) })
+            val askAccess: com.nuvio.tv.ui.screens.scout.ask.AskAccessViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+            val askHasKey by askAccess.hasKey.collectAsStateWithLifecycle()
+            ScoutPageRoute(navController, askHasKey, startOnTaste = false)
+        }
+
+        composable(Screen.ScoutMixes.route) {
+            val askAccess: com.nuvio.tv.ui.screens.scout.ask.AskAccessViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+            val askHasKey by askAccess.hasKey.collectAsStateWithLifecycle()
+            ScoutPageRoute(navController, askHasKey, startOnTaste = false, startOnMixes = true)
+        }
+
+        composable(Screen.ScoutTaste.route) {
+            val askAccess: com.nuvio.tv.ui.screens.scout.ask.AskAccessViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+            val askHasKey by askAccess.hasKey.collectAsStateWithLifecycle()
+            ScoutPageRoute(navController, askHasKey, startOnTaste = true)
+        }
+
+        composable(Screen.ScoutPicker.route) {
+            com.nuvio.tv.ui.screens.scout.ScoutPickerScreen(
+                onOpenSlice = { sliceId ->
+                    navController.navigate(
+                        Screen.FolderDetail.createRoute(com.nuvio.tv.core.scout.ScoutCatalogProvider.TILES_COLLECTION_ID, sliceId)
+                    )
+                },
                 onBack = { navController.popBackStack() }
             )
         }
@@ -1507,4 +1748,25 @@ private fun PlaybackNavHost(
             )
         }
     }
+}
+
+@androidx.compose.runtime.Composable
+private fun ScoutPageRoute(navController: androidx.navigation.NavHostController, askHasKey: Boolean, startOnTaste: Boolean, startOnMixes: Boolean = false) {
+    com.nuvio.tv.ui.screens.scout.ScoutScreen(
+        onOpenTitle = { id, type -> navController.navigate(Screen.Detail.createRoute(id, type, null)) },
+        onPlayTitle = { id, type, backdrop, logo ->
+            navController.navigate(Screen.Detail.createRoute(id, type, null, heroBackdropUrl = backdrop, playOnLoad = true, heroLogoUrl = logo))
+        },
+        onOpenPicker = { navController.navigate(Screen.ScoutPicker.route) },
+        onOpenPerson = { id, name, crew -> navController.navigate(Screen.CastDetail.createRoute(id, name, crew)) },
+        onOpenSlice = { sliceId ->
+            navController.navigate(Screen.FolderDetail.createRoute(com.nuvio.tv.core.scout.ScoutCatalogProvider.TILES_COLLECTION_ID, sliceId))
+        },
+        onAsk = if (askHasKey) { { navController.navigate(Screen.ScoutAsk.route) } } else null,
+        startOnTaste = startOnTaste,
+        startOnMixes = startOnMixes,
+        onPlayMix = { id -> navController.navigate(Screen.ScoutMix.createRoute(id, play = true)) },
+        onOpenMix = { id -> navController.navigate(Screen.ScoutMix.createRoute(id)) },
+        onMixOwn = { recipe -> navController.navigate(Screen.ScoutMixOwn.createRoute(recipe)) }
+    )
 }

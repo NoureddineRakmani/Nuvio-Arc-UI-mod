@@ -125,6 +125,23 @@ class ServerRepositoryTest {
     }
 
     @Test
+    fun aServerLeftOutOfTheOfferedListIsNotDeletedByThePull() {
+        repository.store(connection("c1", "k1"), "token-one")
+        repository.store(connection("c2", "k2").copy(remoteServerId = "s2"), "token-two")
+        repository.setSyncEnabled(true)
+        val stored = persistence.values.getValue(1)
+        persistence.values[1] = stored.replace(""""k2":"token-two"""", "").replace(",}", "}").replace("{,", "{")
+        assertTrue(persistence.values.getValue(1) != stored)
+        val reloaded = ServerRepository(persistence, emptyList(), CoroutineScope(Dispatchers.Unconfined))
+
+        val snapshot = reloaded.syncSnapshot(1)!!
+        assertEquals(listOf("c1"), snapshot.servers.map { it.id })
+        assertTrue(reloaded.applySync(snapshot, emptyList(), emptySet()))
+
+        assertEquals(listOf("c2"), reloaded.uiState.value.connections.map { it.id })
+    }
+
+    @Test
     fun keepsConnectionsAndTokensPerProfile() {
         repository.store(connection("c1", "k1"), "token-one")
         assertEquals("token-one", repository.session("c1")?.token)
@@ -137,6 +154,20 @@ class ServerRepositoryTest {
         assertEquals(listOf("c1"), repository.uiState.value.connections.map { it.id })
         assertEquals("token-one", repository.session("c1")?.token)
         assertFalse(persistence.values.getValue(1).contains("token-two"))
+    }
+
+    @Test
+    fun deviceIdIsSeparateForEachSecondaryProfile() {
+        assertEquals("device-1", repository.profileDeviceId("device-1"))
+
+        repository.selectProfile(2)
+        assertEquals("device-1-p2", repository.profileDeviceId("device-1"))
+
+        repository.selectProfile(3)
+        assertEquals("device-1-p3", repository.profileDeviceId("device-1"))
+
+        repository.selectProfile(1)
+        assertEquals("device-1", repository.profileDeviceId("device-1"))
     }
 
     @Test
@@ -257,5 +288,47 @@ class ServerRepositoryTest {
 
         assertEquals(ServerFailure.NOT_FOUND, missing.failure)
         assertEquals(ServerFailure.UNREACHABLE, disabled.failure)
+    }
+
+    @Test
+    fun aSavedListThatCannotBeReadIsNotSavedOver() {
+        repository.store(connection("c1", "k1"), "token-one")
+        repository.store(connection("c2", "k2").copy(remoteServerId = "s2"), "token-two")
+        val saved = persistence.values.getValue(1)
+        persistence.unreadable += 1
+
+        val reloaded = ServerRepository(persistence, emptyList(), CoroutineScope(Dispatchers.Unconfined))
+        reloaded.ensureLoaded()
+        assertTrue(reloaded.uiState.value.connections.isEmpty())
+        reloaded.store(connection("c3", "k3").copy(remoteServerId = "s3"), "token-three")
+        assertEquals(saved, persistence.values.getValue(1))
+
+        persistence.unreadable -= 1
+        val again = ServerRepository(persistence, emptyList(), CoroutineScope(Dispatchers.Unconfined))
+        again.ensureLoaded()
+        assertEquals(listOf("c1", "c2"), again.uiState.value.connections.map { it.id })
+    }
+
+    @Test
+    fun theSavedListComesBackWhenItReadsAgainAndIsNeverSavedOver() {
+        repository.store(connection("c1", "k1"), "token-one")
+        repository.store(connection("c2", "k2").copy(remoteServerId = "s2"), "token-two")
+        val saved = persistence.values.getValue(1)
+        persistence.unreadable += 1
+        val reloaded = ServerRepository(persistence, emptyList(), CoroutineScope(Dispatchers.Unconfined))
+        reloaded.ensureLoaded()
+        reloaded.store(connection("c3", "k3").copy(remoteServerId = "s3"), "token-three")
+        assertEquals(saved, persistence.values.getValue(1))
+        assertNull(reloaded.syncSnapshot(1))
+
+        persistence.unreadable -= 1
+        reloaded.ensureLoaded()
+        assertEquals(saved, persistence.values.getValue(1))
+        assertEquals(listOf("c1", "c2"), reloaded.uiState.value.connections.map { it.id })
+
+        reloaded.store(connection("c3", "k3").copy(remoteServerId = "s3"), "token-three")
+        val after = ServerRepository(persistence, emptyList(), CoroutineScope(Dispatchers.Unconfined))
+        after.ensureLoaded()
+        assertEquals(listOf("c1", "c2", "c3"), after.uiState.value.connections.map { it.id })
     }
 }

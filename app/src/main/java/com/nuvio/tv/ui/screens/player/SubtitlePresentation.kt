@@ -1,12 +1,16 @@
 package com.nuvio.tv.ui.screens.player
 
+import android.text.style.StyleSpan
+import android.text.style.MetricAffectingSpan
+import android.text.TextPaint
+import android.os.Build
+import android.graphics.Typeface
 import android.graphics.Bitmap
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.AbsoluteSizeSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.TypefaceSpan
-import android.text.style.StyleSpan
 import android.text.style.ForegroundColorSpan
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -43,24 +47,77 @@ internal fun resizedSubtitleAnchor(position: Float, before: Float, after: Float,
     return position + (before - after) * (reference - fraction)
 }
 
+/** The user's font and size replace authored ones; italic, bold and underline stay. */
+internal fun isAuthoredFontSpan(span: Any): Boolean =
+    span is AbsoluteSizeSpan || span is RelativeSizeSpan || span is TypefaceSpan
+
+/**
+ * With the Bold setting on, the typeface is already bold. A StyleSpan asks Android for that face's bold again (700 + 300),
+ * and Android thickens it by faking bold, so italic lines came out heavier than the rest.
+ */
+internal fun subtitleItalicNeedsOwnWeight(spanStyle: Int, boldSetting: Boolean, preserveAss: Boolean): Boolean =
+    boldSetting && !preserveAss && (spanStyle and Typeface.ITALIC) != 0
+
+/** Italic at the weight the line already has. */
+internal class SubtitleBoldItalicSpan : MetricAffectingSpan() {
+    override fun updateDrawState(paint: TextPaint) = apply(paint)
+
+    override fun updateMeasureState(paint: TextPaint) = apply(paint)
+
+    private fun apply(paint: TextPaint) {
+        if (Build.VERSION.SDK_INT >= 28) {
+            paint.typeface = Typeface.create(paint.typeface ?: Typeface.DEFAULT, BOLD_WEIGHT, true)
+        } else {
+            paint.textSkewX = FAKE_ITALIC_SKEW
+        }
+    }
+
+    override fun equals(other: Any?): Boolean = other is SubtitleBoldItalicSpan
+
+    override fun hashCode(): Int = SubtitleBoldItalicSpan::class.hashCode()
+
+    private companion object {
+        const val BOLD_WEIGHT = 700
+        const val FAKE_ITALIC_SKEW = -0.25f
+    }
+}
+
 internal class SubtitlePresentation {
     // Work happens at cue changes, never on a video frame. Bound retained bitmap memory.
-    private val originals = java.util.WeakHashMap<Cue, Cue>()
+    // Keyed by identity: hashing a cue walks its whole text and every span, which is slow for long cues.
+    private val originals = ArrayDeque<Pair<java.lang.ref.WeakReference<Cue>, Cue>>()
+
+    private fun originalOf(cue: Cue): Cue? = originals.firstOrNull { it.first.get() === cue }?.second
+
+    private fun remember(result: Cue, original: Cue) {
+        originals.removeAll { it.first.get().let { key -> key == null || key === result } }
+        originals.addFirst(java.lang.ref.WeakReference(result) to original)
+        while (originals.size > MAX_REMEMBERED) originals.removeLast()
+    }
     private var originalBitmap: Bitmap? = null
     private var dimmedBitmap: Bitmap? = null
 
     @Synchronized
-    fun apply(input: Cue, style: SubtitleStyleSettings, dim: Boolean, preserveAss: Boolean): Cue {
-        val cue = originals[input] ?: input
+    fun apply(input: Cue, style: SubtitleStyleSettings, dim: Boolean, preserveAss: Boolean, edgeSpan: SubtitleEdgeSpan? = null): Cue {
+        val cue = originalOf(input) ?: input
         var builder: Cue.Builder? = null
         val text = cue.text
-        if (text is Spanned) {
+        if (text != null && (text is Spanned || (edgeSpan != null && text.isNotEmpty()))) {
             val result = SpannableString(text)
             var changed = false
             for (span in result.getSpans(0, result.length, Any::class.java)) {
-                if (!preserveAss && (span is AbsoluteSizeSpan || span is RelativeSizeSpan ||
-                    span is TypefaceSpan || span is StyleSpan)) {
+                if (span is SubtitleEdgeSpan) {
                     result.removeSpan(span)
+                    changed = true
+                } else if (!preserveAss && isAuthoredFontSpan(span)) {
+                    result.removeSpan(span)
+                    changed = true
+                } else if (span is StyleSpan && subtitleItalicNeedsOwnWeight(span.style, style.bold, preserveAss)) {
+                    val start = result.getSpanStart(span)
+                    val end = result.getSpanEnd(span)
+                    val flags = result.getSpanFlags(span)
+                    result.removeSpan(span)
+                    result.setSpan(SubtitleBoldItalicSpan(), start, end, flags)
                     changed = true
                 } else if (dim && span is ForegroundColorSpan) {
                     val color = capSubtitleHighlight(span.foregroundColor)
@@ -74,7 +131,16 @@ internal class SubtitlePresentation {
                     }
                 }
             }
+            if (edgeSpan != null) {
+                result.setSpan(edgeSpan, 0, result.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+                changed = true
+            }
             if (changed) builder = cue.buildUpon().setText(result)
+        }
+        if (preserveAss && cue.bitmap == null && cue.textSize != Cue.DIMEN_UNSET) {
+            // An ASS line with its own size follows the ASS size setting, like the lines without one.
+            val scale = assScale(style.assSize)
+            if (scale != 1f) builder = (builder ?: cue.buildUpon()).setTextSize(cue.textSize * scale, cue.textSizeType)
         }
         val bitmap = cue.bitmap
         if (bitmap != null) {
@@ -112,9 +178,13 @@ internal class SubtitlePresentation {
         }
         val result = builder?.build() ?: cue
         if (result !== cue) {
-            originals[result] = cue
+            remember(result, cue)
         }
         return result
+    }
+
+    private companion object {
+        const val MAX_REMEMBERED = 16
     }
 }
 
@@ -124,7 +194,10 @@ internal fun PlayerRuntimeController.presentSubtitleCue(cue: Cue): Cue {
     val url = state.selectedAddonSubtitle?.url.orEmpty()
     val ass = codec.contains("ass", true) || codec.contains("ssa", true) ||
         url.contains(".ass", true) || url.contains(".ssa", true)
-    return subtitlePresentation.apply(cue, state.subtitleStyle, state.dimHdrOverlays && state.isHdrVideo, ass || (codec.isBlank() && url.isBlank()))
+    return subtitlePresentation.apply(
+        cue, state.subtitleStyle, state.isEditingHdrSubtitleStyle, ass || (codec.isBlank() && url.isBlank()),
+        if (ass) null else subtitleEdgeSpan(state.subtitleStyle)
+    )
 }
 
 /** Track labels (including SDH) do not identify the rendering format. */

@@ -45,6 +45,7 @@ internal data class WatchVersionWire(
     @SerialName("video_tracks") val videoTracks: List<VideoTrackWire> = emptyList(),
     @SerialName("audio_tracks") val audioTracks: List<AudioTrackWire> = emptyList(),
     @SerialName("marker_segments") val markerSegments: List<MarkerWire> = emptyList(),
+    val chapters: List<ChapterWire> = emptyList(),
     @SerialName("trickplay_available") val trickplayAvailable: Boolean = false
 )
 
@@ -65,6 +66,12 @@ internal data class AudioTrackWire(
     val language: String? = null,
     val title: String? = null,
     val default: Boolean = false
+)
+
+@Serializable
+internal data class ChapterWire(
+    val title: String? = null,
+    @SerialName("start_seconds") val startSeconds: Double? = null
 )
 
 @Serializable
@@ -152,8 +159,12 @@ internal data class SubtitleEntryWire(
     val label: String? = null,
     val forced: Boolean = false,
     val delivery: String = "",
-    val url: String? = null
-)
+    val url: String? = null,
+    val unplayable: Boolean = false
+) {
+    /** Older servers don't send the flag; an embedded track they can't name has no route either. */
+    fun unplayable(): Boolean = unplayable || (source == "embedded" && codec.isNullOrBlank())
+}
 
 @Serializable
 internal data class QualityWire(val label: String = "")
@@ -175,8 +186,10 @@ internal data class WatchProviderCapabilitiesWire(@SerialName("scrobble_playback
 internal class SiloPlayState(
     val installationId: String,
     val itemId: String,
-    val timelineOffsetSeconds: Double
+    val timelineOffsetSeconds: Double,
+    val durationSeconds: Double
 ) {
+    @Volatile var started = false
     private var sequence = 0L
 
     @Synchronized
@@ -186,7 +199,8 @@ internal class SiloPlayState(
 /**
  * The player Silo is told about. The app's own player handles Dolby Vision (profile 7 included), HDR and every
  * audio format itself, so for [direct] playback it asks for the original file whatever it holds; otherwise only a
- * plain HLS stream Silo converts to.
+ * plain HLS stream Silo converts to. Silo plays the source on "auto"; servers from before mid October 2026 need
+ * [legacyQuality] ("original" and the `metered` flag they still require).
  */
 internal fun siloStartBody(
     installationId: String,
@@ -197,7 +211,8 @@ internal fun siloStartBody(
     audioIndex: Int?,
     subtitleIndex: Int?,
     model: String,
-    appVersion: String
+    appVersion: String,
+    legacyQuality: Boolean = false
 ): JsonObject = buildJsonObject {
     put("installation_id", installationId)
     put("protocol_version", PROTOCOL_VERSION)
@@ -205,9 +220,9 @@ internal fun siloStartBody(
     put("file_id", fileId)
     put("profile_id", profileId)
     put("playback_attempt_id", attemptId)
-    put("quality_preference", "original")
+    put("quality_preference", if (legacyQuality) "original" else "auto")
     put("subtitle_fidelity_preference", if (direct) "preserve" else "compatible")
-    put("metered", false)
+    if (legacyQuality) put("metered", false)
     put("start_position", 0)
     audioIndex?.let { put("audio_track_index", it) }
     subtitleIndex?.let { put("subtitle_track_index", it) }
@@ -270,7 +285,7 @@ private fun delivery(containers: List<String>, video: List<String>, audio: List<
             put("font_attachments", false)
         })
         put("features", strings(if (direct) emptyList() else listOf("hls")))
-        put("auth_header_refresh", true)
+        put("auth_header_refresh", false)
         put(
             "validated_claims",
             strings(if (direct) listOf("client_managed_dynamic_range_v1", "client_selected_audio_track_v1") else emptyList())

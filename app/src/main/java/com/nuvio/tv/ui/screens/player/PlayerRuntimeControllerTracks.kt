@@ -11,6 +11,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.Util
 import androidx.media3.common.util.UnstableApi
 import com.nuvio.tv.core.player.FrameRateUtils
+import com.nuvio.tv.core.player.dvmkv.DtsStreamType
 import com.nuvio.tv.data.local.AVAILABLE_SUBTITLE_LANGUAGES
 import com.nuvio.tv.data.local.InternalPlayerEngine
 import com.nuvio.tv.data.local.SubtitleStyleSettings
@@ -97,10 +98,11 @@ internal fun PlayerRuntimeController.updateAvailableTracks(tracks: Tracks) {
                         // the format ExoPlayer just reported (self-gating; see
                         // PlayerRuntimeControllerAfrTrack.kt).
                         maybeRunTrackFormatAfr(rawFps = raw, format = format)
+                    } else {
+                        maybeRunTrackAfrForUndeclaredRate(format)
                     }
                     // Extract video codec, resolution, and bitrate for stream info
-                    currentVideoCodec = CustomDefaultTrackNameProvider.formatNameFromMime(format.sampleMimeType)
-                        ?: CustomDefaultTrackNameProvider.formatNameFromMime(format.codecs)
+                    currentVideoCodec = CustomDefaultTrackNameProvider.resolveCodecName(format.sampleMimeType, format.codecs)
                     currentVideoWidth = format.width.takeIf { it > 0 }
                     currentVideoHeight = format.height.takeIf { it > 0 }
                     currentVideoBitrate = format.bitrate.takeIf { it > 0 }
@@ -130,9 +132,12 @@ internal fun PlayerRuntimeController.updateAvailableTracks(tracks: Tracks) {
                             language = format.language,
                             trackId = format.id,
                             codec = codecName,
+                            codecDetail = DtsStreamType.of(format)?.label,
                             channelCount = format.channelCount.takeIf { it > 0 },
                             isSelected = isSelected,
-                            sampleRate = format.sampleRate.takeIf { it > 0 }
+                            sampleRate = format.sampleRate.takeIf { it > 0 },
+                            title = format.label?.trim()?.takeIf { it.isNotEmpty() },
+                            role = trackRoleFromRoleFlags(format.roleFlags, format.containerMimeType)
                         )
                     )
                 }
@@ -169,8 +174,21 @@ internal fun PlayerRuntimeController.updateAvailableTracks(tracks: Tracks) {
     }
 
     currentStreamHasVideoTrack = hasVideoTrack
+    if (isExoPlayerActiveForFormatFallback &&
+        mediaSourceFactory.isLpcmOnlyClip(currentStreamUrl) &&
+        switchToMpvForUnsupportedFormat("bluray-lpcm")
+    ) {
+        return
+    }
     val effectiveVideoFormat = selectedVideoFormat ?: firstVideoFormat
-    _uiState.update { it.copy(isHdrVideo = isHdrVideoFormat(selectedVideoFormat)) }
+    val chapters = chaptersFor(tracks)
+    _uiState.update {
+        it.copy(
+            isHdrVideo = isHdrVideoFormat(selectedVideoFormat),
+            chapters = chapters,
+            showChaptersPanel = it.showChaptersPanel && chapters.isNotEmpty()
+        )
+    }
     if (effectiveVideoFormat != null) {
         currentVideoTrackMimeType = effectiveVideoFormat.sampleMimeType
         currentVideoTrackCodecs = effectiveVideoFormat.codecs
@@ -245,6 +263,16 @@ internal fun PlayerRuntimeController.updateAvailableTracks(tracks: Tracks) {
                 videoTrackSelected = currentVideoTrackSelected,
                 videoFormatSupport = currentVideoTrackBestSupport
             ) && switchToMpvForUnsupportedFormat("no-decoder")
+        ) {
+            return
+        }
+        if (UnsupportedFormatMpvFallbackPolicy.shouldSwitchForHighBitDepthH264(
+                exoPlayerActive = isExoPlayerActiveForFormatFallback,
+                alreadySwitched = currentStreamUrl in mpvFormatFallbackStreamUrls,
+                videoMimeType = currentVideoTrackMimeType,
+                videoCodecs = currentVideoTrackCodecs,
+                videoFormatSupport = currentVideoTrackBestSupport
+            ) && switchToMpvForUnsupportedFormat("h264-high-bit-depth")
         ) {
             return
         }
@@ -420,16 +448,37 @@ internal fun PlayerRuntimeController.maybeAdjustLibassPipelineForTracks(tracks: 
     if (hasAssSsaTrack) {
         hasDetectedAssSsaTrackForCurrentStream = true
     }
+
+    // Rebuild to add video effects when ASS is actively selected and mode is VIDEO_EFFECT.
+    // setVideoEffects must be called before prepare(), so we need a full player rebuild.
+    // Skip rebuild for DV content - DVFP corrupts Dolby Vision output.
+    val hasDvVideoTrack = tracks.groups.any { group ->
+        group.isSelected && group.type == C.TRACK_TYPE_VIDEO &&
+            (0 until group.length).any { i ->
+                group.getTrackFormat(i).sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION
+            }
+    }
+    if (hasDvVideoTrack) hasDetectedDolbyVisionForCurrentStream = true
+    val needsVideoEffectRebuild = tracks.hasSelectedAssSsaTextTrack() &&
+        activeAssVideoEffect == null &&
+        activePlayerUsesLibass &&
+        requestedLibassRenderMode == com.nuvio.tv.data.local.LibassRenderMode.VIDEO_EFFECT &&
+        !hasDetectedDolbyVisionForCurrentStream &&
+        !isTunnelingActiveForCurrentPlayback &&
+        !isNativeFelActiveForCurrentPlayback
+
     // Don't rebuild just to drop libass, except when it's holding the MKV extractor on a DV
     // file and blocking conversion; then drop it so the DV extractor runs.
     val desiredUseLibass = requestedUseLibassByUser && hasDetectedAssSsaTrackForCurrentStream
-    if (desiredUseLibass == activePlayerUsesLibass) return
-    if (!desiredUseLibass) {
-        val libassBlockingDvConvert = activePlayerUsesLibass &&
-                isExperimentalDv7ToDv81ActiveForCurrentPlayback &&
-                tracks.hasDolbyVisionConvertibleVideoTrack()
-        if (!libassBlockingDvConvert) return
-    }
+    val needsLibassPipelineSwitch = desiredUseLibass != activePlayerUsesLibass &&
+        (desiredUseLibass || run {
+            val libassBlockingDvConvert = activePlayerUsesLibass &&
+                    isExperimentalDv7ToDv81ActiveForCurrentPlayback &&
+                    tracks.hasDolbyVisionConvertibleVideoTrack()
+            libassBlockingDvConvert
+        })
+
+    if (!needsLibassPipelineSwitch && !needsVideoEffectRebuild) return
 
     val player = _exoPlayer ?: return
     val resumePosition = player.currentPosition.takeIf { it > 0L }
@@ -444,8 +493,8 @@ internal fun PlayerRuntimeController.maybeAdjustLibassPipelineForTracks(tracks: 
     }
 
     scope.launch {
-        releasePlayer()
-        initializePlayer(currentStreamUrl, currentHeaders)
+        releasePlayer(flushPlaybackState = true, keepTorrentStream = true)
+        reinitializeCurrentStream()
     }
 }
 
@@ -453,6 +502,30 @@ private fun Tracks.hasAssSsaTextTrack(): Boolean {
     groups.forEach { trackGroup ->
         if (trackGroup.type != C.TRACK_TYPE_TEXT) return@forEach
         for (index in 0 until trackGroup.length) {
+            val format = trackGroup.getTrackFormat(index)
+            if (format.sampleMimeType == MimeTypes.TEXT_SSA) return true
+
+            val hasAssCodec = format.codecs
+                ?.split(',')
+                ?.asSequence()
+                ?.map { it.trim().lowercase(Locale.US) }
+                ?.any { codec ->
+                    codec == MimeTypes.TEXT_SSA ||
+                            codec == "s_text/ass" ||
+                            codec == "s_text/ssa" ||
+                            codec.endsWith("/x-ssa")
+                } == true
+            if (hasAssCodec) return true
+        }
+    }
+    return false
+}
+
+private fun Tracks.hasSelectedAssSsaTextTrack(): Boolean {
+    groups.forEach { trackGroup ->
+        if (trackGroup.type != C.TRACK_TYPE_TEXT || !trackGroup.isSelected) return@forEach
+        for (index in 0 until trackGroup.length) {
+            if (!trackGroup.isTrackSelected(index)) continue
             val format = trackGroup.getTrackFormat(index)
             if (format.sampleMimeType == MimeTypes.TEXT_SSA) return true
 
@@ -1120,17 +1193,32 @@ internal fun PlayerRuntimeController.applyPersistedTrackPreference(
         }
         is PlayerRuntimeController.RememberedSubtitleSelection.Addon -> {
             val state = _uiState.value
-            // Only restore addon subtitle on exact match (same addon + same track ID).
-            // Looser matches (same addon + same language, or any addon + same language)
-            // should NOT override the normal auto-selection logic which prefers embedded
-            // tracks over addon subtitles.
-            val addonMatch = state.addonSubtitles.firstOrNull { subtitle ->
-                subtitle.addonName == subtitleSelection.addonName && subtitle.id == subtitleSelection.id
-            }
+            // The viewer picked an add-on subtitle for this series. The exact one is used while
+            // the list loads; once it has loaded, the next episode's subtitle from the same
+            // add-on in the same language (else any add-on in it) is kept instead of falling
+            // back to the file's own track.
+            val addonListLoaded = !state.isLoadingAddonSubtitles && state.addonSubtitles.isNotEmpty()
+            val restored = RememberedAddonSubtitleMatch.find(
+                pool = state.addonSubtitles,
+                addonName = subtitleSelection.addonName,
+                id = subtitleSelection.id,
+                language = subtitleSelection.language,
+                allowLanguageMatch = addonListLoaded,
+                addonOf = { it.addonName },
+                idOf = { it.id },
+                languageMatches = { subtitle, language ->
+                    PlayerSubtitleUtils.matchesLanguageCode(subtitle.lang, language)
+                },
+                isStreamProvided = { it.isStreamProvided },
+                rememberedText = subtitleSelection.id + " " + subtitleSelection.url,
+                textOf = { it.id + " " + it.url + " " + it.label.orEmpty() }
+            )
+            val addonMatch = restored?.first
             if (addonMatch != null) {
                 logSwitchTrace(
                     stage = "restore-subtitle-addon",
-                    message = "result=match addonId=${addonMatch.id} addonLang=${addonMatch.lang} addon=${addonMatch.addonName}"
+                    message = "result=match kind=${restored.second} addonId=${addonMatch.id} " +
+                        "addonLang=${addonMatch.lang} addon=${addonMatch.addonName}"
                 )
                 Log.d(
                     PlayerRuntimeController.TAG,
@@ -1141,7 +1229,12 @@ internal fun PlayerRuntimeController.applyPersistedTrackPreference(
                 subtitleAddonRestoredByPersistedPreference = true
                 pendingRestoredAddonSubtitle = addonMatch
                 selectAddonSubtitle(addonMatch)
-                maybeRunAutomaticSubtitleSync(addonMatch) // AutoSync hook
+                // The user's own pick for this series: try it first and keep it if it fits;
+                // only when it does not, look for another same-language subtitle that does.
+                maybeRunAutomaticSubtitleSync(
+                    addonMatch,
+                    com.nuvio.tv.ui.screens.player.autosync.AutoSyncCandidateScope.SELECTED_THEN_SEARCH
+                ) // AutoSync hook
                 updatedAddonSubtitle = addonMatch
                 val shouldKeepPendingUntilMpvConfirmsSelection =
                     usingSwitchPending && isUsingMpvEngine()
@@ -1174,7 +1267,7 @@ internal fun PlayerRuntimeController.applyPersistedTrackPreference(
                 } else {
                     logSwitchTrace(
                         stage = "restore-subtitle-addon",
-                        message = "result=no-exact-match targetAddonId=${subtitleSelection.id} targetLang=${subtitleSelection.language} " +
+                        message = "result=no-match targetAddonId=${subtitleSelection.id} targetLang=${subtitleSelection.language} " +
                             "addonPool=${state.addonSubtitles.size}, falling back to auto-selection"
                     )
                     // Clear the persisted subtitle preference so tryAutoSelectPreferredSubtitleFromAvailableTracks
@@ -1654,8 +1747,12 @@ internal fun PlayerRuntimeController.tryAutoSelectPreferredSubtitleFromAvailable
             PlayerSubtitleUtils.matchesLanguageCode(currentSelectedLang, primaryTarget)
         val hasBetterAddonMatch = !isPrimarySatisfied && primaryTarget != null &&
             state.addonSubtitles.any { PlayerSubtitleUtils.matchesLanguageCode(it.lang, primaryTarget) }
+        val addonFirstSwitch = state.subtitleStyle.preferAddonSubtitles &&
+            state.selectedAddonSubtitle == null && state.selectedSubtitleTrackIndex >= 0 &&
+            AddonSubtitlesFirst.pick(state.addonSubtitles.filterNot(::addonSubtitleIsForced), preferredTargets,
+                preferredTargets.indexOfFirst { PlayerSubtitleUtils.matchesLanguageCode(currentSelectedLang, it) }) { it.lang } != null
 
-        if (!hasBetterAddonMatch) return
+        if (!hasBetterAddonMatch && !addonFirstSwitch) return
     }
     val selectedAudioTrack = selectedAudioTrackForSubtitleMatching(state)
     val useForcedSubtitles = state.subtitleStyle.useForcedSubtitles
@@ -1739,6 +1836,18 @@ internal fun PlayerRuntimeController.tryAutoSelectPreferredSubtitleFromAvailable
                 )
                 selectAddonSubtitle(primaryAddonMatch)
                 maybeRunAutomaticSubtitleSync(primaryAddonMatch) // AutoSync hook
+                return
+            }
+        }
+        if (state.subtitleStyle.preferAddonSubtitles && addonSubtitlesLoaded) {
+            val addonFirst = AddonSubtitlesFirst.pick(
+                state.addonSubtitles.filterNot(::addonSubtitleIsForced), targets, matchedTargetPosition
+            ) { it.lang }
+            if (addonFirst != null) {
+                autoSubtitleSelected = true
+                Log.d(PlayerRuntimeController.TAG, "AUTO_SUB pick addon first: lang=${addonFirst.lang} over internal variant=$trackVariant")
+                selectAddonSubtitle(addonFirst)
+                maybeRunAutomaticSubtitleSync(addonFirst) // AutoSync hook
                 return
             }
         }
@@ -1983,5 +2092,15 @@ internal fun PlayerRuntimeController.applySubtitlePreferences(
         builder.setIgnoredTextSelectionFlags(newFlags)
 
         player.trackSelectionParameters = builder.build()
+    }
+}
+
+/** "Add-on subtitles first": an add-on subtitle in the language the file's own track matched, or a higher ranked one. */
+internal object AddonSubtitlesFirst {
+    fun <T> pick(addons: List<T>, targets: List<String>, matchedTargetPosition: Int, lang: (T) -> String?): T? {
+        if (matchedTargetPosition < 0) return null
+        return targets.take(matchedTargetPosition + 1).firstNotNullOfOrNull { target ->
+            addons.firstOrNull { PlayerSubtitleUtils.matchesLanguageCode(lang(it), target) }
+        }
     }
 }

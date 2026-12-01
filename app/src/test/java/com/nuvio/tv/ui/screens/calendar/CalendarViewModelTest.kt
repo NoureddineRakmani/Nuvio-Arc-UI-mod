@@ -53,7 +53,10 @@ class CalendarViewModelTest {
         override suspend fun setZoneOverride(zone: String?) = Unit
         override suspend fun setCornerMessage(enabled: Boolean) = Unit
         override suspend fun setIncludePersonalLists(include: Boolean) = Unit
+        override suspend fun setFollowOtherServices(follow: Boolean) = Unit
         override suspend fun setComingUpRow(enabled: Boolean) = Unit
+        override suspend fun setHiddenFromComingUp(titleKey: String, hidden: Boolean) = Unit
+        override suspend fun unhideAllFromComingUp() = Unit
         override val openAtJustAired = MutableStateFlow(false)
         override fun consumeOpenAtJustAired() { openAtJustAired.value = false }
         var cachedSynopsis: String? = "story"
@@ -129,6 +132,7 @@ class CalendarViewModelTest {
 
     @Test fun bellTogglesForTheShowAndHideKeepsTheNameAndMovesFocusOn() = runBlocking {
         val vm = viewModel()
+        vm.setViewMode(CalendarViewMode.LIST)
         data.settings.value = CalendarSettings(profileId = 1)
         data.state.value = CalendarState(
             profileId = 1, loaded = true, watched = CalendarWatchedIndex(),
@@ -149,6 +153,46 @@ class CalendarViewModelTest {
         assertEquals("series:imdb:tt2|S1E1", vm.pendingListKey.value)
         vm.consumePendingListKey()
         assertNull(vm.pendingListKey.value)
+    }
+
+    @Test fun theCalendarOpensOnWeekAndTheWeekFlipsBackToThisWeek() = runBlocking {
+        val vm = viewModel()
+        assertEquals(CalendarViewMode.WEEK, vm.viewMode.value)
+        vm.shiftWeek(java.time.LocalDate.of(2026, 10, 19), 1)
+        assertEquals(java.time.LocalDate.of(2026, 10, 26), vm.weekStart.value)
+        vm.setFilter(CalendarFilter.FILMS)
+        vm.setViewMode(CalendarViewMode.LIST)
+        assertEquals(java.time.LocalDate.of(2026, 10, 26), vm.weekStart.value)
+        vm.setViewMode(CalendarViewMode.WEEK)
+        assertNull(vm.weekStart.value)
+        assertEquals(CalendarFilter.FILMS, vm.filter.value)
+        vm.shiftWeek(java.time.LocalDate.of(2026, 10, 19), -1)
+        vm.onScreenShown()
+        assertNull(vm.weekStart.value)
+    }
+
+    @Test fun okOnAMonthDayOpensTheWeekThereAndAnEmptyDayDoesNothing() = runBlocking {
+        val vm = viewModel()
+        data.settings.value = CalendarSettings(profileId = 1)
+        data.state.value = CalendarState(
+            profileId = 1, loaded = true, watched = CalendarWatchedIndex(),
+            titles = listOf(show("tt1", "2026-10-06T09:30:00Z"))
+        )
+        val ready = vm.until { it.phase == CalendarPhase.READY && it.days.isNotEmpty() }
+        val day = ready.days.keys.first()
+        vm.setViewMode(CalendarViewMode.MONTH)
+        vm.openDayInWeek(day.minusYears(1), day.minusYears(1))
+        assertEquals(CalendarViewMode.MONTH, vm.viewMode.value)
+        assertNull(vm.pendingWeekDay.value)
+
+        vm.setFilter(CalendarFilter.FILMS)
+        vm.openDayInWeek(day, day.minusDays(2))
+        assertEquals(CalendarViewMode.WEEK, vm.viewMode.value)
+        assertEquals(day.minusDays(2), vm.weekStart.value)
+        assertEquals(day, vm.pendingWeekDay.value)
+        assertEquals(CalendarFilter.ALL, vm.filter.value)
+        vm.consumePendingWeekDay()
+        assertNull(vm.pendingWeekDay.value)
     }
 
     @Test fun focusedRowGetsItsDetailsAfterAShortPause() = runBlocking {
@@ -260,5 +304,13 @@ class CalendarViewModelTest {
         vm.onRowFocused(rows[1], fromList = true)
         delay(600)
         assertEquals(listOf("details:tt2:true"), data.calls.filter { it.endsWith(":true") })
+    }
+
+    @org.junit.Test
+    fun `the remembered view name opens the calendar there`() {
+        org.junit.Assert.assertEquals(CalendarViewMode.LIST, "LIST".toCalendarViewMode())
+        org.junit.Assert.assertEquals(CalendarViewMode.MONTH, "MONTH".toCalendarViewMode())
+        org.junit.Assert.assertEquals(CalendarViewMode.WEEK, null.toCalendarViewMode())
+        org.junit.Assert.assertEquals(CalendarViewMode.WEEK, "SOMETHING".toCalendarViewMode())
     }
 }

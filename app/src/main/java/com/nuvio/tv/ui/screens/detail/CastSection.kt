@@ -10,6 +10,10 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import com.nuvio.tv.R
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,6 +63,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import coil3.compose.AsyncImage
+import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import androidx.tv.material3.Border
@@ -68,6 +73,19 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.nuvio.tv.domain.model.MetaCastMember
+
+internal val CastCardSize = 100.dp
+
+private const val CAST_PHOTOS_PRELOADED = 8
+
+/** Fetches the first photos as the cast arrives, also when the row is still below the screen. */
+internal fun preloadCastPhotos(context: android.content.Context, members: List<MetaCastMember>, sizePx: Int) {
+    members.asSequence().mapNotNull { it.photo?.takeIf(String::isNotBlank) }.distinct().take(CAST_PHOTOS_PRELOADED).forEach { url ->
+        context.imageLoader.enqueue(
+            ImageRequest.Builder(context).data(url).size(width = sizePx, height = sizePx).build()
+        )
+    }
+}
 
 @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -194,7 +212,7 @@ fun CastSection(
     }
 
     val itemWidth = 150.dp
-    val cardSize = 100.dp
+    val cardSize = CastCardSize
     val hasTitle = title.isNotBlank()
     val currentUpFocusRequester by rememberUpdatedState(upFocusRequester)
     val currentDownFocusRequester by rememberUpdatedState(downFocusRequester)
@@ -425,7 +443,7 @@ private fun CastMemberItem(
     member: MetaCastMember,
     modifier: Modifier = Modifier,
     itemWidth: Dp = 150.dp,
-    cardSize: Dp = 100.dp,
+    cardSize: Dp = CastCardSize,
     onFocused: () -> Unit = {},
     onClick: () -> Unit = {}
 ) {
@@ -463,6 +481,14 @@ private fun CastMemberItem(
         modifier = Modifier.width(itemWidth),
         horizontalAlignment = Alignment.Start
     ) {
+        // The visible name/character live in the sibling Column below and the portrait carries the
+        // photo's description, so the focusable card replaces all of them with one stable name:
+        // the person plus their character. With no photo the card would otherwise degrade to the
+        // fallback initial ("N" or "?").
+        val cardDescription = member.character
+            ?.takeIf { it.isNotBlank() }
+            ?.let { "${member.name}, $it" }
+            ?: member.name
         Card(
             onClick = onClick,
             modifier = modifier
@@ -471,6 +497,10 @@ private fun CastMemberItem(
                 .onFocusChanged { state ->
                     isFocused = state.isFocused
                     if (state.isFocused) onFocused()
+                }
+                .clearAndSetSemantics {
+                    contentDescription = cardDescription
+                    role = Role.Button
                 },
             shape = CardDefaults.shape(
                 shape = CircleShape
@@ -503,7 +533,7 @@ private fun CastMemberItem(
                 if (photoModel != null) {
                     AsyncImage(
                         model = photoModel,
-                        contentDescription = member.name,
+                        contentDescription = null,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
                         placeholder = bgPainter,

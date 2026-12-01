@@ -46,15 +46,6 @@ object NuvioExoPlayerPerformanceHelper {
         java.util.concurrent.TimeUnit.MINUTES
     ).also(com.nuvio.tv.core.network.ServerTrust::closeConnectionsOnWithdrawal)
 
-    private val extraLanePools: List<okhttp3.ConnectionPool> = List(HttpLanes.MAX_LANES - 1) {
-        okhttp3.ConnectionPool(NUVIO_LANE_POOL_MAX_IDLE, 3, java.util.concurrent.TimeUnit.MINUTES)
-            .also(com.nuvio.tv.core.network.ServerTrust::closeConnectionsOnWithdrawal)
-    }
-
-    /** Pool for HTTP/2 lane [index]; lane 0 is [sharedConnectionPool]. */
-    fun lanePool(index: Int): okhttp3.ConnectionPool =
-        if (index == 0) sharedConnectionPool else extraLanePools[index - 1]
-
     // ─── Constants ────────────────────────────────────────────────────────────
     const val DEFAULT_NUVIO_ALLOCATOR_SEGMENT_SIZE = 64 * 1024        // 64 KB
 
@@ -71,9 +62,6 @@ object NuvioExoPlayerPerformanceHelper {
     // Parallel chunk fetching keeps more sockets alive than the old cap of 8, which was evicting
     // live chunk connections mid playback and forcing cold reopens.
     const val NUVIO_SHARED_POOL_MAX_IDLE = 32
-    const val NUVIO_LANE_POOL_MAX_IDLE = 8
-    private const val BACK_BUFFER_TARGET_SHARE_NUM = 1L
-    private const val BACK_BUFFER_TARGET_SHARE_DEN = 2L
 
     // ─── Customization Variables ──────────────────────────────────────────────
     @Volatile
@@ -81,6 +69,10 @@ object NuvioExoPlayerPerformanceHelper {
 
     @Volatile
     var maxBufferMs: Int = DEFAULT_NUVIO_MAX_BUFFER_MS
+
+    /** Half of this caps the back buffer, as the official app does with native memory (its Min buffer duration). */
+    @Volatile
+    var backBufferReferenceMs: Int = DEFAULT_NUVIO_MIN_BUFFER_MS
 
     @Volatile
     var bufferForPlaybackMs: Int = 3_000
@@ -93,6 +85,10 @@ object NuvioExoPlayerPerformanceHelper {
 
     @Volatile
     var targetBufferSizeMb: Int = 250
+
+    /** The target before it was lowered to the free memory: what the buffer ahead is measured against. */
+    @Volatile
+    var unsizedTargetBufferSizeMb: Int = 250
 
     /** Back buffer of the last load control built, the one the player runs with; -1 before the first build. */
     @Volatile
@@ -120,25 +116,28 @@ object NuvioExoPlayerPerformanceHelper {
         val customBuffers = settings.bufferEngineEnabled
         val bufferSettings = settings.bufferSettings
         
-        minBufferMs = if (customBuffers) bufferSettings.minBufferMs else DEFAULT_NUVIO_MIN_BUFFER_MS
-        maxBufferMs = if (customBuffers) bufferSettings.maxBufferMs else DEFAULT_NUVIO_MAX_BUFFER_MS
         bufferForPlaybackMs = if (customBuffers) bufferSettings.bufferForPlaybackMs else 3_000
         bufferForPlaybackAfterRebufferMs = if (customBuffers) bufferSettings.bufferForPlaybackAfterRebufferMs else 3_000
+        if (customBuffers) {
+            val durations = com.nuvio.tv.core.player.BufferAhead.durations(
+                bufferSettings.bufferAheadMs, bufferForPlaybackMs, bufferForPlaybackAfterRebufferMs
+            )
+            minBufferMs = durations.minBufferMs
+            maxBufferMs = durations.maxBufferMs
+            backBufferReferenceMs = durations.maxBufferMs
+        } else {
+            minBufferMs = DEFAULT_NUVIO_MIN_BUFFER_MS
+            maxBufferMs = DEFAULT_NUVIO_MAX_BUFFER_MS
+            backBufferReferenceMs = DEFAULT_NUVIO_MIN_BUFFER_MS
+        }
         backBufferMs = if (customBuffers) bufferSettings.backBufferDurationMs else DEFAULT_NUVIO_BACK_BUFFER_MS
 
         val safeLimitMb = getSafeNativeMemoryLimitMb(context)
         val autoMb = getAutoBufferMb(context)
-        targetIsAutomatic = !(customBuffers && !settings.bufferBudgetManaged)
-        targetBufferSizeMb = if (!targetIsAutomatic) {
-            val storedSize = bufferSettings.targetBufferSizeMb
-            if (!settings.allowLargeTargetBuffer && storedSize > safeLimitMb) {
-                safeLimitMb
-            } else {
-                storedSize
-            }
-        } else {
-            autoMb
-        }
+        val (automatic, targetMb) = targetBufferFor(settings, safeLimitMb, autoMb)
+        targetIsAutomatic = automatic
+        targetBufferSizeMb = targetMb
+        unsizedTargetBufferSizeMb = targetMb
 
         val effectiveBufferMb = when {
             settings.nuvioPerformanceModeEnabled -> {
@@ -168,6 +167,38 @@ object NuvioExoPlayerPerformanceHelper {
             DEFAULT_NUVIO_CONNECTION_POOL_SIZE
         }
     }
+
+    /** The target buffer playback runs with for [settings], and whether it is the app's own size. */
+    internal fun targetBufferFor(settings: PlayerSettings, safeLimitMb: Int, autoMb: Int): Pair<Boolean, Int> {
+        val automatic = !(settings.bufferEngineEnabled && !settings.bufferBudgetManaged)
+        if (automatic) return true to autoMb
+        val storedSize = settings.bufferSettings.targetBufferSizeMb
+        return false to if (!settings.allowLargeTargetBuffer && storedSize > safeLimitMb) safeLimitMb else storedSize
+    }
+
+    /** The prefetch window playback uses for these settings. */
+    fun downloadWindow(settings: PlayerSettings, context: Context): MemoryBudget.DownloadWindow {
+        val safeLimitMb = getSafeNativeMemoryLimitMb(context)
+        val (automatic, targetMb) = targetBufferFor(settings, safeLimitMb, getAutoBufferMb(context))
+        return downloadWindow(settings.nuvioPerformanceModeEnabled, automatic, targetMb, safeLimitMb)
+    }
+
+    /** The window the player runs with now, from the settings it last applied. */
+    fun currentDownloadWindow(performanceMode: Boolean, context: Context): MemoryBudget.DownloadWindow =
+        downloadWindow(performanceMode, targetIsAutomatic, targetBufferSizeMb, getSafeNativeMemoryLimitMb(context))
+
+    // An automatic target is already all this box should hold, so the window stays at its floor.
+    // Otherwise the target buffer is reserved out of the safe envelope and the rest goes to chunks.
+    internal fun downloadWindow(
+        performanceMode: Boolean,
+        targetIsAutomatic: Boolean,
+        targetBufferMb: Int,
+        safeNativeLimitMb: Int
+    ) = MemoryBudget.DownloadWindow(
+        performanceMode,
+        safeNativeLimitMb = if (targetIsAutomatic) targetBufferMb else safeNativeLimitMb,
+        reserveBufferMb = targetBufferMb.coerceAtLeast(0)
+    )
 
     private const val SEEK_BACKWARD_TOLERANCE_MS = 2_000L
     const val SEEK_SUPPRESS_TIMEOUT_MS = 800L
@@ -288,13 +319,16 @@ object NuvioExoPlayerPerformanceHelper {
     fun sizeTargetFromFreeMemory(
         free: com.nuvio.tv.core.player.BufferSizing.FreeMemory?,
         chunkWindowMb: Int,
-        heldMb: Int
+        heldMb: Int,
+        fourKInAppMemory: Boolean = false,
+        floorMb: Int = com.nuvio.tv.core.player.BufferSizing.MIN_SIZED_BUFFER_MB
     ): String {
         val boxMb = targetBufferSizeMb
+        unsizedTargetBufferSizeMb = boxMb
         if (!targetIsAutomatic) return "boxMb=$boxMb sizedMb=$boxMb user=true"
-        val sized = com.nuvio.tv.core.player.BufferSizing.sizedBudgetMb(boxMb, free, chunkWindowMb, heldMb)
+        val sized = com.nuvio.tv.core.player.BufferSizing.sizedBudgetMb(boxMb, free, chunkWindowMb, heldMb, fourKInAppMemory, floorMb)
         targetBufferSizeMb = sized
-        return com.nuvio.tv.core.player.BufferSizing.describe(boxMb, sized, free, chunkWindowMb, heldMb)
+        return com.nuvio.tv.core.player.BufferSizing.describe(boxMb, sized, free, chunkWindowMb, heldMb, fourKInAppMemory, floorMb)
     }
 
     /**
@@ -315,18 +349,18 @@ object NuvioExoPlayerPerformanceHelper {
         }
     }
 
-    // Both buffers hold bitrate times duration, so half of minBufferMs gives the back buffer a third of the target whatever the stream.
-    private fun effectiveBackBufferMs(): Int {
-        if (backBufferMs <= 0) return 0
-        val ceiling = (minBufferMs.toLong() * BACK_BUFFER_TARGET_SHARE_NUM / BACK_BUFFER_TARGET_SHARE_DEN).toInt()
-        return backBufferMs.coerceAtMost(ceiling)
-    }
+    private fun effectiveBackBufferMs(): Int = backBufferMs.coerceAtLeast(0).coerceAtMost(backBufferReferenceMs / 2)
 
     /**
      * Builds a [DefaultLoadControl] tuned for Nuvio performance when enabled,
      * or a standard ExoPlayer [DefaultLoadControl] when disabled.
      */
-    fun buildLoadControl(context: Context? = null, chunkOverheadMb: Int = 0): DefaultLoadControl {
+    fun buildLoadControl(
+        context: Context? = null,
+        chunkOverheadMb: Int = 0,
+        fileBitrateBps: Long = 0L,
+        topUpPieceBytes: Long = com.nuvio.tv.core.player.BufferTopUp.DEFAULT_PIECE_BYTES
+    ): DefaultLoadControl {
         return if (enabled) {
             val effectiveTargetBufferMb = (targetBufferSizeMb - chunkOverheadMb)
                 .coerceAtLeast(MemoryBudget.MIN_BUFFER_MB)
@@ -342,14 +376,23 @@ object NuvioExoPlayerPerformanceHelper {
                         "native arena chunk $NATIVE_ARENA_CHUNK_SIZE; native pooling is disabled"
                 )
             }
-            val allocator = DefaultAllocator(true, DEFAULT_NUVIO_ALLOCATOR_SEGMENT_SIZE, 0, enabled)
+            // ReservableLoadControl frees the idle memory itself when the player stops (AllocatorStopTrim).
+            val allocator = DefaultAllocator(false, DEFAULT_NUVIO_ALLOCATOR_SEGMENT_SIZE, 0, enabled)
             liveAllocator = allocator
-            val fittedBackBufferMs = com.nuvio.tv.core.player.BufferSizing
-                .backBufferMsForTarget(effectiveBackBufferMs(), targetBufferBytes.toLong())
+            val sizing = com.nuvio.tv.core.player.BufferSizing
+            val bytesPerSecond = sizing.backBufferBytesPerSecond(fileBitrateBps)
+            val referenceBytes = (unsizedTargetBufferSizeMb - chunkOverheadMb)
+                .coerceAtLeast(effectiveTargetBufferMb).toLong() * 1024L * 1024L
+            val fittedBackBufferMs = sizing.backBufferMsForTarget(
+                backBufferMs, targetBufferBytes.toLong(), bytesPerSecond, backBufferReferenceMs, maxBufferMs, referenceBytes
+            )
             builtBackBufferMs = fittedBackBufferMs
+            sizing.lastPlaybackBudget = com.nuvio.tv.core.player.BufferSizing.PlaybackBudget(
+                nativeMemory = true, automatic = targetIsAutomatic, budgetMb = effectiveTargetBufferMb
+            )
             android.util.Log.i(
                 "ExoPerformance",
-                "buildLoadControl: targetBufferSizeMb=$targetBufferSizeMb, chunkOverheadMb=$chunkOverheadMb, effectiveTargetBufferMb=$effectiveTargetBufferMb, targetBytes=$targetBufferBytes, backBufferMs=$fittedBackBufferMs (set=$backBufferMs)"
+                "buildLoadControl: targetBufferSizeMb=$targetBufferSizeMb, chunkOverheadMb=$chunkOverheadMb, effectiveTargetBufferMb=$effectiveTargetBufferMb, targetBytes=$targetBufferBytes, backBufferMs=$fittedBackBufferMs (set=$backBufferMs) referenceMb=${referenceBytes / (1024L * 1024L)} fileKbps=${fileBitrateBps / 1000}"
             )
             // Same parameters the Builder took; the subclass adds the seek-thumbnail read-ahead reserve (4K-E).
             com.nuvio.tv.core.player.ReservableLoadControl(
@@ -366,7 +409,8 @@ object NuvioExoPlayerPerformanceHelper {
                 // so the back buffer is the side that gives way when both cannot fit the target.
                 backBufferDurationMs = fittedBackBufferMs,
                 retainBackBufferFromKeyframe = true,
-            )
+                topUpPieceBytes = topUpPieceBytes,
+            ).also { it.backBufferBytes = sizing.backBufferBytes(fittedBackBufferMs, bytesPerSecond) }
         } else {
             DefaultLoadControl.Builder()
                 .setTargetBufferBytes(100 * 1024 * 1024)

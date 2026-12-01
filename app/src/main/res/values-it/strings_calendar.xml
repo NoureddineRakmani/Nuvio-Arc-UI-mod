@@ -6,6 +6,14 @@
     <string name="calendar_title">Calendario</string>
     <string name="calendar_view_list">Lista</string>
     <string name="calendar_view_month">Mese</string>
+    <string name="calendar_view_week">Settimana</string>
+    <string name="calendar_filter_all">Tutto</string>
+    <string name="calendar_filter_shows">Serie</string>
+    <string name="calendar_filter_films">Film</string>
+    <string name="calendar_week_empty">Niente questa settimana</string>
+    <string name="calendar_cd_week_previous">Settimana precedente</string>
+    <string name="calendar_cd_week_next">Settimana successiva</string>
+    <string name="calendar_next_from">Prossimi di %1$s</string>
     <string name="calendar_times_in">Orari in %1$s</string>
     <string name="calendar_zone_with_city">%1$s (%2$s)</string>
     <string name="calendar_credit">Orari degli episodi da TVmaze</string>
@@ -18,6 +26,7 @@
     <string name="calendar_section_no_date">Ancora senza data</string>
     <string name="calendar_section_no_date_hint">Rinnovate o in produzione</string>
     <string name="calendar_episode_code">S%1$d E%2$d</string>
+    <string name="calendar_episode_range">S%1$d E%2$d–E%3$d</string>
     <string name="calendar_line_join">%1$s · %2$s</string>
     <string name="calendar_film_cinema">Al cinema</string>
     <string name="calendar_film_digital">Uscita in streaming e digitale</string>
@@ -25,6 +34,8 @@
     <string name="calendar_show_in_production">In produzione</string>
     <string name="calendar_show_next_unknown">Prossimo episodio ancora senza data</string>
     <string name="calendar_time_not_announced">Orario non annunciato</string>
+    <string name="calendar_streaming">Streaming</string>
+    <string name="calendar_time_about">Verso le %1$s</string>
     <string name="calendar_unknown_title">Senza titolo</string>
     <string name="calendar_label_new_show">Nuova serie</string>
     <string name="calendar_label_season_premiere">Prima di stagione</string>
@@ -90,6 +101,9 @@
     <string name="calendar_setting_corner_sub">Un breve messaggio nell\'angolo quando esce un nuovo episodio di una serie con la campanella attiva</string>
     <string name="calendar_setting_lists">Includi le mie liste</string>
     <string name="calendar_setting_lists_sub">Segue anche i titoli delle tue liste Trakt e MDBList. Le liste lunghe affollano il calendario.</string>
+    <string name="calendar_setting_other_services">Segui anche gli altri miei servizi</string>
+    <string name="calendar_setting_other_services_from">La tua libreria viene da %1$s e dalla tua libreria Nuvio. Attiva per seguire anche Trakt, Simkl e MDBList.</string>
+    <string name="calendar_setting_other_services_nuvio">La tua libreria viene dalla tua libreria Nuvio. Attiva per seguire anche Trakt, Simkl e MDBList.</string>
     <string name="calendar_setting_hidden">Serie nascoste</string>
     <string name="calendar_setting_hidden_sub">Titoli che hai nascosto dal calendario. Selezionane uno per mostrarlo di nuovo.</string>
     <plurals name="calendar_setting_hidden_value">
@@ -103,9 +117,15 @@
     <string name="calendar_setting_coming_up">Riga Prossimamente</string>
     <string name="calendar_setting_coming_up_sub">Una riga dopo Continua a guardare con episodi e film nuovi e in arrivo dal tuo calendario</string>
     <string name="calendar_coming_up_title">Prossimamente</string>
+    <string name="calendar_coming_up_takes_upcoming">Finché la riga Prossimamente del Calendario è attiva, questi episodi vengono mostrati in Prossimamente.</string>
     <string name="calendar_coming_up_new">Nuovo</string>
     <string name="calendar_coming_up_today_at">Oggi alle %1$s</string>
     <string name="calendar_coming_up_tonight_at">Stasera alle %1$s</string>
+    <string name="calendar_coming_up_hide">Nascondi da Prossimamente</string>
+    <string name="calendar_coming_up_hidden">Nascosti da Prossimamente</string>
+    <string name="calendar_coming_up_hidden_sub">Serie che hai nascosto dalla riga Prossimamente. Restano nel Calendario e nella Libreria.</string>
+    <string name="calendar_coming_up_hidden_dialog_subtitle">Seleziona una serie per riportarla in Prossimamente</string>
+    <string name="calendar_coming_up_unhide_all">Mostra tutte</string>
     <string name="calendar_reminder_title_one">Nuovo episodio</string>
     <string name="calendar_reminder_title_one_film">Nuovo film</string>
     <string name="calendar_reminder_title_one_release">Nuova uscita</string>

@@ -6,6 +6,7 @@ import com.nuvio.tv.core.tracking.TrackingRefreshIntent
 import com.nuvio.tv.core.tracking.providerId
 import com.nuvio.tv.data.local.LibraryPreferences
 import com.nuvio.tv.data.mdblist.MdbListWatchlistBatch
+import com.nuvio.tv.data.wetrakr.withoutWeTrakrCustomListOnly
 import com.nuvio.tv.domain.model.LibraryEntry
 import com.nuvio.tv.domain.model.LibraryListTab
 import com.nuvio.tv.domain.model.LibraryEntryInput
@@ -46,6 +47,7 @@ class LibraryTransferService @Inject constructor(
     private val trackingProviders: TrackingLibraryProviderRegistry,
     private val libraryPreferences: LibraryPreferences,
     private val mdbListWatchlist: MdbListWatchlistBatch,
+    private val weTrakrPlanning: com.nuvio.tv.data.wetrakr.WeTrakrPlanningBatch,
     private val librarySyncService: LibrarySyncService,
     private val profileManager: ProfileManager
 ) {
@@ -60,7 +62,9 @@ class LibraryTransferService @Inject constructor(
         } else {
             val provider = trackingProviders.provider(providerId) ?: return emptyList()
             provider.refresh(TrackingRefreshIntent.USER_INITIATED)
-            val items = provider.items.first()
+            val items = provider.items.first().let { entries ->
+                if (providerId == TrackingProviderId.WETRAKR) entries.withoutWeTrakrCustomListOnly() else entries
+            }
             if (watchlistOnly) {
                 // Restrict to the watchlist / plan-to-watch tab so a transfer
                 // doesn't sweep in completed/watching/history and dump it on the
@@ -145,6 +149,7 @@ class LibraryTransferService @Inject constructor(
     private suspend fun writeAll(to: LibrarySourceMode, items: List<LibraryEntryInput>): Int {
         if (items.isEmpty()) return 0
         if (to == LibrarySourceMode.MDBLIST) return mdbListWatchlist.add(items)
+        if (to == LibrarySourceMode.WETRAKR) return weTrakrPlanning.add(items)
         val providerId = to.providerId
         if (providerId != null) {
             val provider = trackingProviders.provider(providerId) ?: return 0
@@ -190,6 +195,10 @@ class LibraryTransferService @Inject constructor(
 
         if (from == LibrarySourceMode.MDBLIST) {
             val removed = mdbListWatchlist.remove(items)
+            return RemovalOutcome(removed, items.size - removed)
+        }
+        if (from == LibrarySourceMode.WETRAKR) {
+            val removed = weTrakrPlanning.remove(items)
             return RemovalOutcome(removed, items.size - removed)
         }
 

@@ -17,10 +17,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -29,6 +32,10 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.tv.R
 import com.nuvio.tv.ui.screens.addon.QrCodeOverlay
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.runtime.withFrameNanos
 
 @Composable
 fun LayoutSettingsScreen(
@@ -45,6 +52,8 @@ fun LayoutSettingsScreen(
     }
 }
 
+private const val LAYOUT_ENTRY_FOCUS_FRAMES = 10
+
 @Composable
 fun LayoutSettingsContent(
     viewModel: LayoutSettingsViewModel = hiltViewModel(),
@@ -55,13 +64,15 @@ fun LayoutSettingsContent(
     val streamBadgeUiState by viewModel.streamBadgeUiState.collectAsStateWithLifecycle()
     val customPosterQrState by viewModel.customPosterQrState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val sections = visibleLayoutSections(
-        essentialMode = essentialMode,
-        focusedPosterHasOptions = uiState.focusedPosterHasOptions()
-    )
+    val focusedPosterHasOptions = uiState.focusedPosterHasOptions()
+    val sections = remember(essentialMode, focusedPosterHasOptions) {
+        visibleLayoutSections(essentialMode = essentialMode, focusedPosterHasOptions = focusedPosterHasOptions)
+    }
     var expandedSections by rememberSaveable(essentialMode) {
         mutableStateOf(if (essentialMode) listOf(LayoutSection.HOME_LAYOUT.name) else emptyList())
     }
+    val customPosterQrFocusRequester = remember { FocusRequester() }
+    val streamBadgeQrFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(streamBadgeUiState.serverError) {
         val error = streamBadgeUiState.serverError ?: return@LaunchedEffect
@@ -79,56 +90,87 @@ fun LayoutSettingsContent(
             )
         )
 
-        SettingsGroupCard(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
         ) {
-            val listState = rememberLazyListState()
-            Box(modifier = Modifier.fillMaxSize()) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (isV2Settings()) 4.dp else NuvioTheme.spacing.md)
-                ) {
-                    items(items = sections, key = { it.name }) { section ->
-                        val expanded = section.name in expandedSections
-                        SettingsCollapsibleSection(
-                            title = stringResource(section.title),
-                            description = stringResource(section.description),
-                            icon = section.icon,
-                            expanded = expanded,
-                            onToggle = {
-                                expandedSections = if (expanded) {
-                                    expandedSections - section.name
-                                } else {
-                                    expandedSections + section.name
-                                }
-                            },
-                            focusRequester = if (section == sections.first()) initialFocusRequester else null,
-                            modifier = Modifier.testTag(LayoutSettingsTestTags.section(section))
-                        ) {
-                            LayoutSectionContent(
-                                section = section,
-                                uiState = uiState,
-                                streamBadgeUiState = streamBadgeUiState,
-                                viewModel = viewModel
-                            )
-                        }
+            SettingsGroupCard(modifier = Modifier.fillMaxSize()) {
+                val listState = rememberLazyListState()
+                val jumpTarget = LocalSettingsJump.current?.target?.entry?.layout
+                LaunchedEffect(jumpTarget) {
+                    if (jumpTarget != null && jumpTarget.name !in expandedSections) expandedSections = expandedSections + jumpTarget.name
+                }
+                // The section list and Home rows depend on the saved layout, so they wait for it; until then a
+                // holder keeps the entry focus and hands it to the first section.
+                var entryPending by remember { mutableStateOf(false) }
+                LaunchedEffect(uiState.structureLoaded) {
+                    if (!uiState.structureLoaded || !entryPending) return@LaunchedEffect
+                    entryPending = false
+                    repeat(LAYOUT_ENTRY_FOCUS_FRAMES) {
+                        withFrameNanos { }
+                        if (runCatching { initialFocusRequester?.requestFocus() == true }.getOrDefault(false)) return@LaunchedEffect
                     }
                 }
-                SettingsVerticalScrollIndicators(state = listState)
+                if (uiState.structureLoaded) {
+                    SettingsJumpScroll(listState, SettingsCategory.LAYOUT, sections.indexOf(jumpTarget))
+                }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (isV2Settings()) 4.dp else NuvioTheme.spacing.md)
+                    ) {
+                        if (!uiState.structureLoaded) {
+                            if (initialFocusRequester != null) item(key = "layout_loading") {
+                                SettingsEntryHolder(initialFocusRequester) { entryPending = it }
+                            }
+                            return@LazyColumn
+                        }
+                        items(items = sections, key = { it.name }) { section ->
+                            val expanded = section.name in expandedSections
+                            SettingsCollapsibleSection(
+                                title = stringResource(section.title),
+                                description = stringResource(section.description),
+                                icon = section.icon,
+                                expanded = expanded,
+                                onToggle = {
+                                    expandedSections = if (expanded) {
+                                        expandedSections - section.name
+                                    } else {
+                                        expandedSections + section.name
+                                    }
+                                },
+                                focusRequester = if (section == sections.first()) initialFocusRequester else null,
+                                modifier = Modifier.testTag(LayoutSettingsTestTags.section(section))
+                            ) {
+                                LayoutSectionContent(
+                                    section = section,
+                                    uiState = uiState,
+                                    streamBadgeUiState = streamBadgeUiState,
+                                    viewModel = viewModel,
+                                    customPosterQrFocusRequester = customPosterQrFocusRequester,
+                                    streamBadgeQrFocusRequester = streamBadgeQrFocusRequester
+                                )
+                            }
+                        }
+                    }
+                    SettingsVerticalScrollIndicators(state = listState)
+                }
             }
-        }
 
         if (streamBadgeUiState.isQrModeActive) {
             QrCodeOverlay(
                 qrBitmap = streamBadgeUiState.qrCodeBitmap,
                 serverUrl = streamBadgeUiState.serverUrl,
                 instruction = stringResource(R.string.stream_badge_qr_instruction),
-                onClose = viewModel::stopStreamBadgeQrMode,
-                qrSize = 168.dp
+                onClose = {
+                    streamBadgeQrFocusRequester.requestFocus()
+                    viewModel.stopStreamBadgeQrMode()
+                },
+                qrSize = 168.dp,
+                modifier = Modifier.clip(settingsGroupShape())
             )
         }
 
@@ -137,9 +179,14 @@ fun LayoutSettingsContent(
                 qrBitmap = customPosterQrState.qrCodeBitmap,
                 serverUrl = customPosterQrState.serverUrl,
                 instruction = stringResource(R.string.custom_poster_qr_instruction),
-                onClose = viewModel::stopCustomPosterQrMode,
-                qrSize = 168.dp
+                onClose = {
+                    customPosterQrFocusRequester.requestFocus()
+                    viewModel.stopCustomPosterQrMode()
+                },
+                qrSize = 168.dp,
+                modifier = Modifier.clip(settingsGroupShape())
             )
+        }
         }
     }
 }
@@ -149,7 +196,9 @@ private fun LayoutSectionContent(
     section: LayoutSection,
     uiState: LayoutSettingsUiState,
     streamBadgeUiState: StreamBadgeSettingsUiState,
-    viewModel: LayoutSettingsViewModel
+    viewModel: LayoutSettingsViewModel,
+    customPosterQrFocusRequester: FocusRequester,
+    streamBadgeQrFocusRequester: FocusRequester
 ) {
     val onEvent: (LayoutSettingsEvent) -> Unit = viewModel::onEvent
     when (section) {
@@ -164,7 +213,8 @@ private fun LayoutSectionContent(
         LayoutSection.CUSTOM_POSTERS -> LayoutCustomPosterSection(
             uiState = uiState,
             onEvent = onEvent,
-            onConfigureViaPhone = viewModel::startCustomPosterQrMode
+            onConfigureViaPhone = viewModel::startCustomPosterQrMode,
+            focusRequester = customPosterQrFocusRequester
         )
         LayoutSection.DETAIL_PAGE -> LayoutDetailPageSection(uiState, onEvent)
         LayoutSection.STREAMS -> LayoutStreamsSection(
@@ -172,7 +222,10 @@ private fun LayoutSectionContent(
             onShowFileSizeBadgesChange = viewModel::setShowFileSizeBadges,
             onShowAddonLogoChange = viewModel::setShowAddonLogo,
             onBadgePlacementSelected = viewModel::setStreamBadgePlacement,
-            onConfigureBadges = viewModel::startStreamBadgeQrMode
+            onConfigureBadges = viewModel::startStreamBadgeQrMode,
+            onShowInPlayerChange = viewModel::setShowBadgesInPlayer,
+            onPlayerBadgeSourceSelected = viewModel::setPlayerBadgeSource,
+            configureBadgesFocusRequester = streamBadgeQrFocusRequester
         )
     }
 }

@@ -6,6 +6,14 @@
     <string name="calendar_title">Kalendorius</string>
     <string name="calendar_view_list">Sąrašas</string>
     <string name="calendar_view_month">Mėnuo</string>
+    <string name="calendar_view_week">Savaitė</string>
+    <string name="calendar_filter_all">Viskas</string>
+    <string name="calendar_filter_shows">Serialai</string>
+    <string name="calendar_filter_films">Filmai</string>
+    <string name="calendar_week_empty">Šią savaitę nieko</string>
+    <string name="calendar_cd_week_previous">Ankstesnė savaitė</string>
+    <string name="calendar_cd_week_next">Kita savaitė</string>
+    <string name="calendar_next_from">Toliau iš „%1$s“</string>
     <string name="calendar_times_in">Laikas: %1$s</string>
     <string name="calendar_zone_with_city">%1$s (%2$s)</string>
     <string name="calendar_credit">Serijų laikas iš „TVmaze“</string>
@@ -18,6 +26,7 @@
     <string name="calendar_section_no_date">Datos dar nėra</string>
     <string name="calendar_section_no_date_hint">Grįžta arba gaminamas</string>
     <string name="calendar_episode_code">S%1$d E%2$d</string>
+    <string name="calendar_episode_range">S%1$d E%2$d–E%3$d</string>
     <string name="calendar_line_join">%1$s · %2$s</string>
     <string name="calendar_film_cinema">Kino teatruose</string>
     <string name="calendar_film_digital">Srautinis ir skaitmeninis leidimas</string>
@@ -25,6 +34,8 @@
     <string name="calendar_show_in_production">Gaminamas</string>
     <string name="calendar_show_next_unknown">Kitos serijos data dar nežinoma</string>
     <string name="calendar_time_not_announced">Laikas nepaskelbtas</string>
+    <string name="calendar_streaming">Transliacija</string>
+    <string name="calendar_time_about">Apie %1$s</string>
     <string name="calendar_unknown_title">Be pavadinimo</string>
     <string name="calendar_label_new_show">Naujas serialas</string>
     <string name="calendar_label_season_premiere">Sezono premjera</string>
@@ -95,6 +106,9 @@
     <string name="calendar_setting_corner_sub">Trumpas pranešimas kampe, kai serialui su įjungtu varpeliu pasirodo nauja serija</string>
     <string name="calendar_setting_lists">Įtraukti mano sąrašus</string>
     <string name="calendar_setting_lists_sub">Taip pat sekami pavadinimai iš jūsų „Trakt“ ir „MDBList“ sąrašų. Ilgi sąrašai perkrauna kalendorių.</string>
+    <string name="calendar_setting_other_services">Sekti ir kitas mano paslaugas</string>
+    <string name="calendar_setting_other_services_from">Jūsų biblioteka gaunama iš %1$s ir jūsų „Nuvio“ bibliotekos. Įjunkite, kad būtų sekami ir „Trakt“, „Simkl“ bei „MDBList“.</string>
+    <string name="calendar_setting_other_services_nuvio">Jūsų biblioteka gaunama iš jūsų „Nuvio“ bibliotekos. Įjunkite, kad būtų sekami ir „Trakt“, „Simkl“ bei „MDBList“.</string>
     <string name="calendar_setting_hidden">Paslėpti serialai</string>
     <string name="calendar_setting_hidden_sub">Pavadinimai, kuriuos paslėpėte kalendoriuje. Pasirinkite vieną, kad jis vėl būtų rodomas.</string>
     <plurals name="calendar_setting_hidden_value">
@@ -109,9 +123,15 @@
     <string name="calendar_setting_coming_up">Eilutė „Netrukus“</string>
     <string name="calendar_setting_coming_up_sub">Eilutė po „Tęsti žiūrėjimą“ su naujomis ir būsimomis serijomis bei filmais iš jūsų kalendoriaus</string>
     <string name="calendar_coming_up_title">Netrukus</string>
+    <string name="calendar_coming_up_takes_upcoming">Kol Kalendoriaus eilutė „Netrukus“ įjungta, šios serijos rodomos joje.</string>
     <string name="calendar_coming_up_new">Nauja</string>
     <string name="calendar_coming_up_today_at">Šiandien %1$s</string>
     <string name="calendar_coming_up_tonight_at">Šįvakar %1$s</string>
+    <string name="calendar_coming_up_hide">Slėpti iš eilutės „Netrukus“</string>
+    <string name="calendar_coming_up_hidden">Paslėpta iš eilutės „Netrukus“</string>
+    <string name="calendar_coming_up_hidden_sub">Serialai, kuriuos paslėpėte eilutėje „Netrukus“. Jie lieka kalendoriuje ir bibliotekoje.</string>
+    <string name="calendar_coming_up_hidden_dialog_subtitle">Pasirinkite serialą, kad jis vėl būtų rodomas eilutėje „Netrukus“</string>
+    <string name="calendar_coming_up_unhide_all">Rodyti visus</string>
     <string name="calendar_reminder_title_one">Nauja serija</string>
     <string name="calendar_reminder_title_one_film">Naujas filmas</string>
     <string name="calendar_reminder_title_one_release">Naujiena</string>

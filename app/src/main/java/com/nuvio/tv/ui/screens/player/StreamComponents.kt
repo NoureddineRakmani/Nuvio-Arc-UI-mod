@@ -24,8 +24,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,26 +80,27 @@ internal fun StreamItem(
     onFocusChanged: ((Boolean) -> Unit)? = null,
     onUpKey: (() -> Unit)? = null
 ) {
-    // Title: "addon - release group" (release group dropped when underivable, worst
-    // case addon name alone). Everything else reads off a single facts line derived
-    // from the classifier (factsFor), which regexes the raw name and so stays populated
-    // even when a debrid source's structured resolver parse is empty.
     val releaseGroup = remember(stream) {
         DirectDebridStreamFilter.releaseGroupOf(stream)
     }
-    val rowTitle = listOfNotNull(
-        stream.addonName,
+    val unknownStreamLabel = stringResource(R.string.stream_unknown)
+    val fallbackTitle = listOfNotNull(
+        stream.addonName.takeIf { it.isNotBlank() },
         releaseGroup.takeIf { it.isNotBlank() }
-    ).joinToString(" - ")
+    ).joinToString(" - ").ifBlank { unknownStreamLabel }
 
-    // Classify once per stream. factsFor's classification fields are
-    // preference-independent (only its *Rank fields read preferences), so default
-    // preferences give correct facts. Cheap enough to do on the composition thread for
-    // the bounded set of visible rows; remember caches per stream.
+    // factsFor's classification fields do not depend on preferences, so defaults give correct facts.
     val facts = remember(stream) {
         DirectDebridStreamFilter.factsFor(stream, DebridStreamPreferences())
     }
-    val factsLine = remember(facts) { streamFactsLine(facts) }
+    val rowText = remember(stream, facts, fallbackTitle) {
+        streamRowText(
+            displayName = stream.getDisplayNameOrNull(),
+            displayDescription = stream.getDisplayDescription(),
+            factsLine = streamFactsLine(facts),
+            fallbackTitle = fallbackTitle
+        )
+    }
     val sizeLabel = if (showFileSizeBadges) remember(facts.size) {
         facts.size?.let { bytes ->
             if (bytes >= 1_073_741_824L) "%.1f GB".format(bytes / 1_073_741_824.0)
@@ -105,9 +109,11 @@ internal fun StreamItem(
     } else null
 
     PlayerPanelRow(
-        title = rowTitle,
+        title = rowText.title,
         titleEnd = sizeLabel,
-        subtitle = factsLine.ifBlank { null },
+        subtitle = rowText.subtitle,
+        titleMaxLines = STREAM_ROW_TITLE_MAX_LINES,
+        subtitleMaxLines = STREAM_ROW_SUBTITLE_MAX_LINES,
         selected = isCurrentStream,
         onClick = onClick,
         focusRequester = if (requestInitialFocus) focusRequester else null,
@@ -123,6 +129,29 @@ internal fun StreamItem(
                 } else false
             } else Modifier),
         trailing = null
+    )
+}
+
+private const val STREAM_ROW_TITLE_MAX_LINES = 3
+private const val STREAM_ROW_SUBTITLE_MAX_LINES = 8
+
+internal data class StreamRowText(val title: String, val subtitle: String?)
+
+/**
+ * Text for a source row in the player: the addon's own name and description, as on the
+ * Sources page. The facts line stands in only when the addon gives no description.
+ */
+internal fun streamRowText(
+    displayName: String?,
+    displayDescription: String?,
+    factsLine: String,
+    fallbackTitle: String
+): StreamRowText {
+    val title = displayName?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackTitle
+    val description = displayDescription?.trim()?.takeIf { it.isNotEmpty() && it != title }
+    return StreamRowText(
+        title = title,
+        subtitle = description ?: factsLine.takeIf { it.isNotBlank() }
     )
 }
 
@@ -188,6 +217,19 @@ private fun streamFactsLine(facts: DirectDebridStreamFilter.StreamFacts): String
     return parts.joinToString(" · ")
 }
 
+/**
+ * Chips sit in a LazyRow, so a chip scrolled out of view has no focus node and
+ * requestFocus() on it fails without moving focus. Scroll it into the row first.
+ */
+internal suspend fun LazyListState.focusChip(index: Int, chipFocusRequesters: List<FocusRequester>): Boolean {
+    val requester = chipFocusRequesters.getOrNull(index) ?: return false
+    if (layoutInfo.visibleItemsInfo.none { it.index == index }) {
+        scrollToItem(index)
+        withFrameNanos {}
+    }
+    return runCatching { requester.requestFocus() }.getOrDefault(false)
+}
+
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 internal fun AddonFilterChips(
@@ -200,6 +242,8 @@ internal fun AddonFilterChips(
     externalFocusRequesters: List<FocusRequester>? = null,
     externalOrderedNames: List<String>? = null,
     onUpKey: (() -> Unit)? = null,
+    onFocusIndexChanged: (Int) -> Unit = {},
+    chipListState: LazyListState = rememberLazyListState(),
     debugTag: String = "AddonFilterChips"
 ) {
     val isRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
@@ -255,9 +299,7 @@ internal fun AddonFilterChips(
         // move actual focus to the correct chip so highlight doesn't stick on the wrong one.
         if (chipRowHasFocus) {
             withFrameNanos {}
-            if (idx in focusRequesters.indices) {
-                runCatching { focusRequesters[idx].requestFocus() }
-            }
+            chipListState.focusChip(idx, focusRequesters)
         }
     }
     val scope = rememberCoroutineScope()
@@ -268,7 +310,7 @@ internal fun AddonFilterChips(
             refreshHasFocus = true
             scope.coroutineLaunch {
                 withFrameNanos {}
-                try { focusRequesters[0].requestFocus() } catch (_: Exception) {}
+                chipListState.focusChip(0, focusRequesters)
             }
             return
         }
@@ -282,17 +324,18 @@ internal fun AddonFilterChips(
         onAddonSelected(selectedFilter)
         scope.coroutineLaunch {
             withFrameNanos {}
-            if (targetIndex in focusRequesters.indices) {
-                try { focusRequesters[targetIndex].requestFocus() } catch (_: Exception) {}
-            }
+            chipListState.focusChip(targetIndex, focusRequesters)
         }
     }
 
-    val chipListState = androidx.compose.foundation.lazy.rememberLazyListState()
-
+    // While focus is in the results, keep the selected chip in view so the row
+    // shows it and it can take focus again.
     LaunchedEffect(focusedChipIndex) {
-        if (focusedChipIndex >= 0 && !chipRowHasFocus) {
-            chipListState.animateScrollToItem(focusedChipIndex)
+        val visibleItems = chipListState.layoutInfo.visibleItemsInfo
+        if (focusedChipIndex >= 0 && !chipRowHasFocus &&
+            visibleItems.isNotEmpty() && visibleItems.none { it.index == focusedChipIndex }
+        ) {
+            chipListState.scrollToItem(focusedChipIndex)
         }
     }
 
@@ -314,7 +357,7 @@ internal fun AddonFilterChips(
                 if (hasFocus && !chipRowHasFocus && isRtl) {
                     scope.coroutineLaunch {
                         withFrameNanos {}
-                        focusRequesters.getOrNull(focusedChipIndex)?.requestFocus()
+                        chipListState.focusChip(focusedChipIndex, focusRequesters)
                     }
                 }
                 chipRowHasFocus = hasFocus
@@ -362,7 +405,10 @@ internal fun AddonFilterChips(
                     isLoading = isStillFetching,
                     onFocusChanged = { isFocused ->
                         refreshHasFocus = isFocused
-                        if (isFocused) focusedChipIndex = 0
+                        if (isFocused) {
+                            focusedChipIndex = 0
+                            onFocusIndexChanged(0)
+                        }
                     },
                     modifier = Modifier
                         .focusRequester(focusRequesters[0])
@@ -386,6 +432,7 @@ internal fun AddonFilterChips(
                         if (it.isFocused) {
                             focusedChipIndex = allChipIndex
                             refreshHasFocus = false
+                            onFocusIndexChanged(allChipIndex)
                         }
                     }
             )
@@ -408,6 +455,7 @@ internal fun AddonFilterChips(
                         if (it.isFocused) {
                             focusedChipIndex = requesterIdx
                             refreshHasFocus = false
+                            onFocusIndexChanged(requesterIdx)
                         }
                     }
             )

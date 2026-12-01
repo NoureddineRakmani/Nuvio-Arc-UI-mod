@@ -6,6 +6,14 @@
     <string name="calendar_title">Naptár</string>
     <string name="calendar_view_list">Lista</string>
     <string name="calendar_view_month">Hónap</string>
+    <string name="calendar_view_week">Hét</string>
+    <string name="calendar_filter_all">Mind</string>
+    <string name="calendar_filter_shows">Sorozatok</string>
+    <string name="calendar_filter_films">Filmek</string>
+    <string name="calendar_week_empty">Ezen a héten nincs semmi</string>
+    <string name="calendar_cd_week_previous">Előző hét</string>
+    <string name="calendar_cd_week_next">Következő hét</string>
+    <string name="calendar_next_from">Következő: %1$s</string>
     <string name="calendar_times_in">Időzóna: %1$s</string>
     <string name="calendar_zone_with_city">%1$s (%2$s)</string>
     <string name="calendar_credit">Epizód-időpontok forrása: TVmaze</string>
@@ -18,6 +26,7 @@
     <string name="calendar_section_no_date">Még nincs dátum</string>
     <string name="calendar_section_no_date_hint">Visszatér vagy készül</string>
     <string name="calendar_episode_code">S%1$d E%2$d</string>
+    <string name="calendar_episode_range">S%1$d E%2$d–E%3$d</string>
     <string name="calendar_line_join">%1$s · %2$s</string>
     <string name="calendar_film_cinema">Moziban</string>
     <string name="calendar_film_digital">Streaming és digitális megjelenés</string>
@@ -25,6 +34,8 @@
     <string name="calendar_show_in_production">Gyártás alatt</string>
     <string name="calendar_show_next_unknown">Következő epizód: még nincs dátum</string>
     <string name="calendar_time_not_announced">Időpont még nem ismert</string>
+    <string name="calendar_streaming">Streaming</string>
+    <string name="calendar_time_about">Kb. %1$s</string>
     <string name="calendar_unknown_title">Cím nélkül</string>
     <string name="calendar_label_new_show">Új sorozat</string>
     <string name="calendar_label_season_premiere">Évadpremier</string>
@@ -85,6 +96,9 @@
     <string name="calendar_setting_corner_sub">Rövid üzenet a sarokban, ha egy bekapcsolt csengős sorozatnak új epizódja jelent meg</string>
     <string name="calendar_setting_lists">Saját listáim is</string>
     <string name="calendar_setting_lists_sub">A saját Trakt- és MDBList-listáid címeit is követi. A hosszú listák zsúfolttá teszik a Naptárt.</string>
+    <string name="calendar_setting_other_services">A többi szolgáltatásom is</string>
+    <string name="calendar_setting_other_services_from">A könyvtárad a(z) %1$s szolgáltatásból és a Nuvio-könyvtáradból származik. Kapcsold be, hogy a Trakt, a Simkl és az MDBList szolgáltatást is kövesse.</string>
+    <string name="calendar_setting_other_services_nuvio">A könyvtárad a Nuvio-könyvtáradból származik. Kapcsold be, hogy a Trakt, a Simkl és az MDBList szolgáltatást is kövesse.</string>
     <string name="calendar_setting_hidden">Rejtett sorozatok</string>
     <string name="calendar_setting_hidden_sub">A Naptárból elrejtett címek. Válassz egyet, hogy újra megjelenjen.</string>
     <plurals name="calendar_setting_hidden_value">
@@ -97,9 +111,15 @@
     <string name="calendar_setting_coming_up">Következik sor</string>
     <string name="calendar_setting_coming_up_sub">Sor a Megtekintés folytatása után a Naptár új és közelgő epizódjaival és filmjeivel</string>
     <string name="calendar_coming_up_title">Következik</string>
+    <string name="calendar_coming_up_takes_upcoming">Amíg a Naptár Következik sora be van kapcsolva, ezek az epizódok ott jelennek meg.</string>
     <string name="calendar_coming_up_new">Új</string>
     <string name="calendar_coming_up_today_at">Ma %1$s</string>
     <string name="calendar_coming_up_tonight_at">Ma este %1$s</string>
+    <string name="calendar_coming_up_hide">Elrejtés a Következik sorból</string>
+    <string name="calendar_coming_up_hidden">Elrejtve a Következik sorból</string>
+    <string name="calendar_coming_up_hidden_sub">A Következik sorból elrejtett sorozatok. A Naptárban és a Könyvtárban maradnak.</string>
+    <string name="calendar_coming_up_hidden_dialog_subtitle">Válassz egy sorozatot, hogy visszakerüljön a Következik sorba</string>
+    <string name="calendar_coming_up_unhide_all">Összes megjelenítése</string>
     <string name="calendar_reminder_title_one">Új epizód</string>
     <string name="calendar_reminder_title_one_film">Új film</string>
     <string name="calendar_reminder_title_one_release">Új megjelenés</string>

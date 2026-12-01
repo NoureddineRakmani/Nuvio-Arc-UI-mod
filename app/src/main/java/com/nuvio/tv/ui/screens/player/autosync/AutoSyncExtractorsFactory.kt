@@ -17,6 +17,7 @@ import androidx.media3.extractor.SeekMap
 import androidx.media3.extractor.SniffFailure
 import androidx.media3.extractor.TrackOutput
 import androidx.media3.extractor.text.CueDecoder
+import com.nuvio.tv.ui.screens.player.RewrappableExtractor
 import com.nuvio.tv.ui.screens.player.SubtitleSyncCue
 import java.io.EOFException
 import kotlin.math.max
@@ -27,6 +28,7 @@ internal class AutoSyncExtractorsFactory(
     private val sourceKey: String,
 ) : ExtractorsFactory {
     init {
+        EmbeddedSubtitleRecording.resume(sourceKey)
         EmbeddedSubtitleCueStore.reset(sourceKey)
     }
 
@@ -44,17 +46,21 @@ internal class AutoSyncExtractorsFactory(
 private class ObservingExtractor(
     private val delegate: Extractor,
     private val sourceKey: String,
-) : Extractor {
+) : RewrappableExtractor {
+    override val wrappedExtractor: Extractor get() = delegate
+    override fun rewrap(inner: Extractor): Extractor = ObservingExtractor(inner, sourceKey)
     override fun sniff(input: ExtractorInput) = delegate.sniff(input)
     override fun getSniffFailureDetails(): List<SniffFailure> = delegate.getSniffFailureDetails()
     override fun init(output: ExtractorOutput) = delegate.init(ObservingExtractorOutput(output, sourceKey))
     override fun read(input: ExtractorInput, seekPosition: PositionHolder) = delegate.read(input, seekPosition)
 
     override fun seek(position: Long, timeUs: Long) {
-        EmbeddedSubtitleCueStore.beginNewGeneration(
-            sourceKey = sourceKey,
-            targetTimeMs = timeUs.takeIf { it != C.TIME_UNSET }?.div(1_000L),
-        )
+        if (!EmbeddedSubtitleRecording.isStopped(sourceKey)) {
+            EmbeddedSubtitleCueStore.beginNewGeneration(
+                sourceKey = sourceKey,
+                targetTimeMs = timeUs.takeIf { it != C.TIME_UNSET }?.div(1_000L),
+            )
+        }
         delegate.seek(position, timeUs)
     }
 
@@ -98,7 +104,7 @@ private class ObservingTextTrackOutput(
     }
 
     override fun sampleData(input: DataReader, length: Int, allowEndOfInput: Boolean, sampleDataPart: Int): Int {
-        if (sampleDataPart != TrackOutput.SAMPLE_DATA_PART_MAIN) {
+        if (sampleDataPart != TrackOutput.SAMPLE_DATA_PART_MAIN || isPgs() || isStopped()) {
             return delegate.sampleData(input, length, allowEndOfInput, sampleDataPart)
         }
         val bytes = ByteArray(length)
@@ -114,11 +120,20 @@ private class ObservingTextTrackOutput(
     }
 
     override fun sampleData(data: ParsableByteArray, length: Int, sampleDataPart: Int) {
-        if (sampleDataPart == TrackOutput.SAMPLE_DATA_PART_MAIN) append(data.data, data.position, length)
+        if (sampleDataPart == TrackOutput.SAMPLE_DATA_PART_MAIN && !isPgs() && !isStopped()) {
+            append(data.data, data.position, length)
+        }
         delegate.sampleData(data, length, sampleDataPart)
     }
 
     override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) {
+        if (isStopped()) {
+            if (buffered.isNotEmpty()) buffered = ByteArray(0)
+            start = 0
+            end = 0
+            delegate.sampleMetadata(timeUs, flags, size, offset, cryptoData)
+            return
+        }
         observe(timeUs, size, offset)
         delegate.sampleMetadata(timeUs, flags, size, offset, cryptoData)
         start = (end - offset).coerceIn(start, end)
@@ -127,6 +142,10 @@ private class ObservingTextTrackOutput(
             end = 0
         }
     }
+
+    private fun isPgs(): Boolean = format?.sampleMimeType.equals("application/pgs", ignoreCase = true)
+
+    private fun isStopped(): Boolean = EmbeddedSubtitleRecording.isStopped(sourceKey)
 
     private fun observe(timeUs: Long, size: Int, offset: Int) {
         if (timeUs == C.TIME_UNSET || size <= 0) return

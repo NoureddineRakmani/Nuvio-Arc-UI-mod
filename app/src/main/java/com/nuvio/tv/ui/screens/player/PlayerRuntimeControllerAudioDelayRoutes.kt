@@ -14,6 +14,12 @@ import kotlinx.coroutines.launch
 /** Debounce window so flapping add/remove events coalesce into one route decision. */
 private const val AUDIO_ROUTE_CHANGE_DEBOUNCE_MS = 700L
 
+private val HDMI_OUTPUT_TYPES = setOf(
+    AudioDeviceInfo.TYPE_HDMI,
+    AudioDeviceInfo.TYPE_HDMI_ARC,
+    AudioDeviceInfo.TYPE_HDMI_EARC
+)
+
 internal enum class BluetoothRoutePlaybackAction {
     NONE,
     UPDATE_SINK_IN_PLACE,
@@ -77,10 +83,12 @@ internal suspend fun PlayerRuntimeController.applyStoredAudioDelayForCurrentRout
     currentAudioOutputRoute = route
 
     val storedDelayMs = audioDelayRouteDataStore.loadDelayMs(route.key) ?: 0
-    applyAudioDelay(storedDelayMs, persistForCurrentRoute = false)
+    audioDelayParts = audioDelayParts.withDevice(storedDelayMs)
+    applyEffectiveAudioDelay()
     Log.d(
         PlayerRuntimeController.TAG,
-        "Applied audio delay ${storedDelayMs}ms for route=${route.key}"
+        "Applied audio delay ${storedDelayMs}ms (+${audioDelayParts.streamMs}ms from stream, " +
+            "${audioDelayParts.sessionAdjustMs}ms manual on stream) for route=${route.key}"
     )
 }
 
@@ -142,16 +150,21 @@ internal fun PlayerRuntimeController.rearmOutputChecksForNewPlayer() {
     noteOutputChangeForTunnelWatch()
 }
 
-internal fun PlayerRuntimeController.unregisterAudioDelayRouteCallback() {
+internal fun PlayerRuntimeController.unregisterAudioDelayRouteCallback(offMain: Boolean = false) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
     val callback = audioOutputRouteCallback ?: return
     val audioManager = context.getSystemService(android.content.Context.AUDIO_SERVICE) as? AudioManager ?: return
-    runCatching {
-        audioManager.unregisterAudioDeviceCallback(callback)
-    }.onFailure {
-        Log.w(PlayerRuntimeController.TAG, "Failed to unregister audio route callback", it)
-    }
     audioOutputRouteCallback = null
+    val unregister = {
+        runCatching {
+            audioManager.unregisterAudioDeviceCallback(callback)
+        }.onFailure {
+            Log.w(PlayerRuntimeController.TAG, "Failed to unregister audio route callback", it)
+        }
+        Unit
+    }
+    // Leaving the screen: an event in the few milliseconds before the unregister runs finds no player to act on.
+    if (offMain) com.nuvio.tv.core.player.ExitSideWork.post("audio route callback", unregister) else unregister()
 }
 
 private fun PlayerRuntimeController.onAudioOutputRouteMaybeChanged(
@@ -168,6 +181,12 @@ private fun PlayerRuntimeController.onAudioOutputRouteMaybeChanged(
         return
     }
     noteOutputChangeForTunnelWatch()
+    val sinks = devices.filter { it.isSink }
+    val hdmiOutput = sinks.any { it.type in HDMI_OUTPUT_TYPES }
+    com.nuvio.tv.core.report.PlaybackRecorder.event(
+        if (hdmiOutput) com.nuvio.tv.core.report.RecorderEvent.HDMI else com.nuvio.tv.core.report.RecorderEvent.SOUND_ROUTE,
+        "$reason outputTypes=${sinks.map { it.type }}"
+    )
 
     Log.d(
         PlayerRuntimeController.TAG,
@@ -187,7 +206,7 @@ private fun PlayerRuntimeController.onAudioOutputRouteMaybeChanged(
         AudioRejectionReverifier.ledger.invalidate()
         saveAudioRefusalEvidence()
         AudioChainProbe.invalidate()
-        PlatformIecAudioTrackFactory.invalidateIec61937ProbeMemo()
+        PlatformIecAudioTrackFactory.invalidateIec61937ProbeMemo(routeChanged = true)
         applySurroundResolutionInPlace(reason)
 
         if (rememberAudioDelayPerDeviceEnabled) {
@@ -336,10 +355,11 @@ internal fun PlayerRuntimeController.applyBluetoothAudioRouteInPlace(isBluetooth
 internal fun PlayerRuntimeController.applyMpvBluetoothAudioRouteInPlace(isBluetooth: Boolean) {
     val view = mpvView ?: return
     val wasPlaying = hasActivePlayIntent() && !userPausedManually
+    applyMpvPassthroughCodecs(view)
     view.applyBluetoothAudioRoute(isBluetooth, reloadOutput = true)
     // ao-reload can drop live properties; re-pin the current per-route delay.
     view.setAudioDelayMs(_uiState.value.audioDelayMs)
-    view.applyAudioAmplificationDb(_uiState.value.audioAmplificationDb)
+    view.applyAudioAmplificationDb(_uiState.value.audioAmplificationDb, _uiState.value.nightMode)
     if (!wasPlaying || userPausedManually) {
         view.setPaused(true)
     }

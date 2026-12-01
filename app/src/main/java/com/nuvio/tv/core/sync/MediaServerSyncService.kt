@@ -3,6 +3,7 @@ package com.nuvio.tv.core.sync
 import android.os.SystemClock
 import android.util.Log
 import com.nuvio.tv.core.auth.AuthManager
+import com.nuvio.tv.core.logging.forLog
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.data.mediaserver.ServerRepository
 import com.nuvio.tv.data.mediaserver.ServerSyncSnapshot
@@ -80,7 +81,7 @@ class MediaServerSyncService @Inject constructor(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                Log.w(TAG, "Removing media servers from the account failed for profile $profileId", error)
+                Log.w(TAG, "Removing media servers from the account failed for profile $profileId", error.forLog())
                 Result.failure(error)
             }
         }
@@ -127,7 +128,7 @@ class MediaServerSyncService @Inject constructor(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            Log.e(TAG, "Media server sync failed for profile $profileId", error)
+            Log.e(TAG, "Media server sync failed for profile $profileId", error.forLog())
             Result.failure(error)
         }
 
@@ -136,7 +137,7 @@ class MediaServerSyncService @Inject constructor(
         repository.selectProfile(profileId)
         val local = repository.syncSnapshot(profileId) ?: return false
         if (local.syncedKeys != null && (pushOnly || local.pendingPush)) {
-            if (local.pendingPush) push(local)
+            if (local.pendingPush) push(withAccountImportSwitches(local))
             return false
         }
         val remote = pull(profileId)
@@ -154,6 +155,23 @@ class MediaServerSyncService @Inject constructor(
         Log.d(TAG, "Synchronized ${merged.size} media servers for profile $profileId")
         lastForegroundPullAtMs = SystemClock.elapsedRealtime()
         return merged != local.servers
+    }
+
+    /** Fills in import_watch_state this box has not read yet, so a push does not clear what another app set. */
+    private suspend fun withAccountImportSwitches(snapshot: ServerSyncSnapshot): ServerSyncSnapshot {
+        if (snapshot.servers.none { it.importWatchState == null }) return snapshot
+        val remote = try {
+            pull(snapshot.profileId)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not read the account's import switches before pushing", error.forLog())
+            null
+        }?.associateBy { it.key } ?: return snapshot
+        val servers = snapshot.servers.map { server ->
+            if (server.importWatchState != null) server else server.copy(importWatchState = remote[server.key]?.importWatchState)
+        }
+        return ServerSyncSnapshot(snapshot.profileId, snapshot.version, servers, snapshot.pendingPush, snapshot.syncedKeys)
     }
 
     private suspend fun pull(profileId: Int): List<SyncedServer>? {
@@ -182,7 +200,7 @@ class MediaServerSyncService @Inject constructor(
                     throw retryError
                 }
                 displayNamesRefused = true
-                Log.w(TAG, "The account did not take server display names; they stay on this device", error)
+                Log.w(TAG, "The account did not take server display names; they stay on this device", error.forLog())
             }
         }
         repository.markPushed(snapshot)
