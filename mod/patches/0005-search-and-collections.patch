@@ -1,12 +1,37 @@
+diff --git a/app/src/main/java/com/nuvio/tv/ui/navigation/DetailChildHost.kt b/app/src/main/java/com/nuvio/tv/ui/navigation/DetailChildHost.kt
+index ed2a60c..193b2c8 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/navigation/DetailChildHost.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/navigation/DetailChildHost.kt
+@@ -62,6 +62,9 @@ internal fun DetailChildHost(
+     content: @Composable (childNav: NavHostController) -> Unit
+ ) {
+     val childNav = rememberNavController()
++    // Nuvio Mod: a closed page is not drawn any more (see modPageClosed).
++    val modClosed = modPageClosed(parentNavController, androidx.lifecycle.compose.LocalLifecycleOwner.current as? NavBackStackEntry)
++    ModFocusHomeWhenClosed(modClosed) // Nuvio Mod: focus goes back to Home's card at once
+     val childBackStack by childNav.currentBackStack.collectAsState()
+     val showingChild = childBackStack.any { it.toSavedChildRoute() != null }
+     var savedChildRoutes by rememberSaveable { mutableStateOf(listOf<String>()) }
+@@ -116,7 +119,7 @@ internal fun DetailChildHost(
+                 modifier = Modifier
+                     .fillMaxSize()
+                     .drawWithContent {
+-                        if (!overlayVisible) drawContent()
++                        if (!overlayVisible && !(modClosed && ModHomePresence.composed)) drawContent() // Nuvio Mod: a closed page over a live Home
+                     }
+                     .focusRestorer()
+                     .focusGroup()
 diff --git a/app/src/main/java/com/nuvio/tv/ui/navigation/ModHomeNavigation.kt b/app/src/main/java/com/nuvio/tv/ui/navigation/ModHomeNavigation.kt
 new file mode 100644
-index 0000000..fe5f42a
+index 0000000..4ca942f
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/ui/navigation/ModHomeNavigation.kt
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,220 @@
 +package com.nuvio.tv.ui.navigation
 +
 +import androidx.navigation.NavController
++import androidx.compose.runtime.collectAsState
++import androidx.navigation.compose.currentBackStackEntryAsState
 +import com.nuvio.tv.core.performance.DetailEntryTrace
 +import com.nuvio.tv.ui.screens.calendar.openCalendarWatchTarget
 +import com.nuvio.tv.ui.screens.home.ContinueWatchingItem
@@ -89,6 +114,124 @@ index 0000000..fe5f42a
 + * The rest of that press (repeats while held, and the release) is swallowed, so it can't also press
 + * whatever has focus on the page that just opened (e.g. a long press on Play). Checked in MainActivity.
 + */
++/**
++ * Nuvio Mod: true when Back closed this page before its first frame. The navigation library only builds a
++ * new page on the frame after it is opened, and still builds it then even if it was closed meanwhile
++ * (~100 ms of work, measured): a Back right after OK waited for a page nobody would see. Home is still
++ * on screen under the opening page, so drawing nothing here shows Home at once. Decided once, on the
++ * page's first composition; a page that was built keeps its normal life.
++ */
++@androidx.compose.runtime.Composable
++internal fun modPageClosedBeforeBuilt(navController: NavController, entry: androidx.navigation.NavBackStackEntry): Boolean =
++    androidx.compose.runtime.remember(entry) { navController.currentBackStack.value.none { it.id == entry.id } }
++
++/**
++ * Nuvio Mod: Arc's Scout host, with its read of the current page in a scope of its own. In NuvioNavHost the read
++ * sat next to the NavHost, so every page change ran the code that declares all pages again; the NavHost builds its
++ * page list anew when that code runs (remember(route, startDestination, builder) in navigation-compose 2.8.8),
++ * which made every page on screen (Home, the details page) compose again. Same Scout behaviour.
++ */
++@androidx.compose.runtime.Composable
++internal fun ModScoutAskHost(navController: androidx.navigation.NavHostController) {
++    val entry = navController.currentBackStackEntryAsState().value
++    com.nuvio.tv.ui.scout.ScoutAskHost(
++        isPlayerShowing = entry?.destination?.route?.startsWith("player/") == true
++    )
++}
++
++/**
++ * Nuvio Mod: whether Home is on screen right now (composed). While a page opens from Home, Home is kept under it
++ * for the glide; a page closed in that time can stop drawing at once since Home is right there. After a normal
++ * Back Home is rebuilt a frame later, so the closing page keeps drawing until then (no empty frame).
++ */
++internal object ModHomePresence {
++    @Volatile var composed = false
++        private set
++
++    /**
++     * Set by Home's rows: puts focus on Home's current card through its own row (the row's entry picks the card).
++     * Arc's shared content focus target is attached twice (the page area and Home's rows), so asking it lands a
++     * second time on the row's first card.
++     */
++    @Volatile var focusCurrentCard: (() -> Unit)? = null
++
++    @androidx.compose.runtime.Composable
++    fun Mark() {
++        androidx.compose.runtime.DisposableEffect(Unit) {
++            composed = true
++            onDispose { composed = false }
++        }
++    }
++}
++
++/**
++ * Nuvio Mod: true once [entry] is no longer in the navigation (its page was closed). A page closed during its
++ * opening stayed on screen until the opening's animation ended (Home is held under it for the glide, and
++ * Compose's SeekableTransitionState runs an interrupted animation to its end): up to ~1 s with nothing
++ * happening, so a second Back landed on Home. The page uses this to stop drawing and to end its glide at once.
++ */
++/**
++ * Nuvio Mod: a page closed while Home is still under it (Back during the opening) hands focus straight to Home's
++ * current card. Otherwise focus stays in the closed page, unseen, until it is removed (~1 s), then falls on the
++ * top menu (traced: the redirect from there landed on the row's first card).
++ */
++@androidx.compose.runtime.Composable
++internal fun ModFocusHomeWhenClosed(closed: Boolean) {
++    androidx.compose.runtime.LaunchedEffect(closed) {
++        if (closed && ModHomePresence.composed) ModHomePresence.focusCurrentCard?.invoke()
++    }
++}
++
++@androidx.compose.runtime.Composable
++internal fun modPageClosed(navController: NavController, entry: androidx.navigation.NavBackStackEntry?): Boolean {
++    if (entry == null) return false
++    val stack = navController.currentBackStack.collectAsState()
++    return androidx.compose.runtime.remember(entry) {
++        androidx.compose.runtime.derivedStateOf { stack.value.none { it.id == entry.id } }
++    }.value
++}
++
++/**
++ * Nuvio Mod: Back on the details page opened from Home acts when pressed, not when released.
++ * Only for the plain page (no streams/trailer/comment open: those keep Arc's Back). The rest of the
++ * press (repeats while held, and the release) is swallowed, so it can't reach Home (where a long
++ * Back opens the menu). Checked in MainActivity.
++ */
++internal object ModBackOnPress {
++    /**
++     * Set by MainActivity. The navigation is read at the press itself: MainActivity and the top menu only learn of a
++     * new page on the next frame (0.1-0.3 s while a page opens), and a Back in that gap went to Home's own Back.
++     */
++    @Volatile var nav: NavController? = null
++    // Set by the details page: whether something is open over it that Back would close first, and which page it is.
++    @Volatile private var idleOwner: Any? = null
++    @Volatile private var idle = false
++    @Volatile private var swallowing = false
++
++    fun page(owner: Any?, isIdle: Boolean) { idleOwner = owner; idle = isIdle }
++
++    /** True when [event] is handled here: MainActivity drops it. */
++    fun handle(event: android.view.KeyEvent): Boolean {
++        if (event.keyCode != android.view.KeyEvent.KEYCODE_BACK) return false
++        val freshDown = event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0
++        if (swallowing && !freshDown) {
++            if (event.action == android.view.KeyEvent.ACTION_UP) swallowing = false
++            return true
++        }
++        swallowing = false // a new press: a lost release (window change) must not eat it
++        if (!freshDown) return false
++        val nav = nav ?: return false
++        val top = nav.currentBackStackEntry ?: return false
++        if (top.destination.route?.startsWith("detail/") != true) return false
++        if (nav.previousBackStackEntry?.destination?.route != Screen.Home.route) return false
++        // A page not built yet has nothing open over it.
++        if (idleOwner === top && !idle) return false
++        swallowing = true
++        nav.popBackStack() // what the page's own Back does here (Home is right under it)
++        return true
++    }
++}
++
 +internal object ModOpenOnPress {
 +    @Volatile private var swallowing = false
 +
@@ -193,10 +336,20 @@ index 0000000..6e21db8
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt b/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt
-index 318cea2..ae85ffc 100644
+index 318cea2..d9e6857 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt
-@@ -152,6 +152,7 @@ private fun PlaybackNavHost(
+@@ -85,7 +85,8 @@ fun NuvioNavHost(
+             ?: checkNotNull(LocalViewModelStoreOwner.current)
+         CompositionLocalProvider(LocalViewModelStoreOwner provides navViewModelStoreOwner) {
+             PlaybackNavHost(navController, startDestination, hideBuiltInHeaders)
+-            if (com.nuvio.tv.domain.model.ScoutFeature.available) {
++            if (com.nuvio.tv.domain.model.ScoutFeature.available) ModScoutAskHost(navController) // Nuvio Mod: own scope (see ModHomeNavigation.kt)
++            if (false) { // Nuvio Mod: Arc's lines below, moved into ModScoutAskHost
+                 val entry = navController.currentBackStackEntryAsState().value
+                 com.nuvio.tv.ui.scout.ScoutAskHost(
+                     isPlayerShowing = entry?.destination?.route?.startsWith("player/") == true
+@@ -152,6 +153,7 @@ private fun PlaybackNavHost(
              val isAutoPlayNav = targetState.arguments
                  ?.getString("autoPlayNav")
                  ?.toBooleanStrictOrNull() == true
@@ -204,7 +357,7 @@ index 318cea2..ae85ffc 100644
              if ((isStreamToPlayer(from, to) && isAutoPlayNav) ||
                  (v2 && (from.startsWith("detail/") || to.startsWith("detail/")))) {
                  ExitTransition.None
-@@ -271,25 +272,31 @@ private fun PlaybackNavHost(
+@@ -271,25 +273,31 @@ private fun PlaybackNavHost(
                  }
              }
  
@@ -237,7 +390,7 @@ index 318cea2..ae85ffc 100644
                      navController.navigate(createContinueWatchingRoute(item))
                  },
                  onContinueWatchingStartFromBeginning = onContinueWatchingStartFromBeginning@{ item ->
-@@ -297,6 +304,7 @@ private fun PlaybackNavHost(
+@@ -297,6 +305,7 @@ private fun PlaybackNavHost(
                          Toast.makeText(context, R.string.playback_unavailable_message, Toast.LENGTH_SHORT).show()
                          return@onContinueWatchingStartFromBeginning
                      }
@@ -245,7 +398,7 @@ index 318cea2..ae85ffc 100644
                      navController.navigate(
                          createContinueWatchingRoute(item, startFromBeginning = true)
                      )
-@@ -306,6 +314,7 @@ private fun PlaybackNavHost(
+@@ -306,6 +315,7 @@ private fun PlaybackNavHost(
                          Toast.makeText(context, R.string.playback_unavailable_message, Toast.LENGTH_SHORT).show()
                          return@onContinueWatchingPlayManually
                      }
@@ -253,7 +406,15 @@ index 318cea2..ae85ffc 100644
                      navController.navigate(
                          createContinueWatchingRoute(item, manualSelection = true)
                      )
-@@ -403,8 +412,14 @@ private fun PlaybackNavHost(
+@@ -383,6 +393,7 @@ private fun PlaybackNavHost(
+             )
+         ) { backStackEntry ->
+             val detailArgs = backStackEntry.arguments
++            if (modPageClosedBeforeBuilt(navController, backStackEntry)) { com.nuvio.tv.ui.screens.home.ModHeroFlight.Host(detailArgs?.getString("itemId")); return@composable } // Nuvio Mod: Back came first: don't build the page
+             if (ServerCatalog.isCollection(detailArgs?.getString("itemId"), detailArgs?.getString("itemType"))) {
+                 ServerCatalogDestination(navController, backStackEntry)
+                 return@composable
+@@ -403,8 +414,14 @@ private fun PlaybackNavHost(
              val heroBackdropUrl = detailArgs?.getString("heroBackdropUrl")?.takeIf { it.isNotBlank() }
              val playOnLoad = detailArgs?.getString("playOnLoad")?.toBooleanStrictOrNull() == true
              val manualSelection = detailArgs?.getString("manualSelection")?.toBooleanStrictOrNull() == true
@@ -261,14 +422,14 @@ index 318cea2..ae85ffc 100644
 +            val modSeedImage = androidx.compose.runtime.remember(detailArgs) {
 +                com.nuvio.tv.ui.screens.home.ModDetailSeed.take(detailArgs?.getString("itemId"), detailArgs?.getString("itemType"))
 +            }
-+            com.nuvio.tv.ui.screens.home.ModHeroFlight.Host(detailArgs?.getString("itemId")) // Nuvio Mod: logo and text glide in from Home
++            com.nuvio.tv.ui.screens.home.ModHeroFlight.Host(detailArgs?.getString("itemId"), closed = modPageClosed(navController, backStackEntry)) // Nuvio Mod: logo and text glide in from Home
              DetailChildHost(parentNavController = navController) { childNav ->
              MetaDetailsScreen(
 +                modSeedImage = modSeedImage,
                  returnFocusSeason = returnFocusSeason,
                  returnFocusEpisode = returnFocusEpisode,
                  heroRestoreToken = heroRestoreToken,
-@@ -631,7 +646,12 @@ private fun PlaybackNavHost(
+@@ -631,7 +648,12 @@ private fun PlaybackNavHost(
              val startFromBeginning = streamArgs
                  ?.getString("startFromBeginning")
                  ?.toBooleanStrictOrNull() == true
@@ -281,7 +442,7 @@ index 318cea2..ae85ffc 100644
                  startFromBeginning = startFromBeginning,
                  restoreSourceSelection = restoreSourceSelection,
                  onSourceSelectionRestoreHandled = {
-@@ -1342,6 +1362,7 @@ private fun PlaybackNavHost(
+@@ -1342,6 +1364,7 @@ private fun PlaybackNavHost(
          rootComposable(Screen.Search.route) { backStackEntry ->
              val searchViewModel: com.nuvio.tv.ui.screens.search.SearchViewModel =
                  androidx.hilt.navigation.compose.hiltViewModel(backStackEntry)
@@ -289,7 +450,7 @@ index 318cea2..ae85ffc 100644
              SearchScreen(
                  viewModel = searchViewModel,
                  onAskScout = { question -> navController.navigate(Screen.ScoutAskQuestion.createRoute(question)) },
-@@ -1361,7 +1382,11 @@ private fun PlaybackNavHost(
+@@ -1361,7 +1384,11 @@ private fun PlaybackNavHost(
                          Screen.CatalogSeeAll.createRoute(catalogId, addonId, type, fromSearch = true)
                      )
                  },

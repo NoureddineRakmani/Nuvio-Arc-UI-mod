@@ -86,10 +86,10 @@ index 340162e..b14ea5f 100644
      ) {
          Box(
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/HeroArtwork.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/HeroArtwork.kt
-index 5ecf3c4..b2c5b56 100644
+index 5ecf3c4..68fdeb7 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/home/HeroArtwork.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/HeroArtwork.kt
-@@ -48,12 +48,107 @@ internal class ShownHeroMemory<T : Any> {
+@@ -48,12 +48,129 @@ internal class ShownHeroMemory<T : Any> {
          entry = Entry(url, width, height, SoftReference(image))
      }
  
@@ -106,6 +106,28 @@ index 5ecf3c4..b2c5b56 100644
  
  internal val shownHeroImage = ShownHeroMemory<coil3.Image>()
  
++/**
++ * Nuvio Mod: the logo of the hero last on screen (or "no logo"), for its title and logo address.
++ * Coming back to Home the hero scene starts empty and is prepared again ~0.1 s after Home's first
++ * frame; the picture is redrawn at once from [shownHeroImage], and this lets the logo be too.
++ */
++private class ModShownHeroLogo(val owner: String, val url: String?, val logo: coil3.Image?)
++@Volatile private var modShownHeroLogo: ModShownHeroLogo? = null
++
++internal fun modRememberShownHeroLogo(scene: ModernHeroSceneState) {
++    val owner = scene.artwork.ownerKey ?: return
++    if (scene.logoPending || scene.preparedImage == null) return
++    modShownHeroLogo = ModShownHeroLogo(owner, scene.preview?.logo, scene.preparedLogo)
++}
++
++/** Nuvio Mod: the empty first scene, with the kept logo when it is this title's and the same logo. */
++internal fun ModernHeroSceneState.modReturnSeed(): ModernHeroSceneState {
++    val neutral = neutralHero()
++    val kept = modShownHeroLogo ?: return neutral
++    if (kept.owner != artwork.ownerKey || kept.url != preview?.logo) return neutral
++    return neutral.copy(preparedLogo = kept.logo, logoPending = false)
++}
++
 +/** Nuvio Mod: the title the kept hero image belongs to, so it is never shown for another title. */
 +@Volatile internal var modShownHeroOwner: String? = null
 +
@@ -680,10 +702,10 @@ index 5069566..13e607e 100644
      }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModHeroFlight.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModHeroFlight.kt
 new file mode 100644
-index 0000000..5a18bf3
+index 0000000..be2a859
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModHeroFlight.kt
-@@ -0,0 +1,1045 @@
+@@ -0,0 +1,1102 @@
 +package com.nuvio.tv.ui.screens.home
 +
 +import androidx.compose.animation.core.Animatable
@@ -822,6 +844,14 @@ index 0000000..5a18bf3
 +    private var from: Rect? = null
 +    private var fromNode: Offset? = null
 +    private var liveSlot by mutableStateOf<Rect?>(null)
++    // Nuvio Mod: a change of the page's logo slot, held back in the same frame it is laid out (the glide used to show the
++    // logo at the new slot for a frame or more before [fly]'s follow added the matching drift: the title jumped).
++    private var slotComp by mutableStateOf(Offset.Zero)
++    // Nuvio Mod: the page's logo box rule (width, bottom padding, max height in px), learned from its layout ([modLogoBox]).
++    private var boxW = 0; private var boxPad = 0; private var boxMaxH = 0
++    private var pageLogoBoxOuterH: Float? = null // Nuvio Mod: the logo box's laid-out height (h - cut), from [modLogoBox]
++    // Nuvio Mod: transparent bottom share of Home's logo pictures, measured off the main thread when Home shows them.
++    private val homeLogoEmpty = java.util.Collections.synchronizedMap(java.util.WeakHashMap<coil3.Image, Float>())
 +    /** Where the page's logo box ended last time: the first aim of the next move. */
 +    private var lastSlot: Rect? = null
 +    /** For keeping [lastSlot] on the device (so the first glide after the app starts has an aim too). */
@@ -920,6 +950,7 @@ index 0000000..5a18bf3
 +        DisposableEffect(Unit) { onDispose { homeLogo = null; homeNode = null } }
 +        return onGloballyPositioned { c ->
 +            val pos = c.positionInRoot()
++            if (homeLogoImage !== image && !homeLogoEmpty.containsKey(image)) scope.launch { emptyBottomOf(image)?.let { homeLogoEmpty[image] = it } } // Nuvio Mod: ready before OK
 +            homeLogoImage = image // Nuvio Mod: measured at the press (see [arm])
 +            homeNode = pos
 +            homeLogo = fitStart(c.size.toSize(), image.width.toFloat(), image.height.toFloat())?.translate(pos)
@@ -1227,6 +1258,7 @@ index 0000000..5a18bf3
 +        revealT.snapTo(0f)
 +        handoff.snapTo(0f)
 +        drift.snapTo(Offset.Zero)
++        slotComp = Offset.Zero
 +        for (st in pieces.values) st.drift.snapTo(Offset.Zero)
 +        // Each frame once the page is there: aim each piece at the page's copy; a change is glided out.
 +        val track = launch {
@@ -1238,7 +1270,6 @@ index 0000000..5a18bf3
 +                    val live = pagePieceLayoutPos(st) ?: continue
 +                    val aim = st.aim
 +                    if (aim == null || aim == live) { st.aim = live; continue }
-+                    DetailEntryTrace.mark("mod_piece_shift_${pieces.entries.first { it.value === st }.key}_dx_${(live.x - aim.x).toInt()}_dy_${(live.y - aim.y).toInt()}") // Nuvio Mod: trace only
 +                    st.driftJob?.cancel()
 +                    st.drift.snapTo(st.drift.value + (aim - live))
 +                    st.aim = live
@@ -1252,8 +1283,10 @@ index 0000000..5a18bf3
 +                val before = last
 +                if (now == null || before == null || now == before) { if (now != null) last = now; return@collectLatest }
 +                DetailEntryTrace.mark("mod_flight_shift_dy_${(now.y - before.y).toInt()}")
-+                // Aim where it was a moment ago, then glide to the new place.
++                // Aim where it was a moment ago, then glide to the new place. Nuvio Mod: [slotComp] already held it there
++                // since the layout; it moves into the drift here (same sum, so nothing moves) and glides out.
 +                drift.snapTo(drift.value + (before - now))
++                slotComp -= (before - now)
 +                last = now
 +                drift.glideOut()
 +            }
@@ -1340,7 +1373,10 @@ index 0000000..5a18bf3
 +
 +    /** In the title page's destination: calls the move off when this page isn't the title flying in. */
 +    @Composable
-+    fun Host(id: String?) {
++    fun Host(id: String?, closed: Boolean = false) {
++        // Nuvio Mod: the page was closed (Back during the opening): end its glide in this same frame, not when the
++        // page finally leaves the screen after the opening's animation.
++        if (closed && id != null && id == itemId) androidx.compose.runtime.SideEffect { if (id == itemId) cancel() }
 +        LaunchedEffect(id) {
 +            if (phase != Phase.Idle && (id == null || id != itemId)) cancel()
 +            if (descHoldId != null && id != descHoldId) clearDescHold()
@@ -1365,6 +1401,7 @@ index 0000000..5a18bf3
 +        from = null
 +        fromNode = null
 +        liveSlot = null
++        slotComp = Offset.Zero
 +        for (st in pieces.values) {
 +            st.driftJob?.cancel()
 +            st.driftJob = null
@@ -1373,12 +1410,19 @@ index 0000000..5a18bf3
 +        }
 +    }
 +
++    /** Nuvio Mod: sets the logo slot; a move is held back in this same frame by [slotComp] (see [fly]'s follow). */
++    private fun moveSlot(new: Rect) {
++        val old = liveSlot
++        if (old != null && old.topLeft != new.topLeft) slotComp += old.topLeft - new.topLeft
++        liveSlot = new
++    }
++
 +    /** Where the logo picture is drawn right now (root px): from Home's logo to the page's, live. */
 +    private fun flightRect(): Rect? {
 +        val src = from ?: return null
 +        val slot = liveSlot ?: return null
 +        val dst = fitStart(slot.size, src.width, src.height) ?: return null
-+        val d = drift.value
++        val d = drift.value + slotComp
 +        val target = Rect(Offset(slot.left + d.x + dst.left, slot.top + d.y + dst.top), dst.size)
 +        return lerp(src, target, progress.value)
 +    }
@@ -1398,9 +1442,8 @@ index 0000000..5a18bf3
 +    /** On the box that holds the page's logo: takes over from Home's logo mid-move and lands in place. */
 +    fun Modifier.modFlightPageLogo(): Modifier = onGloballyPositioned { c ->
 +        pageLogoTop = c.positionInRoot().y
-+        DetailEntryTrace.mark("mod_logo_top_${c.positionInRoot().y.toInt()}_h_${c.size.height}_flying_${phase == Phase.Flying}", once = true) // Nuvio Mod: trace only
 +        if (phase == Phase.Flying) {
-+            liveSlot = Rect(c.positionInRoot(), c.size.toSize())
++            moveSlot(Rect(c.positionInRoot(), c.size.toSize()))
 +            if (!pageReady) DetailEntryTrace.mark("mod_flight_first_layout")
 +            pageReady = true
 +        }
@@ -1430,9 +1473,7 @@ index 0000000..5a18bf3
 +    }
 +
 +    /** On the block under the page's logo: moves with the logo's bottom-left corner while Home's texts hand over. */
-+    fun Modifier.modFlightPageBlock(): Modifier = onGloballyPositioned { pageBlockOuter = it }.onSizeChanged {
-+        DetailEntryTrace.mark("mod_flight_block_h_${it.height}_flying_${phase == Phase.Flying}") // trace only
-+    }.graphicsLayer {
++    fun Modifier.modFlightPageBlock(): Modifier = onGloballyPositioned { pageBlockOuter = it }.graphicsLayer {
 +        if (!moving) return@graphicsLayer
 +        alpha = if (pageReady) handoff.value else 0f
 +        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha // Nuvio Mod: no layer cut to the block's frame (the pieces glide in from outside it)
@@ -1495,8 +1536,6 @@ index 0000000..5a18bf3
 +    }
 +
 +
-+    /** Nuvio Mod: trace only — logs each new height of a part of the title page (log tag NuvioDetails). */
-+    fun Modifier.modTraceHeight(name: String): Modifier = onSizeChanged { DetailEntryTrace.mark("mod_h_${name}_${it.height}_flying_${phase == Phase.Flying}", once = true) }
 +
 +    /** How far below its place a late line starts its rise. */
 +    val LATE_RISE = 10.dp
@@ -1577,8 +1616,45 @@ index 0000000..5a18bf3
 +     * so the logo box's top = a bottom line (learned) - the description box's height (measured from Home's text
 +     * as the page lays it out: same style, width and line limit; a cut-off one is narrower and adds its frame).
 +     */
++    private fun learnLogoBox(w: Int, pad: Int, maxH: Int) {
++        boxW = w; boxPad = pad; boxMaxH = maxH
++        val ctx = appContext ?: return
++        ModHeroReserve.saveNumber(ctx, "logo_box_w", w.toFloat())
++        ModHeroReserve.saveNumber(ctx, "logo_box_pad", pad.toFloat())
++        ModHeroReserve.saveNumber(ctx, "logo_box_maxh", maxH.toFloat())
++    }
++
++    /**
++     * Nuvio Mod: the new title's logo box height, from Home's logo picture (same picture as the page's), by the page's
++     * rule in [modLogoBox]. The old prediction kept the previous title's logo height (off by up to 52 px, measured).
++     */
++    /** Nuvio Mod: (laid-out box height h - cut, logo area height h - padding) in px, as [modLogoBox] will make them. */
++    private fun predictLogoBoxHeight(ctx: android.content.Context): Pair<Float, Float>? {
++        val img = homeLogoImage ?: return null
++        if (img.width <= 0 || img.height <= 0) return null
++        val w = boxW.takeIf { it > 0 } ?: ModHeroReserve.number(ctx, "logo_box_w")?.toInt() ?: return null
++        val pad = if (boxW > 0) boxPad else ModHeroReserve.number(ctx, "logo_box_pad")?.toInt() ?: return null
++        val maxH = boxMaxH.takeIf { it > 0 } ?: ModHeroReserve.number(ctx, "logo_box_maxh")?.toInt() ?: return null
++        val aspect = img.width.toFloat() / img.height
++        val h = minOf(maxH, (w / aspect).toInt() + pad)
++        val empty = homeLogoEmpty[img] ?: 0f
++        return (h - ((h - pad) * empty.coerceIn(0f, 0.6f)).toInt()).toFloat() to (h - pad).toFloat()
++    }
++
 +    private fun predictLogoSlot(ctx: android.content.Context?, slot: Rect, text: String?): Rect {
 +        if (ctx == null) return slot
++        val v3 = ModHeroReserve.number(ctx, "bottom_line_v3")
++        val lb = predictLogoBoxHeight(ctx)
++        if (v3 != null && lb != null) {
++            val desc = predictDescHeight(ctx, text)
++            if (desc != null) {
++                // Position from the box's laid-out height; size = the logo's own area inside it (box minus its bottom
++                // padding), which is what the page's logo node measures (a too tall guess made the title shrink on arrival).
++                val top = v3 - desc - lb.first
++                DetailEntryTrace.mark("mod_flight_predicted_dy_${(top - slot.top).toInt()}")
++                return Rect(Offset(slot.left, top), androidx.compose.ui.geometry.Size(slot.width, lb.second))
++            }
++        }
 +        val bottom = ModHeroReserve.number(ctx, "bottom_line") ?: return slot
 +        val box = predictDescHeight(ctx, text) ?: return slot
 +        val top = bottom - box
@@ -1675,6 +1751,7 @@ index 0000000..5a18bf3
 +        val top = pageLogoTop ?: return
 +        val h = pageDescHeight ?: return
 +        ModHeroReserve.saveNumber(ctx, "bottom_line", top + h)
++        pageLogoBoxOuterH?.let { ModHeroReserve.saveNumber(ctx, "bottom_line_v3", top + it + h) } // Nuvio Mod: without the logo box's own height
 +    }
 +
 +    /** Where a picture of [w] x [h] is drawn in a box of [box] with "fit, centred vertically, at the start". */
@@ -1685,12 +1762,14 @@ index 0000000..5a18bf3
 +            val w = (constraints.maxWidth * widthFraction).toInt()
 +            val pad = bottomPad.roundToPx()
 +            val maxH = maxHeight.roundToPx()
++            if (w != boxW || pad != boxPad || maxH != boxMaxH) learnLogoBox(w, pad, maxH)
 +            val known = aspect != null && aspect > 0f
 +            val h = if (known) minOf(maxH, (w / aspect!!).toInt() + pad) else maxH
 +            val p = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(w, h))
 +            // The picture fills the box's height (it has the logo's shape, or is limited by height), so its
 +            // transparent bottom rows are this tall on screen: the line below moves up over them.
 +            val cut = if (known) ((h - pad) * emptyBottom.coerceIn(0f, 0.6f)).toInt() else 0
++            pageLogoBoxOuterH = (h - cut).toFloat()
 +            layout(w, h - cut) { p.place(0, 0) }
 +        }
 +
@@ -1918,10 +1997,18 @@ index 0000000..988e317
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt
-index c353a5a..3f54810 100644
+index c353a5a..50d2bce 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt
-@@ -664,27 +664,44 @@ fun ModernHomeContent(
+@@ -318,6 +318,7 @@ fun ModernHomeContent(
+     val pendingRowFocusIndex = remember { mutableStateOf(initialFocus?.second) }
+     val pendingRowFocusNonce = remember { mutableIntStateOf(if (initialFocus != null) 1 else 0) }
+     val restoredFromSavedState = remember { mutableStateOf(initialFocus != null) }
++    com.nuvio.tv.ui.navigation.ModHomePresence.Mark() // Nuvio Mod: Home is on screen
+     val settledHeroSelection = remember {
+         mutableStateOf(initialFocus?.let { (row, index) -> row.heroSelectionAt(index) })
+     }
+@@ -664,27 +665,44 @@ fun ModernHomeContent(
      val latestOnSeriesHeroSettled by rememberUpdatedState(onSeriesHeroSettled)
      LaunchedEffect(verticalRowListState) {
          snapshotFlow {
@@ -1972,7 +2059,7 @@ index c353a5a..3f54810 100644
          }
      }
  
-@@ -1044,12 +1061,18 @@ fun ModernHomeContent(
+@@ -1044,12 +1062,18 @@ fun ModernHomeContent(
                      .coerceAtMost(screenHeight)
              }
              val verticalRowBringIntoViewSpec = remember(localDensity, defaultBringIntoViewSpec) {
@@ -1994,7 +2081,7 @@ index c353a5a..3f54810 100644
                  }
              }
              val contentFocusRequester = LocalContentFocusRequester.current
-@@ -1065,6 +1088,11 @@ fun ModernHomeContent(
+@@ -1065,6 +1089,11 @@ fun ModernHomeContent(
                  }.coerceAtLeast(1)
              }
  
@@ -2006,7 +2093,7 @@ index c353a5a..3f54810 100644
              val isFullScreenState = remember(liveHeroSceneState) {
                  derivedStateOf { liveHeroSceneState.value.fullScreenBackdrop }
              }
-@@ -1100,7 +1128,8 @@ fun ModernHomeContent(
+@@ -1100,7 +1129,8 @@ fun ModernHomeContent(
              // Fade content rows when ANY hero media (catalog trailer or collection
              // hero video) is playing in fullscreen — not just catalog trailers.
              val trailerContentAlphaState = animateFloatAsState(
@@ -2016,7 +2103,7 @@ index c353a5a..3f54810 100644
                  animationSpec = tween(durationMillis = 480),
                  label = "trailerContentFade"
              )
-@@ -1113,9 +1142,25 @@ fun ModernHomeContent(
+@@ -1113,9 +1143,25 @@ fun ModernHomeContent(
              val foregroundModifier = remember(sidebarPageLayout, heroLayoutDirection) {
                  Modifier.sidebarPageContent(sidebarPageLayout, heroLayoutDirection)
              }
@@ -2043,7 +2130,7 @@ index c353a5a..3f54810 100644
                      .padding(
                          start = rowHorizontalPadding,
                          end = NuvioTheme.spacing.xxxl,
-@@ -1129,9 +1174,10 @@ fun ModernHomeContent(
+@@ -1129,9 +1175,10 @@ fun ModernHomeContent(
              val uiScaleFlow = remember(appContext) { com.nuvio.tv.data.local.UiScalePreference.flow(appContext) }
              val heroDescriptionScalePercent by uiScaleFlow.collectAsState(initial = 100)
              val heroDescriptionMaxLines = when {
@@ -2057,7 +2144,7 @@ index c353a5a..3f54810 100644
              }
              val heroTrailerShowing = remember {
                  { !isRapidHorizontalNav.value && shouldPlayTrailerLambda() && heroTrailerRenderedLambda() }
-@@ -1150,7 +1196,8 @@ fun ModernHomeContent(
+@@ -1150,7 +1197,8 @@ fun ModernHomeContent(
                  showImdbRatings = uiState.homeImdbRatingsVisibility.showRatings,
                  mdbListShowOnHero = uiState.mdbListShowOnHero,
                  mdbListRatingOrder = uiState.mdbListRatingOrder,
@@ -2067,7 +2154,7 @@ index c353a5a..3f54810 100644
                  descriptionMaxLines = heroDescriptionMaxLines,
                  descriptionAutoScrollEnabled = uiState.heroDescriptionAutoScrollEnabled,
                  titleModifier = heroMetadataModifier
-@@ -1286,7 +1333,7 @@ fun ModernHomeContent(
+@@ -1286,7 +1334,7 @@ fun ModernHomeContent(
                  blockLeftOnFirstExpandedItem = blockLeftOnFirstExpandedItem,
                  isVerticalRowsScrollingState = isVerticalRowsScrollingState,
                  verticalMoveInFlight = verticalMoveInFlight,
@@ -2616,7 +2703,7 @@ index 6d3f3c2..cb0f03a 100644
  /** Height the hero text block may take: the space above the rows, less a thin margin at the screen edge. */
  internal fun modernHeroTextMaxHeight(screenHeight: Dp, rowsViewportHeight: Dp): Dp =
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRowsList.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRowsList.kt
-index 67c06a3..e33dac7 100644
+index 67c06a3..ba28e25 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRowsList.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRowsList.kt
 @@ -9,7 +9,9 @@ import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -2671,7 +2758,22 @@ index 67c06a3..e33dac7 100644
      val context = LocalContext.current
      val layoutDirection = LocalLayoutDirection.current
      val verticalPrefetchImageLoader = context.imageLoader
-@@ -530,6 +546,8 @@ internal fun ModernHomeRowsList(
+@@ -472,6 +488,14 @@ internal fun ModernHomeRowsList(
+         }
+     }
+ 
++    // Nuvio Mod: lets a page closed over Home, and the top menu, put focus on the current card (ModHomePresence).
++    val modFocusCurrentCard = androidx.compose.runtime.rememberUpdatedState(focusRestorerRequester)
++    androidx.compose.runtime.DisposableEffect(Unit) {
++        val focus = { runCatching { modFocusCurrentCard.value().requestFocus() }; Unit }
++        com.nuvio.tv.ui.navigation.ModHomePresence.focusCurrentCard = focus
++        onDispose { if (com.nuvio.tv.ui.navigation.ModHomePresence.focusCurrentCard === focus) com.nuvio.tv.ui.navigation.ModHomePresence.focusCurrentCard = null }
++    }
++
+     val defaultBringIntoViewSpec = LocalBringIntoViewSpec.current
+ 
+     // Only run the shared shimmer while a row on screen actually draws it: rememberInfiniteTransition
+@@ -530,6 +554,8 @@ internal fun ModernHomeRowsList(
                              val target = carouselRows.list[targetIndex]
                              val column = if (heading) verticalHeading.column else focusedCardCenter()
                              verticalHeading.rowKey = target.key
@@ -2680,7 +2782,7 @@ index 67c06a3..e33dac7 100644
                              verticalHeading.column = column
                              verticalHeading.atMs = android.os.SystemClock.uptimeMillis()
                              val moveToken = verticalMoveInFlight.begin()
-@@ -537,7 +555,10 @@ internal fun ModernHomeRowsList(
+@@ -537,7 +563,10 @@ internal fun ModernHomeRowsList(
                              verticalFocusJob = navigationScope.launch {
                                  try {
                                      val attached = verticalRowListState.layoutInfo.visibleItemsInfo.any { it.index == targetIndex }
@@ -2692,7 +2794,7 @@ index 67c06a3..e33dac7 100644
                                          // Glide to where the row rests rather than jumping it to the top edge.
                                          verticalRowListState.animateScrollToItem(targetIndex, -rowRestInsetPx)
                                          withFrameNanos { }
-@@ -561,7 +582,11 @@ internal fun ModernHomeRowsList(
+@@ -561,7 +590,11 @@ internal fun ModernHomeRowsList(
                                      val moved = runCatching { itemTarget?.requestFocus() == true }.getOrDefault(false)
                                      logColumnMove(fromRow, column, target.key, saved, if (moved) reason else "$reason+row")
                                      if (!moved) runCatching { rowFocusRequesters[target.key]?.requestFocus() }
@@ -2704,7 +2806,7 @@ index 67c06a3..e33dac7 100644
                                      verticalMoveInFlight.end(moveToken)
                                  }
                              }
-@@ -620,7 +645,9 @@ internal fun ModernHomeRowsList(
+@@ -620,7 +653,9 @@ internal fun ModernHomeRowsList(
                                  it.offset > -it.size / 2
                              }
                          } else null
@@ -2715,7 +2817,7 @@ index 67c06a3..e33dac7 100644
                              lastRowAtBottom -> lastIdx
                              upwardTopRow != null -> upwardTopRow.index
                              else ->
-@@ -629,12 +656,14 @@ internal fun ModernHomeRowsList(
+@@ -629,12 +664,14 @@ internal fun ModernHomeRowsList(
                                      ?: verticalRowListState.firstVisibleItemIndex
                          }
                          val targetRow = carouselRows.list.getOrNull(targetRowIndex)
@@ -2730,7 +2832,7 @@ index 67c06a3..e33dac7 100644
                              // The landing card claims focus from the row's remembered card: point that at the column.
                              focusedItemByRowMap[targetRow.key] = savedIdx
                              latestOnActiveRowKeyChange.value(targetRow.key)
-@@ -647,7 +676,8 @@ internal fun ModernHomeRowsList(
+@@ -647,7 +684,8 @@ internal fun ModernHomeRowsList(
                      },
                  ),
              contentPadding = PaddingValues(bottom = rowsViewportHeight),
@@ -2740,7 +2842,7 @@ index 67c06a3..e33dac7 100644
          ) {
              itemsIndexed(
                  items = carouselRows.list,
-@@ -664,11 +694,16 @@ internal fun ModernHomeRowsList(
+@@ -664,11 +702,16 @@ internal fun ModernHomeRowsList(
                          
                          if (rowBecameActive || itemChanged) {
                              val now = System.currentTimeMillis()
@@ -2758,7 +2860,7 @@ index 67c06a3..e33dac7 100644
                          }
  
                          // Always keep the focusedItemByRow map in sync for ALL rows
-@@ -704,6 +739,12 @@ internal fun ModernHomeRowsList(
+@@ -704,6 +747,12 @@ internal fun ModernHomeRowsList(
                          }
                      }
                  }
@@ -2771,7 +2873,7 @@ index 67c06a3..e33dac7 100644
                  androidx.compose.runtime.CompositionLocalProvider(
                      com.nuvio.tv.core.image.LocalHomePosterPriority provides
                          com.nuvio.tv.core.image.HomePosterPriority(imageViewport, rowIndex)
-@@ -712,7 +753,7 @@ internal fun ModernHomeRowsList(
+@@ -712,7 +761,7 @@ internal fun ModernHomeRowsList(
                      row = row,
                      isActiveRow = isActiveRowLambda,
                      rowFocusRequester = rowFocusRequesters.getOrPut(row.key) { FocusRequester() },
@@ -2780,7 +2882,7 @@ index 67c06a3..e33dac7 100644
                      defaultBringIntoViewSpec = defaultBringIntoViewSpec,
                      focusStateCatalogRowScrollIndex = focusState.catalogRowScrollStates[row.key] ?: 0,
                      focusStateCatalogRowScrollAnchor = focusState.catalogRowScrollAnchors[row.key],
-@@ -769,6 +810,7 @@ internal fun ModernHomeRowsList(
+@@ -769,6 +818,7 @@ internal fun ModernHomeRowsList(
                      }
                  )
                  }
@@ -2789,7 +2891,7 @@ index 67c06a3..e33dac7 100644
          }
      }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/PreparedHeroScene.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/PreparedHeroScene.kt
-index dbfef17..d458461 100644
+index dbfef17..2e25eb2 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/home/PreparedHeroScene.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/PreparedHeroScene.kt
 @@ -65,11 +65,9 @@ private fun PreparedHeroSceneJobs(
@@ -2816,3 +2918,20 @@ index dbfef17..d458461 100644
                      logo.cancel()
                      coroutineContext.ensureActive()
                      val prepared = target.copy(
+@@ -124,6 +122,7 @@ private fun PreparedHeroSceneJobs(
+     val logoUrlState = remember { derivedStateOf { latestRequested.value.value.preview?.logo } }
+     val logoUrl = logoUrlState.value
+     val displayed = presentation.displayed
++    SideEffect { displayed?.let(::modRememberShownHeroLogo) } // Nuvio Mod: logo kept for the return to Home
+     LaunchedEffect(identity, logoUrl, displayed?.preparedImage, displayed?.artwork?.ownerKey, displayed?.preparedLogo == null) {
+         val ticket = presentation.ticket
+         if (displayed == null || ticket.identity != identity || displayed.artwork.ownerKey != owner ||
+@@ -152,7 +151,7 @@ internal fun preparedHeroSceneState(
+     requested: () -> State<ModernHeroSceneState>
+ ): State<ModernHeroSceneState> = derivedStateOf {
+     val live = requested().value
+-    presentedHeroScene(displayed() ?: live.neutralHero(), live)
++    presentedHeroScene(displayed() ?: live.modReturnSeed(), live) // Nuvio Mod: was live.neutralHero() (kept logo on return)
+ }
+ 
+ internal fun presentedHeroScene(shown: ModernHeroSceneState, live: ModernHeroSceneState): ModernHeroSceneState =
