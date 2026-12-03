@@ -12,10 +12,10 @@ index fe00a64..4c4bb4f 100644
      val imdbRatingLogoEnabled: Boolean = true
  }
 diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
-index a2a4f89..0d80543 100644
+index 2b61668..e2db930 100644
 --- a/app/src/main/AndroidManifest.xml
 +++ b/app/src/main/AndroidManifest.xml
-@@ -1502,6 +1502,9 @@
+@@ -1505,6 +1505,9 @@
              </intent-filter>
          </activity>
  
@@ -35,7 +35,7 @@ index 0000000..96f14e1
 +# not only the parts in Arc's own list (generated/baselineProfiles). Without it about 30% was compiled (35 vs 122 MB).
 +HSPL**->**(**)**
 diff --git a/app/src/main/java/com/nuvio/tv/NuvioApplication.kt b/app/src/main/java/com/nuvio/tv/NuvioApplication.kt
-index 0094e68..cffcd8a 100644
+index 1e51f37..e17aaf3 100644
 --- a/app/src/main/java/com/nuvio/tv/NuvioApplication.kt
 +++ b/app/src/main/java/com/nuvio/tv/NuvioApplication.kt
 @@ -137,6 +137,8 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
@@ -523,21 +523,39 @@ index 2718283..ff2742d 100644
              appVisible.collectLatest { visible ->
                  if (!visible) {
                      delay(INBOX_HIDDEN_TICK_MS)
-diff --git a/app/src/main/java/com/nuvio/tv/core/profile/ProfileManager.kt b/app/src/main/java/com/nuvio/tv/core/profile/ProfileManager.kt
-index f9a7d83..c8f4839 100644
---- a/app/src/main/java/com/nuvio/tv/core/profile/ProfileManager.kt
-+++ b/app/src/main/java/com/nuvio/tv/core/profile/ProfileManager.kt
-@@ -77,6 +77,10 @@ class ProfileManager @Inject constructor(
- 
-     suspend fun savedActiveProfileId(): Int = profileDataStore.activeProfileId.first()
- 
-+    /** Nuvio Mod: the saved "Remember last profile" + "picked before", read from disk (the StateFlows start at false). */
-+    suspend fun modRemembersStart(): Boolean =
-+        profileDataStore.rememberLastProfileEnabled.first() && profileDataStore.hasEverSelectedProfile.first()
+diff --git a/app/src/main/java/com/nuvio/tv/core/player/ModTrailerLetterbox.kt b/app/src/main/java/com/nuvio/tv/core/player/ModTrailerLetterbox.kt
+new file mode 100644
+index 0000000..6cb28b7
+--- /dev/null
++++ b/app/src/main/java/com/nuvio/tv/core/player/ModTrailerLetterbox.kt
+@@ -0,0 +1,27 @@
++package com.nuvio.tv.core.player
 +
-     suspend fun setActiveProfile(id: Int) = snapshotStorage.lifecycleMutex.withLock {
-         val exists = profileDataStore.profilesList.first().any { it.id == id }
-         if (exists) {
++import androidx.compose.runtime.mutableStateMapOf
++
++/**
++ * Nuvio Mod: remembers the black-bar zoom Arc's live detection measured for a trailer (TrailerPlayer), so the next
++ * time it plays it starts already in place instead of sliding a few seconds in. (Measuring before the first play was
++ * tried and dropped: frame grabs over the network returned the trailer's first frame, or took seconds per frame.)
++ */
++object ModTrailerLetterbox {
++    /** Zoom per trailer address, as [LetterboxDetector.zoomFor] gives it. Read in composition. */
++    private val zooms = mutableStateMapOf<String, Float>()
++    private val order = ArrayDeque<String>()
++    private const val MAX_REMEMBERED = 64
++
++    fun known(url: String?): Float? = url?.let { zooms[it] }
++
++    /** Main thread. */
++    fun remember(url: String?, zoom: Float) {
++        if (url.isNullOrBlank()) return
++        if (!zooms.containsKey(url)) {
++            order.addLast(url)
++            while (order.size > MAX_REMEMBERED) zooms.remove(order.removeFirst())
++        }
++        zooms[url] = zoom
++    }
++}
 diff --git a/app/src/main/java/com/nuvio/tv/core/stream/SourcePrefetchSignal.kt b/app/src/main/java/com/nuvio/tv/core/stream/SourcePrefetchSignal.kt
 index 7e52405..23600ee 100644
 --- a/app/src/main/java/com/nuvio/tv/core/stream/SourcePrefetchSignal.kt
@@ -578,10 +596,10 @@ index 475e50a..bbbc24c 100644
              enriched = enriched.copy(
                  background = enrichment.backdrop ?: enriched.background,
 diff --git a/app/src/main/java/com/nuvio/tv/core/torrent/TorrentSettings.kt b/app/src/main/java/com/nuvio/tv/core/torrent/TorrentSettings.kt
-index 3f0eed5..46e2d58 100644
+index d2df36e..0f11323 100644
 --- a/app/src/main/java/com/nuvio/tv/core/torrent/TorrentSettings.kt
 +++ b/app/src/main/java/com/nuvio/tv/core/torrent/TorrentSettings.kt
-@@ -59,7 +59,7 @@ class TorrentSettings @Inject constructor(
+@@ -60,7 +60,7 @@ class TorrentSettings @Inject constructor(
  
      val settings: Flow<TorrentSettingsData> = context.torrentDataStore.data.map { prefs ->
          TorrentSettingsData(
@@ -591,10 +609,10 @@ index 3f0eed5..46e2d58 100644
              hideTorrentStats = prefs[Keys.HIDE_TORRENT_STATS] ?: true,
              torrentProfile = prefs[Keys.TORRENT_PROFILE]
 diff --git a/app/src/main/java/com/nuvio/tv/domain/model/TmdbSettings.kt b/app/src/main/java/com/nuvio/tv/domain/model/TmdbSettings.kt
-index 5b8c153..c19b7c2 100644
+index 7d3cc64..8cc5c24 100644
 --- a/app/src/main/java/com/nuvio/tv/domain/model/TmdbSettings.kt
 +++ b/app/src/main/java/com/nuvio/tv/domain/model/TmdbSettings.kt
-@@ -25,5 +25,7 @@ data class TmdbSettings(
+@@ -26,5 +26,7 @@ data class TmdbSettings(
      // Group: Recommendations (more like this)
      val useMoreLikeThis: Boolean = true,
      // Group: Collections
@@ -635,10 +653,10 @@ index 9fd0ad3..bb6f0a7 100644
                          Box(
                              modifier = Modifier
 diff --git a/app/src/main/java/com/nuvio/tv/ui/components/CollectionRowSection.kt b/app/src/main/java/com/nuvio/tv/ui/components/CollectionRowSection.kt
-index f0d8312..e578803 100644
+index f1df3c4..a11f751 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/components/CollectionRowSection.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/components/CollectionRowSection.kt
-@@ -284,11 +284,11 @@ private fun FolderCard(
+@@ -289,11 +289,11 @@ private fun FolderCard(
          ),
          border = CardDefaults.border(
              focusedBorder = Border(
@@ -653,11 +671,11 @@ index f0d8312..e578803 100644
      ) {
          Box(
 diff --git a/app/src/main/java/com/nuvio/tv/ui/components/MDBListRatingsRow.kt b/app/src/main/java/com/nuvio/tv/ui/components/MDBListRatingsRow.kt
-index 404c14e..1be4320 100644
+index 7d5dad9..c00cbe8 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/components/MDBListRatingsRow.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/components/MDBListRatingsRow.kt
-@@ -114,7 +114,7 @@ private fun RatingBadge(
-         }
+@@ -94,7 +94,7 @@ private fun RatingBadge(
+         )
          Text(
              text = formatMDBListRating(provider, rating),
 -            style = MaterialTheme.typography.labelMedium,
@@ -1212,7 +1230,7 @@ index c8ca94f..0696940 100644
                  enabled = !isSwitching,
                  modifier = Modifier.weight(1f),
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/addon/AddonManagerScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/addon/AddonManagerScreen.kt
-index b06e0ac..404f966 100644
+index 360a165..7d94b99 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/addon/AddonManagerScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/addon/AddonManagerScreen.kt
 @@ -1,5 +1,6 @@
@@ -1222,7 +1240,7 @@ index b06e0ac..404f966 100644
  import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
  import com.nuvio.tv.ui.screens.settings.SettingsDialogActionButton
  import com.nuvio.tv.ui.screens.settings.SettingsDialogActionRow
-@@ -433,9 +434,9 @@ fun AddonManagerScreen(
+@@ -585,9 +586,9 @@ fun AddonManagerScreen(
                                  // Surface always stays in the tree for stable D-pad focus
                                  Surface(
                                      onClick = { isEditing = true },
@@ -1234,7 +1252,7 @@ index b06e0ac..404f966 100644
                                      colors = ClickableSurfaceDefaults.colors(
                                          containerColor = settingsItemColor(NuvioTheme.colors.BackgroundElevated),
                                          focusedContainerColor = NuvioTheme.colors.BackgroundElevated
-@@ -446,7 +447,7 @@ fun AddonManagerScreen(
+@@ -598,7 +599,7 @@ fun AddonManagerScreen(
                                              shape = settingsItemShape(NuvioTheme.radii.md)
                                          ),
                                          focusedBorder = Border(
@@ -1243,25 +1261,25 @@ index b06e0ac..404f966 100644
                                              shape = settingsItemShape(NuvioTheme.radii.md)
                                          )
                                      ),
-@@ -767,7 +768,7 @@ fun AddonManagerScreen(
+@@ -947,7 +948,7 @@ fun AddonManagerScreen(
                      modifier = Modifier.fillMaxWidth(),
                      horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md, Alignment.End)
                  ) {
 -                    Button(
-+                    com.nuvio.tv.ui.v2.components.ModPlainButton(
-                         onClick = { addonUrlPendingDeletion = null },
++                    com.nuvio.tv.ui.v2.components.ModPlainButton( // Nuvio Mod
+                         onClick = dismissDeleteDialog,
                          modifier = Modifier
                              .focusRequester(deleteDialogFocusRequester)
-@@ -775,7 +776,7 @@ fun AddonManagerScreen(
+@@ -955,7 +956,7 @@ fun AddonManagerScreen(
                      ) {
                          Text(stringResource(R.string.addon_delete_no))
                      }
 -                    Button(
 +                    com.nuvio.tv.ui.v2.components.ModPlainButton(
                          onClick = {
-                             viewModel.removeAddon(addonUrl)
-                             addonUrlPendingDeletion = null
-@@ -857,21 +858,21 @@ private fun ManageFromPhoneCard(
+                             val currentAddons = uiState.installedAddons
+                             val deletedIndex = currentAddons.indexOfFirst { it.baseUrl == addonUrl }
+@@ -1045,21 +1046,21 @@ private fun ManageFromPhoneCard(
  
      Surface(
          onClick = onClick,
@@ -1286,7 +1304,7 @@ index b06e0ac..404f966 100644
                  shape = settingsItemShape(18.dp)
              )
          ),
-@@ -926,18 +927,18 @@ private fun CatalogOrderEntryCard(
+@@ -1114,18 +1115,18 @@ private fun CatalogOrderEntryCard(
  
      Surface(
          onClick = onClick,
@@ -1308,7 +1326,7 @@ index b06e0ac..404f966 100644
                  shape = settingsItemShape(18.dp)
              )
          ),
-@@ -992,18 +993,18 @@ private fun CollectionsEntryCard(
+@@ -1180,18 +1181,18 @@ private fun CollectionsEntryCard(
  
      Surface(
          onClick = onClick,
@@ -1330,7 +1348,7 @@ index b06e0ac..404f966 100644
                  shape = settingsItemShape(18.dp)
              )
          ),
-@@ -1059,17 +1060,17 @@ private fun RefreshAddonsEntryCard(
+@@ -1247,17 +1248,17 @@ private fun RefreshAddonsEntryCard(
  
      Surface(
          onClick = onClick,
@@ -1351,7 +1369,7 @@ index b06e0ac..404f966 100644
                  shape = settingsItemShape(18.dp)
              )
          ),
-@@ -1177,16 +1178,16 @@ internal fun QrCodeOverlay(
+@@ -1376,16 +1377,16 @@ internal fun QrCodeOverlay(
  
              Surface(
                  onClick = onClose,
@@ -1371,7 +1389,7 @@ index b06e0ac..404f966 100644
                          shape = RoundedCornerShape(50)
                      )
                  ),
-@@ -1437,16 +1438,16 @@ private fun AddonCard(
+@@ -1638,16 +1639,16 @@ private fun AddonCard(
      if (isReadOnly) {
          Surface(
              onClick = { },
@@ -1391,30 +1409,48 @@ index b06e0ac..404f966 100644
                      shape = settingsItemShape(NuvioTheme.radii.md)
                  )
              ),
-@@ -1560,20 +1561,20 @@ private fun AddonCardContent(
-                 ) {
-                     Surface(
-                         onClick = { onEnabledChange(!addon.enabled) },
--                        modifier = Modifier
-+                        modifier = (Modifier
-                             .focusRequester(toggleFocusRequester ?: remember { FocusRequester() })
-                             .semantics {
-                                 role = Role.Switch
-                                 contentDescription = toggleLabel
-                                 toggleableState = if (addon.enabled) ToggleableState.On else ToggleableState.Off
--                            },
-+                            }).modFocusHighlight(settingsItemShape(NuvioTheme.radii.md), fill = false),
-                         colors = ClickableSurfaceDefaults.colors(
-                             containerColor = Color.Transparent,
-                             focusedContainerColor = NuvioTheme.colors.FocusBackground
+@@ -1804,7 +1805,7 @@ private fun AddonCardContent(
                          ),
-                         border = ClickableSurfaceDefaults.border(
+                         border = ButtonDefaults.border(
                              focusedBorder = Border(
 -                                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-+                                border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
++                                border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)), // Nuvio Mod
                                  shape = settingsItemShape(NuvioTheme.radii.md)
-                             )
-                         ),
+                             ),
+                             focusedDisabledBorder = tvReorderDisabledFocusBorder(settingsItemShape(NuvioTheme.radii.md))
+@@ -1850,20 +1851,20 @@ private fun AddonEnabledToggle(
+ ) {
+     Surface(
+         onClick = onToggle,
+-        modifier = Modifier
++        modifier = (Modifier
+             .focusRequester(focusRequester ?: remember { FocusRequester() })
+             .semantics {
+                 role = Role.Switch
+                 contentDescription = label
+                 toggleableState = if (enabled) ToggleableState.On else ToggleableState.Off
+-            },
++            }).modFocusHighlight(settingsItemShape(NuvioTheme.radii.md), fill = false), // Nuvio Mod
+         colors = ClickableSurfaceDefaults.colors(
+             containerColor = Color.Transparent,
+             focusedContainerColor = NuvioTheme.colors.FocusBackground
+         ),
+         border = ClickableSurfaceDefaults.border(
+             focusedBorder = Border(
+-                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
++                border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)), // Nuvio Mod
+                 shape = settingsItemShape(NuvioTheme.radii.md)
+             )
+         ),
+@@ -1905,7 +1906,7 @@ private fun AddonReorderButton(
+         ),
+         border = ButtonDefaults.border(
+             focusedBorder = Border(
+-                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
++                border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)), // Nuvio Mod
+                 shape = settingsItemShape(NuvioTheme.radii.md)
+             ),
+             focusedDisabledBorder = tvReorderDisabledFocusBorder(settingsItemShape(NuvioTheme.radii.md))
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/calendar/CalendarMonthView.kt b/app/src/main/java/com/nuvio/tv/ui/screens/calendar/CalendarMonthView.kt
 index 9c311f3..fb729bf 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/calendar/CalendarMonthView.kt
@@ -1473,10 +1509,10 @@ index 956b3fe..5b8b9f9 100644
                  colors = CardDefaults.colors(
                      containerColor = Color.Transparent,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/cast/CastDetailScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/cast/CastDetailScreen.kt
-index 7d7b263..6bcbb51 100644
+index c483bdd..5c52efc 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/cast/CastDetailScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/cast/CastDetailScreen.kt
-@@ -380,10 +380,11 @@ private fun HeroSection(
+@@ -419,10 +419,11 @@ private fun HeroSection(
                      shape = RoundedCornerShape(NuvioTheme.radii.xl)
                  ),
                  focusedBorder = Border(
@@ -1491,7 +1527,7 @@ index 7d7b263..6bcbb51 100644
              val bgCardColor = NuvioTheme.colors.SurfaceVariant
              val bgPainter = remember(bgCardColor) { androidx.compose.ui.graphics.painter.ColorPainter(bgCardColor) }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorCatalogPicker.kt b/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorCatalogPicker.kt
-index 6e95d80..00566a6 100644
+index 8e2b03d..a1e4aac 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorCatalogPicker.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorCatalogPicker.kt
 @@ -1,5 +1,6 @@
@@ -1501,13 +1537,15 @@ index 6e95d80..00566a6 100644
  import com.nuvio.tv.ui.theme.NuvioTheme
  
  import androidx.compose.foundation.BorderStroke
-@@ -132,12 +133,12 @@ fun CatalogPickerContent(
+@@ -153,14 +154,14 @@ fun CatalogPickerContent(
                  }
                  Card(
                      onClick = { onToggle(catalog) },
 -                    modifier = Modifier
 +                    modifier = (Modifier
                          .fillMaxWidth()
+                         .blockHorizontalFocus()
+                         .then(if (index == 0) Modifier.focusRequester(firstCatalogFocusRequester) else Modifier)
                          .semantics {
                              role = Role.Checkbox
                              toggleableState = if (isAdded) ToggleableState.On else ToggleableState.Off
@@ -1516,7 +1554,7 @@ index 6e95d80..00566a6 100644
                      colors = CardDefaults.colors(
                          containerColor = if (isAdded) NuvioTheme.colors.Secondary.copy(alpha = 0.15f) else NuvioTheme.colors.BackgroundCard,
                          focusedContainerColor = NuvioTheme.colors.FocusBackground
-@@ -148,12 +149,12 @@ fun CatalogPickerContent(
+@@ -171,12 +172,12 @@ fun CatalogPickerContent(
                              shape = RoundedCornerShape(NuvioTheme.radii.md)
                          ) else Border.None,
                          focusedBorder = Border(
@@ -1532,17 +1570,18 @@ index 6e95d80..00566a6 100644
                      Row(
                          modifier = Modifier
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorControls.kt b/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorControls.kt
-index 3bfac44..2472d37 100644
+index 8ab7f40..ac77892 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorControls.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorControls.kt
-@@ -1,5 +1,6 @@
+@@ -1,6 +1,7 @@
  package com.nuvio.tv.ui.screens.collection
  
+ import androidx.activity.compose.BackHandler
 +import com.nuvio.tv.ui.v2.components.modFocusHighlight
  import com.nuvio.tv.ui.theme.NuvioTheme
  
  import androidx.compose.foundation.BorderStroke
-@@ -110,7 +111,7 @@ fun NuvioTextField(
+@@ -175,7 +176,7 @@ fun NuvioTextField(
  
      Surface(
          onClick = { isEditing = true },
@@ -1551,7 +1590,7 @@ index 3bfac44..2472d37 100644
          colors = ClickableSurfaceDefaults.colors(
              containerColor = NuvioTheme.colors.BackgroundElevated,
              focusedContainerColor = NuvioTheme.colors.BackgroundElevated
-@@ -121,7 +122,7 @@ fun NuvioTextField(
+@@ -186,7 +187,7 @@ fun NuvioTextField(
                  shape = RoundedCornerShape(NuvioTheme.radii.md)
              ),
              focusedBorder = Border(
@@ -1560,7 +1599,7 @@ index 3bfac44..2472d37 100644
                  shape = RoundedCornerShape(NuvioTheme.radii.md)
              )
          ),
-@@ -180,7 +181,7 @@ fun NuvioButton(
+@@ -246,7 +247,7 @@ fun NuvioButton(
  ) {
      Button(
          onClick = onClick,
@@ -1569,23 +1608,24 @@ index 3bfac44..2472d37 100644
          enabled = enabled,
          colors = ButtonDefaults.colors(
              containerColor = NuvioTheme.colors.BackgroundCard,
-@@ -190,12 +191,12 @@ fun NuvioButton(
+@@ -256,13 +257,13 @@ fun NuvioButton(
          ),
          border = ButtonDefaults.border(
              focusedBorder = Border(
 -                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
 +                border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
                  shape = RoundedCornerShape(NuvioTheme.radii.md)
-             )
+             ),
+             focusedDisabledBorder = tvReorderDisabledFocusBorder(RoundedCornerShape(NuvioTheme.radii.md))
          ),
          shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
 -        content = { content() }
-+        content = { content() }, scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale()
++        content = { content() }, scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale(),
      )
  }
  
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorFolderContent.kt b/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorFolderContent.kt
-index 5d07733..e75cc31 100644
+index a0d662b..2957eca 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorFolderContent.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorFolderContent.kt
 @@ -1,5 +1,6 @@
@@ -1595,20 +1635,7 @@ index 5d07733..e75cc31 100644
  import com.nuvio.tv.ui.theme.NuvioTheme
  
  import androidx.activity.compose.BackHandler
-@@ -282,10 +283,10 @@ fun FolderEditorContent(
-                 Row(horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)) {
-                     Button(
-                         onClick = { viewModel.clearFolderCover() },
--                        modifier = Modifier.semantics {
-+                        modifier = (Modifier.semantics {
-                             role = Role.RadioButton
-                             selected = coverMode == "none"
--                        },
-+                        }).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false),
-                         colors = ButtonDefaults.colors(
-                             containerColor = if (coverMode == "none") NuvioTheme.colors.Secondary.copy(alpha = 0.3f) else NuvioTheme.colors.BackgroundCard,
-                             contentColor = if (coverMode == "none") NuvioTheme.colors.Secondary else NuvioTheme.colors.TextSecondary,
-@@ -298,19 +299,19 @@ fun FolderEditorContent(
+@@ -428,11 +429,11 @@ fun FolderEditorContent(
                                  shape = RoundedCornerShape(NuvioTheme.radii.md)
                              ) else Border.None,
                              focusedBorder = Border(
@@ -1618,21 +1645,11 @@ index 5d07733..e75cc31 100644
                              )
                          ),
 -                        shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
-+                        shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale()
++                        shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale(),
                      ) { Text(stringResource(R.string.collections_editor_cover_none)) }
  
                      Button(
-                         onClick = { viewModel.showEmojiPicker() },
--                        modifier = Modifier.semantics {
-+                        modifier = (Modifier.semantics {
-                             role = Role.RadioButton
-                             selected = coverMode == "emoji"
--                        },
-+                        }).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false),
-                         colors = ButtonDefaults.colors(
-                             containerColor = if (coverMode == "emoji") NuvioTheme.colors.Secondary.copy(alpha = 0.3f) else NuvioTheme.colors.BackgroundCard,
-                             contentColor = if (coverMode == "emoji") NuvioTheme.colors.Secondary else NuvioTheme.colors.TextSecondary,
-@@ -323,11 +324,11 @@ fun FolderEditorContent(
+@@ -458,11 +459,11 @@ fun FolderEditorContent(
                                  shape = RoundedCornerShape(NuvioTheme.radii.md)
                              ) else Border.None,
                              focusedBorder = Border(
@@ -1642,24 +1659,11 @@ index 5d07733..e75cc31 100644
                              )
                          ),
 -                        shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
-+                        shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale()
++                        shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale(),
                      ) {
                          if (hasEmoji) {
                              Text("${folder.coverEmoji}  ${stringResource(R.string.collections_editor_cover_emoji)}")
-@@ -338,10 +339,10 @@ fun FolderEditorContent(
- 
-                     Button(
-                         onClick = { viewModel.switchToImageMode() },
--                        modifier = Modifier.semantics {
-+                        modifier = (Modifier.semantics {
-                             role = Role.RadioButton
-                             selected = coverMode == "image"
--                        },
-+                        }).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false),
-                         colors = ButtonDefaults.colors(
-                             containerColor = if (coverMode == "image") NuvioTheme.colors.Secondary.copy(alpha = 0.3f) else NuvioTheme.colors.BackgroundCard,
-                             contentColor = if (coverMode == "image") NuvioTheme.colors.Secondary else NuvioTheme.colors.TextSecondary,
-@@ -354,11 +355,11 @@ fun FolderEditorContent(
+@@ -491,11 +492,11 @@ fun FolderEditorContent(
                                  shape = RoundedCornerShape(NuvioTheme.radii.md)
                              ) else Border.None,
                              focusedBorder = Border(
@@ -1669,17 +1673,18 @@ index 5d07733..e75cc31 100644
                              )
                          ),
 -                        shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
-+                        shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale()
++                        shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale(),
                      ) { Text(stringResource(R.string.collections_editor_cover_image_url)) }
                  }
  
-@@ -410,19 +411,19 @@ fun FolderEditorContent(
+@@ -549,20 +550,20 @@ fun FolderEditorContent(
                  Spacer(modifier = Modifier.height(NuvioTheme.spacing.md))
                  Card(
                      onClick = { viewModel.updateFolderFocusGifEnabled(!folder.focusGifEnabled) },
 -                    modifier = Modifier
 +                    modifier = (Modifier
                          .fillMaxWidth()
+                         .blockHorizontalFocus()
                          .semantics {
                              role = Role.Switch
                              toggleableState = if (folder.focusGifEnabled) ToggleableState.On else ToggleableState.Off
@@ -1696,7 +1701,7 @@ index 5d07733..e75cc31 100644
                              shape = RoundedCornerShape(NuvioTheme.radii.md)
                          )
                      ),
-@@ -550,12 +551,12 @@ fun FolderEditorContent(
+@@ -691,12 +692,12 @@ fun FolderEditorContent(
                          val isSelected = folder.tileShape == shape
                          Button(
                              onClick = { viewModel.updateFolderTileShape(shape) },
@@ -1711,7 +1716,7 @@ index 5d07733..e75cc31 100644
                              colors = ButtonDefaults.colors(
                                  containerColor = if (isSelected) NuvioTheme.colors.Secondary.copy(alpha = 0.3f) else NuvioTheme.colors.BackgroundCard,
                                  contentColor = if (isSelected) NuvioTheme.colors.Secondary else NuvioTheme.colors.TextSecondary,
-@@ -568,11 +569,11 @@ fun FolderEditorContent(
+@@ -709,11 +710,11 @@ fun FolderEditorContent(
                                      shape = RoundedCornerShape(NuvioTheme.radii.md)
                                  ) else Border.None,
                                  focusedBorder = Border(
@@ -1721,17 +1726,20 @@ index 5d07733..e75cc31 100644
                                  )
                              ),
 -                            shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
-+                            shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale()
++                            shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale(),
                          ) {
                              Text(label)
                          }
-@@ -583,24 +584,24 @@ fun FolderEditorContent(
-             item {
+@@ -723,7 +724,7 @@ fun FolderEditorContent(
+                 Spacer(modifier = Modifier.height(NuvioTheme.spacing.lg))
                  Card(
                      onClick = { viewModel.updateFolderHideTitle(!folder.hideTitle) },
 -                    modifier = Modifier
 +                    modifier = (Modifier
                          .fillMaxWidth()
+                         .focusProperties {
+                             left = FocusRequester.Cancel
+@@ -735,19 +736,19 @@ fun FolderEditorContent(
                          .semantics {
                              role = Role.Switch
                              toggleableState = if (folder.hideTitle) ToggleableState.On else ToggleableState.Off
@@ -1754,101 +1762,125 @@ index 5d07733..e75cc31 100644
                  ) {
                      Row(
                          modifier = Modifier
-@@ -758,11 +759,11 @@ fun FolderEditorContent(
-                                         ),
-                                         border = ButtonDefaults.border(
-                                             focusedBorder = Border(
--                                                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-+                                                border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
-                                                 shape = RoundedCornerShape(NuvioTheme.radii.md)
-                                             )
-                                         ),
--                                        shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
-+                                        shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), modifier = androidx.compose.ui.Modifier.modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale()
-                                     ) {
-                                         Text(stringResource(R.string.collections_editor_choose_genre))
-                                     }
-@@ -781,11 +782,11 @@ fun FolderEditorContent(
-                                     ),
-                                     border = ButtonDefaults.border(
-                                         focusedBorder = Border(
--                                            border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-+                                            border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
-                                             shape = RoundedCornerShape(NuvioTheme.radii.md)
-                                         )
-                                     ),
--                                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
-+                                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), modifier = androidx.compose.ui.Modifier.modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale()
-                                 ) {
-                                     Icon(Icons.Default.Edit, stringResource(R.string.cd_edit))
-                                 }
-@@ -801,11 +802,11 @@ fun FolderEditorContent(
-                                     ),
-                                     border = ButtonDefaults.border(
-                                         focusedBorder = Border(
--                                            border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-+                                            border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
-                                             shape = RoundedCornerShape(NuvioTheme.radii.md)
-                                         )
-                                     ),
--                                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
-+                                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), modifier = androidx.compose.ui.Modifier.modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale()
-                                 ) {
-                                     Icon(Icons.Default.Edit, stringResource(R.string.cd_edit))
-                                 }
-@@ -820,11 +821,11 @@ fun FolderEditorContent(
+@@ -989,7 +990,7 @@ fun FolderEditorContent(
+                                 viewModel.showGenrePicker(index)
+                             },
+                             enabled = !reorderActive,
+-                            modifier = Modifier.focusRequester(genreFocusRequester),
++                            modifier = (Modifier.focusRequester(genreFocusRequester)).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), // Nuvio Mod
+                             colors = ButtonDefaults.colors(
+                                 containerColor = NuvioTheme.colors.BackgroundElevated,
+                                 contentColor = NuvioTheme.colors.TextSecondary,
+@@ -998,12 +999,13 @@ fun FolderEditorContent(
+                             ),
+                             border = ButtonDefaults.border(
+                                 focusedBorder = Border(
+-                                    border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
++                                    border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
+                                     shape = RoundedCornerShape(NuvioTheme.radii.md)
                                  ),
-                                 border = ButtonDefaults.border(
-                                     focusedBorder = Border(
--                                        border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-+                                        border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
-                                         shape = RoundedCornerShape(NuvioTheme.radii.md)
-                                     )
+                                 focusedDisabledBorder = tvReorderDisabledFocusBorder(RoundedCornerShape(NuvioTheme.radii.md))
+                             ),
+-                            shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
++                            shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
++                            scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) ButtonDefaults.scale(focusedScale = 1f) else ButtonDefaults.scale() // Nuvio Mod
+                         ) {
+                             Text(stringResource(R.string.collections_editor_choose_genre))
+                         }
+@@ -1019,12 +1021,14 @@ fun FolderEditorContent(
+                         ),
+                         border = ButtonDefaults.border(
+                             focusedBorder = Border(
+-                                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
++                                border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
+                                 shape = RoundedCornerShape(NuvioTheme.radii.md)
+                             ),
+                             focusedDisabledBorder = tvReorderDisabledFocusBorder(RoundedCornerShape(NuvioTheme.radii.md))
+                         ),
+-                        shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
++                        shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
++                        modifier = Modifier.modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), // Nuvio Mod
++                        scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) ButtonDefaults.scale(focusedScale = 1f) else ButtonDefaults.scale() // Nuvio Mod
+                     ) {
+                         Icon(
+                             imageVector = Icons.Default.Reorder,
+@@ -1038,7 +1042,7 @@ fun FolderEditorContent(
+                                 viewModel.editTmdbSource(index)
+                             },
+                             enabled = !reorderActive,
+-                            modifier = Modifier.focusRequester(editFocusRequester),
++                            modifier = (Modifier.focusRequester(editFocusRequester)).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), // Nuvio Mod
+                             colors = ButtonDefaults.colors(
+                                 containerColor = NuvioTheme.colors.BackgroundCard,
+                                 contentColor = NuvioTheme.colors.TextSecondary,
+@@ -1047,12 +1051,13 @@ fun FolderEditorContent(
+                             ),
+                             border = ButtonDefaults.border(
+                                 focusedBorder = Border(
+-                                    border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
++                                    border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
+                                     shape = RoundedCornerShape(NuvioTheme.radii.md)
                                  ),
--                                shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
-+                                shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), modifier = androidx.compose.ui.Modifier.modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale()
-                             ) {
-                                 Icon(Icons.Default.KeyboardArrowUp, stringResource(R.string.cd_move_up), tint = if (index > 0) NuvioTheme.colors.TextSecondary else NuvioTheme.colors.TextTertiary)
-                             }
-@@ -838,11 +839,11 @@ fun FolderEditorContent(
+                                 focusedDisabledBorder = tvReorderDisabledFocusBorder(RoundedCornerShape(NuvioTheme.radii.md))
+                             ),
+-                            shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
++                            shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
++                            scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) ButtonDefaults.scale(focusedScale = 1f) else ButtonDefaults.scale() // Nuvio Mod
+                         ) {
+                             Icon(Icons.Default.Edit, stringResource(R.string.cd_edit))
+                         }
+@@ -1064,7 +1069,7 @@ fun FolderEditorContent(
+                                 viewModel.editTraktSource(index)
+                             },
+                             enabled = !reorderActive,
+-                            modifier = Modifier.focusRequester(editFocusRequester),
++                            modifier = (Modifier.focusRequester(editFocusRequester)).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), // Nuvio Mod
+                             colors = ButtonDefaults.colors(
+                                 containerColor = NuvioTheme.colors.BackgroundCard,
+                                 contentColor = NuvioTheme.colors.TextSecondary,
+@@ -1073,12 +1078,13 @@ fun FolderEditorContent(
+                             ),
+                             border = ButtonDefaults.border(
+                                 focusedBorder = Border(
+-                                    border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
++                                    border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
+                                     shape = RoundedCornerShape(NuvioTheme.radii.md)
                                  ),
-                                 border = ButtonDefaults.border(
-                                     focusedBorder = Border(
--                                        border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-+                                        border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
-                                         shape = RoundedCornerShape(NuvioTheme.radii.md)
-                                     )
-                                 ),
--                                shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
-+                                shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), modifier = androidx.compose.ui.Modifier.modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale()
-                             ) {
-                                 Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.cd_move_down), tint = if (index < folder.sources.size - 1) NuvioTheme.colors.TextSecondary else NuvioTheme.colors.TextTertiary)
-                             }
-@@ -851,7 +852,7 @@ fun FolderEditorContent(
-                                     pendingFocusIndex = index
-                                     viewModel.removeCatalogSource(index)
-                                 },
--                                modifier = Modifier.focusRequester(removeFocusRequester),
-+                                modifier = (Modifier.focusRequester(removeFocusRequester)).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false),
-                                 colors = ButtonDefaults.colors(
-                                     containerColor = NuvioTheme.colors.BackgroundCard,
-                                     contentColor = NuvioTheme.colors.TextSecondary,
-@@ -860,11 +861,11 @@ fun FolderEditorContent(
-                                 ),
-                                 border = ButtonDefaults.border(
-                                     focusedBorder = Border(
--                                        border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-+                                        border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
-                                         shape = RoundedCornerShape(NuvioTheme.radii.md)
-                                     )
-                                 ),
--                                shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
-+                                shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale()
-                             ) {
-                                 Icon(Icons.Default.Close, stringResource(R.string.cd_remove))
-                             }
+                                 focusedDisabledBorder = tvReorderDisabledFocusBorder(RoundedCornerShape(NuvioTheme.radii.md))
+                             ),
+-                            shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
++                            shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
++                            scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) ButtonDefaults.scale(focusedScale = 1f) else ButtonDefaults.scale() // Nuvio Mod
+                         ) {
+                             Icon(Icons.Default.Edit, stringResource(R.string.cd_edit))
+                         }
+@@ -1089,7 +1095,7 @@ fun FolderEditorContent(
+                             viewModel.removeCatalogSource(index)
+                         },
+                         enabled = !reorderActive,
+-                        modifier = Modifier.focusRequester(removeFocusRequester),
++                        modifier = (Modifier.focusRequester(removeFocusRequester)).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), // Nuvio Mod
+                         colors = ButtonDefaults.colors(
+                             containerColor = NuvioTheme.colors.BackgroundCard,
+                             contentColor = NuvioTheme.colors.TextSecondary,
+@@ -1098,12 +1104,13 @@ fun FolderEditorContent(
+                         ),
+                         border = ButtonDefaults.border(
+                             focusedBorder = Border(
+-                                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
++                                border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
+                                 shape = RoundedCornerShape(NuvioTheme.radii.md)
+                             ),
+                             focusedDisabledBorder = tvReorderDisabledFocusBorder(RoundedCornerShape(NuvioTheme.radii.md))
+                         ),
+-                        shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
++                        shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
++                        scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) ButtonDefaults.scale(focusedScale = 1f) else ButtonDefaults.scale() // Nuvio Mod
+                     ) {
+                         Icon(Icons.Default.Close, stringResource(R.string.cd_remove))
+                     }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorGenreEmojiPickers.kt b/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorGenreEmojiPickers.kt
-index b69c64a..968bcd8 100644
+index 6ffa603..3b9ddc2 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorGenreEmojiPickers.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorGenreEmojiPickers.kt
 @@ -1,5 +1,6 @@
@@ -1858,14 +1890,15 @@ index b69c64a..968bcd8 100644
  import com.nuvio.tv.ui.theme.NuvioTheme
  
  import androidx.compose.foundation.BorderStroke
-@@ -177,13 +178,13 @@ fun GenrePickerOptionCard(
+@@ -200,14 +201,14 @@ fun GenrePickerOptionCard(
  ) {
      Card(
          onClick = onClick,
 -        modifier = modifier
 +        modifier = (modifier
              .fillMaxWidth()
-             .clearAndSetSemantics {
+             .blockHorizontalFocus()
+             .semantics(mergeDescendants = true) {
                  contentDescription = title
                  role = Role.RadioButton
                  this.selected = selected
@@ -1874,7 +1907,7 @@ index b69c64a..968bcd8 100644
          colors = CardDefaults.colors(
              containerColor = if (selected) NuvioTheme.colors.Secondary.copy(alpha = 0.15f) else NuvioTheme.colors.BackgroundCard,
              focusedContainerColor = NuvioTheme.colors.FocusBackground
-@@ -194,12 +195,12 @@ fun GenrePickerOptionCard(
+@@ -218,12 +219,12 @@ fun GenrePickerOptionCard(
                  shape = RoundedCornerShape(NuvioTheme.radii.md)
              ) else Border.None,
              focusedBorder = Border(
@@ -1889,146 +1922,62 @@ index b69c64a..968bcd8 100644
      ) {
          Row(
              modifier = Modifier
-@@ -337,14 +338,14 @@ fun EmojiPickerContent(
-                             val emojiDescription = stringResource(R.string.cd_emoji_option, emoji)
-                             Card(
-                                 onClick = { onSelect(emoji) },
--                                modifier = (if (isFirstEmoji) Modifier.focusRequester(firstEmojiFocusRequester) else Modifier)
-+                                modifier = ((if (isFirstEmoji) Modifier.focusRequester(firstEmojiFocusRequester) else Modifier)
-                                     .clearAndSetSemantics {
-                                         contentDescription = emojiDescription
-                                         role = Role.RadioButton
-                                         selected = isSelected
-                                     }
-                                     .width(NuvioTheme.spacing.huge)
--                                    .height(NuvioTheme.spacing.huge),
-+                                    .height(NuvioTheme.spacing.huge)).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false),
-                                 colors = CardDefaults.colors(
-                                     containerColor = if (isSelected) NuvioTheme.colors.Secondary.copy(alpha = 0.3f) else NuvioTheme.colors.BackgroundCard,
-                                     focusedContainerColor = NuvioTheme.colors.FocusBackground
-@@ -355,12 +356,12 @@ fun EmojiPickerContent(
-                                         shape = RoundedCornerShape(NuvioTheme.radii.md)
-                                     ) else Border.None,
-                                     focusedBorder = Border(
--                                        border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-+                                        border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
-                                         shape = RoundedCornerShape(NuvioTheme.radii.md)
-                                     )
-                                 ),
-                                 shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
--                                scale = CardDefaults.scale(focusedScale = 1.1f)
-+                                scale = CardDefaults.scale(focusedScale = (if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) 1f else 1.1f))
-                             ) {
-                                 Box(
-                                     modifier = Modifier.fillMaxSize(),
+@@ -383,14 +384,14 @@ fun EmojiPickerContent(
+                                 val emojiDescription = stringResource(R.string.cd_emoji_option, emoji)
+                                 Card(
+                                     onClick = { onSelect(emoji) },
+-                                    modifier = (if (isInitialTarget) Modifier.focusRequester(initialEmojiFocusRequester) else Modifier)
++                                    modifier = ((if (isInitialTarget) Modifier.focusRequester(initialEmojiFocusRequester) else Modifier)
+                                         .semantics(mergeDescendants = true) {
+                                             contentDescription = emojiDescription
+                                             role = Role.RadioButton
+                                             selected = isSelected
+                                         }
+                                         .width(NuvioTheme.spacing.huge)
+-                                        .height(NuvioTheme.spacing.huge),
++                                        .height(NuvioTheme.spacing.huge)).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), // Nuvio Mod
+                                     colors = CardDefaults.colors(
+                                         containerColor = if (isSelected) NuvioTheme.colors.Secondary.copy(alpha = 0.3f) else NuvioTheme.colors.BackgroundCard,
+                                         focusedContainerColor = NuvioTheme.colors.FocusBackground
+@@ -401,12 +402,12 @@ fun EmojiPickerContent(
+                                             shape = RoundedCornerShape(NuvioTheme.radii.md)
+                                         ) else Border.None,
+                                         focusedBorder = Border(
+-                                            border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
++                                            border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
+                                             shape = RoundedCornerShape(NuvioTheme.radii.md)
+                                         )
+                                     ),
+                                     shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
+-                                    scale = CardDefaults.scale(focusedScale = 1.1f)
++                                    scale = CardDefaults.scale(focusedScale = (if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) 1f else 1.1f))
+                                 ) {
+                                     Box(
+                                         modifier = Modifier.fillMaxSize(),
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorScreen.kt
-index 6f2d638..d82cceb 100644
+index f0825ef..c785708 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorScreen.kt
 @@ -1,5 +1,6 @@
  package com.nuvio.tv.ui.screens.collection
  
 +import com.nuvio.tv.ui.v2.components.modFocusHighlight
- import androidx.activity.compose.BackHandler
  import com.nuvio.tv.ui.theme.NuvioTheme
  
-@@ -223,24 +224,24 @@ fun CollectionEditorScreen(
-         item(key = "pin_to_top") {
-             Card(
-                 onClick = { viewModel.setPinToTop(!uiState.pinToTop) },
--                modifier = Modifier
-+                modifier = (Modifier
-                     .fillMaxWidth()
-                     .semantics {
-                         role = Role.Switch
-                         toggleableState = if (uiState.pinToTop) ToggleableState.On else ToggleableState.Off
--                    },
-+                    }).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false),
-                 colors = CardDefaults.colors(
-                     containerColor = NuvioTheme.colors.BackgroundCard,
-                     focusedContainerColor = NuvioTheme.colors.FocusBackground
-                 ),
-                 border = CardDefaults.border(
-                     focusedBorder = Border(
--                        border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-+                        border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
-                         shape = RoundedCornerShape(NuvioTheme.radii.md)
-                     )
-                 ),
-                 shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
--                scale = CardDefaults.scale(focusedScale = 1.02f)
-+                scale = CardDefaults.scale(focusedScale = (if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) 1f else 1.02f))
-             ) {
-                 Row(
-                     modifier = Modifier
-@@ -281,24 +282,24 @@ fun CollectionEditorScreen(
-         item(key = "focus_glow") {
-             Card(
-                 onClick = { viewModel.setFocusGlowEnabled(!uiState.focusGlowEnabled) },
--                modifier = Modifier
-+                modifier = (Modifier
-                     .fillMaxWidth()
-                     .semantics {
-                         role = Role.Switch
-                         toggleableState = if (uiState.focusGlowEnabled) ToggleableState.On else ToggleableState.Off
--                    },
-+                    }).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false),
-                 colors = CardDefaults.colors(
-                     containerColor = NuvioTheme.colors.BackgroundCard,
-                     focusedContainerColor = NuvioTheme.colors.FocusBackground
-                 ),
-                 border = CardDefaults.border(
-                     focusedBorder = Border(
--                        border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-+                        border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
-                         shape = RoundedCornerShape(NuvioTheme.radii.md)
-                     )
-                 ),
-                 shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
--                scale = CardDefaults.scale(focusedScale = 1.02f)
-+                scale = CardDefaults.scale(focusedScale = (if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) 1f else 1.02f))
-             ) {
-                 Row(
-                     modifier = Modifier
-@@ -356,10 +357,10 @@ fun CollectionEditorScreen(
-                     val isSelected = uiState.viewMode == mode
-                     Button(
-                         onClick = { viewModel.setViewMode(mode) },
--                        modifier = Modifier.semantics {
-+                        modifier = (Modifier.semantics {
-                             role = Role.RadioButton
-                             selected = isSelected
--                        },
-+                        }).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false),
-                         colors = ButtonDefaults.colors(
-                             containerColor = if (isSelected) NuvioTheme.colors.Secondary.copy(alpha = 0.3f) else NuvioTheme.colors.BackgroundCard,
-                             contentColor = if (isSelected) NuvioTheme.colors.Secondary else NuvioTheme.colors.TextSecondary,
-@@ -372,11 +373,11 @@ fun CollectionEditorScreen(
-                                 shape = RoundedCornerShape(NuvioTheme.radii.md)
-                             ) else Border.None,
-                             focusedBorder = Border(
--                                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-+                                border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
-                                 shape = RoundedCornerShape(NuvioTheme.radii.md)
-                             )
-                         ),
--                        shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
-+                        shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale()
-                     ) {
-                         Text(label)
-                     }
-@@ -389,24 +390,24 @@ fun CollectionEditorScreen(
-             item(key = "show_all_tab") {
+ import androidx.activity.compose.BackHandler
+@@ -300,25 +301,25 @@ fun CollectionEditorScreen(
+ 
                  Card(
-                     onClick = { viewModel.setShowAllTab(!uiState.showAllTab) },
+                     onClick = { viewModel.setPinToTop(!uiState.pinToTop) },
 -                    modifier = Modifier
 +                    modifier = (Modifier
                          .fillMaxWidth()
+                         .blockHorizontalFocus()
                          .semantics {
                              role = Role.Switch
-                             toggleableState = if (uiState.showAllTab) ToggleableState.On else ToggleableState.Off
+                             toggleableState = if (uiState.pinToTop) ToggleableState.On else ToggleableState.Off
 -                        },
-+                        }).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false),
++                        }).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), // Nuvio Mod
                      colors = CardDefaults.colors(
                          containerColor = NuvioTheme.colors.BackgroundCard,
                          focusedContainerColor = NuvioTheme.colors.FocusBackground
@@ -2046,8 +1995,165 @@ index 6f2d638..d82cceb 100644
                  ) {
                      Row(
                          modifier = Modifier
+@@ -370,12 +371,12 @@ fun CollectionEditorScreen(
+                     ),
+                     border = CardDefaults.border(
+                         focusedBorder = Border(
+-                            border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
++                            border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
+                             shape = RoundedCornerShape(NuvioTheme.radii.md)
+                         )
+                     ),
+                     shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
+-                    scale = CardDefaults.scale(focusedScale = 1.02f)
++                    scale = CardDefaults.scale(focusedScale = (if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) 1f else 1.02f))
+                 ) {
+                     Row(
+                         modifier = Modifier
+@@ -436,7 +437,7 @@ fun CollectionEditorScreen(
+                         val isSelected = uiState.viewMode == mode
+                         Button(
+                             onClick = { viewModel.setViewMode(mode) },
+-                            modifier = Modifier
++                            modifier = (Modifier
+                                 .focusRequester(viewModeFocusRequesters.getValue(mode))
+                                 .focusProperties {
+                                     if (uiState.viewMode != FolderViewMode.TABBED_GRID &&
+@@ -448,7 +449,7 @@ fun CollectionEditorScreen(
+                                 .semantics {
+                                     role = Role.RadioButton
+                                     selected = isSelected
+-                                },
++                                }).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), // Nuvio Mod
+                             colors = ButtonDefaults.colors(
+                                 containerColor = if (isSelected) NuvioTheme.colors.Secondary.copy(alpha = 0.3f) else NuvioTheme.colors.BackgroundCard,
+                                 contentColor = if (isSelected) NuvioTheme.colors.Secondary else NuvioTheme.colors.TextSecondary,
+@@ -461,11 +462,12 @@ fun CollectionEditorScreen(
+                                     shape = RoundedCornerShape(NuvioTheme.radii.md)
+                                 ) else Border.None,
+                                 focusedBorder = Border(
+-                                    border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
++                                    border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
+                                     shape = RoundedCornerShape(NuvioTheme.radii.md)
+                                 )
+                             ),
+-                            shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
++                            shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
++                            scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) ButtonDefaults.scale(focusedScale = 1f) else ButtonDefaults.scale() // Nuvio Mod
+                         ) {
+                             Text(label)
+                         }
+@@ -476,7 +478,7 @@ fun CollectionEditorScreen(
+             if (uiState.viewMode == FolderViewMode.TABBED_GRID) {
+                     Card(
+                         onClick = { viewModel.setShowAllTab(!uiState.showAllTab) },
+-                        modifier = Modifier
++                        modifier = (Modifier
+                             .fillMaxWidth()
+                             .focusProperties {
+                                 left = FocusRequester.Cancel
+@@ -488,19 +490,19 @@ fun CollectionEditorScreen(
+                             .semantics {
+                                 role = Role.Switch
+                                 toggleableState = if (uiState.showAllTab) ToggleableState.On else ToggleableState.Off
+-                            },
++                            }).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), // Nuvio Mod
+                         colors = CardDefaults.colors(
+                             containerColor = NuvioTheme.colors.BackgroundCard,
+                             focusedContainerColor = NuvioTheme.colors.FocusBackground
+                         ),
+                         border = CardDefaults.border(
+                             focusedBorder = Border(
+-                                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
++                                border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
+                                 shape = RoundedCornerShape(NuvioTheme.radii.md)
+                             )
+                         ),
+                         shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
+-                        scale = CardDefaults.scale(focusedScale = 1.02f)
++                        scale = CardDefaults.scale(focusedScale = (if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) 1f else 1.02f))
+                     ) {
+                         Row(
+                             modifier = Modifier
+@@ -800,9 +802,9 @@ private fun FolderListItem(
+                 Button(
+                     onClick = if (isMoving) onConfirmMove else onStartMove,
+                     enabled = isMoving || (canMove && actionsEnabled),
+-                    modifier = Modifier.semantics {
++                    modifier = (Modifier.semantics {
+                         role = Role.Button
+-                    },
++                    }).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), // Nuvio Mod
+                     colors = ButtonDefaults.colors(
+                         containerColor = if (isMoving) NuvioTheme.colors.Secondary else NuvioTheme.colors.BackgroundCard,
+                         contentColor = if (isMoving) NuvioTheme.colors.OnSecondary else NuvioTheme.colors.TextSecondary,
+@@ -811,12 +813,13 @@ private fun FolderListItem(
+                     ),
+                     border = ButtonDefaults.border(
+                         focusedBorder = Border(
+-                            border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
++                            border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
+                             shape = RoundedCornerShape(NuvioTheme.radii.md)
+                         ),
+                         focusedDisabledBorder = tvReorderDisabledFocusBorder(RoundedCornerShape(NuvioTheme.radii.md))
+                     ),
+-                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
++                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
++                    scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) ButtonDefaults.scale(focusedScale = 1f) else ButtonDefaults.scale() // Nuvio Mod
+                 ) {
+                     Icon(
+                         imageVector = Icons.Default.Reorder,
+@@ -826,7 +829,7 @@ private fun FolderListItem(
+                 Button(
+                     onClick = onEdit,
+                     enabled = actionsEnabled && !isMoving,
+-                    modifier = if (editFocusRequester != null) Modifier.focusRequester(editFocusRequester) else Modifier,
++                    modifier = (if (editFocusRequester != null) Modifier.focusRequester(editFocusRequester) else Modifier).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), // Nuvio Mod
+                     colors = ButtonDefaults.colors(
+                         containerColor = NuvioTheme.colors.BackgroundCard,
+                         contentColor = NuvioTheme.colors.TextSecondary,
+@@ -835,19 +838,20 @@ private fun FolderListItem(
+                     ),
+                     border = ButtonDefaults.border(
+                         focusedBorder = Border(
+-                            border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
++                            border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
+                             shape = RoundedCornerShape(NuvioTheme.radii.md)
+                         ),
+                         focusedDisabledBorder = tvReorderDisabledFocusBorder(RoundedCornerShape(NuvioTheme.radii.md))
+                     ),
+-                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
++                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
++                    scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) ButtonDefaults.scale(focusedScale = 1f) else ButtonDefaults.scale() // Nuvio Mod
+                 ) {
+                     Icon(Icons.Default.Edit, stringResource(R.string.cd_edit))
+                 }
+                 Button(
+                     onClick = onDelete,
+                     enabled = actionsEnabled && !isMoving,
+-                    modifier = if (deleteFocusRequester != null) Modifier.focusRequester(deleteFocusRequester) else Modifier,
++                    modifier = (if (deleteFocusRequester != null) Modifier.focusRequester(deleteFocusRequester) else Modifier).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), // Nuvio Mod
+                     colors = ButtonDefaults.colors(
+                         containerColor = NuvioTheme.colors.BackgroundCard,
+                         contentColor = NuvioTheme.colors.TextSecondary,
+@@ -856,12 +860,13 @@ private fun FolderListItem(
+                     ),
+                     border = ButtonDefaults.border(
+                         focusedBorder = Border(
+-                            border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
++                            border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
+                             shape = RoundedCornerShape(NuvioTheme.radii.md)
+                         ),
+                         focusedDisabledBorder = tvReorderDisabledFocusBorder(RoundedCornerShape(NuvioTheme.radii.md))
+                     ),
+-                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
++                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
++                    scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) ButtonDefaults.scale(focusedScale = 1f) else ButtonDefaults.scale() // Nuvio Mod
+                 ) {
+                     Icon(Icons.Default.Delete, stringResource(R.string.cd_delete))
+                 }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorTmdbPicker.kt b/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorTmdbPicker.kt
-index 0d0cbd6..3b3015b 100644
+index 41a460b..2dd4316 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorTmdbPicker.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorTmdbPicker.kt
 @@ -1,5 +1,6 @@
@@ -2057,12 +2163,15 @@ index 0d0cbd6..3b3015b 100644
  import androidx.compose.ui.semantics.Role
  import androidx.compose.ui.semantics.role
  import androidx.compose.ui.semantics.selected
-@@ -964,14 +965,14 @@ fun TmdbChoiceButton(
+@@ -1038,16 +1039,16 @@ fun TmdbChoiceButton(
  fun TmdbPickerCard(title: String, subtitle: String, onClick: () -> Unit) {
      Card(
          onClick = onClick,
--        modifier = Modifier.fillMaxWidth(),
-+        modifier = (Modifier.fillMaxWidth()).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false),
+-        modifier = Modifier
++        modifier = (Modifier
+             .fillMaxWidth()
+-            .blockHorizontalFocus(),
++            .blockHorizontalFocus()).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), // Nuvio Mod
          colors = CardDefaults.colors(
              containerColor = NuvioTheme.colors.BackgroundCard,
              focusedContainerColor = NuvioTheme.colors.FocusBackground
@@ -2075,7 +2184,7 @@ index 0d0cbd6..3b3015b 100644
              )
          ),
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionManagementScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionManagementScreen.kt
-index 4e2f699..c20736a 100644
+index 118ead4..5ebd9ce 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionManagementScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionManagementScreen.kt
 @@ -1,5 +1,6 @@
@@ -2083,101 +2192,95 @@ index 4e2f699..c20736a 100644
  
 +import com.nuvio.tv.ui.v2.components.modFocusHighlight
  import android.os.Build
+ import androidx.activity.compose.BackHandler
  import androidx.compose.ui.semantics.Role
- import androidx.compose.ui.semantics.role
-@@ -90,7 +91,7 @@ private fun NuvioButton(
- ) {
-     Button(
-         onClick = onClick,
--        modifier = modifier,
-+        modifier = (modifier).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false),
-         colors = ButtonDefaults.colors(
-             containerColor = NuvioTheme.colors.BackgroundCard,
-             contentColor = NuvioTheme.colors.TextPrimary,
-@@ -99,12 +100,12 @@ private fun NuvioButton(
-         ),
-         border = ButtonDefaults.border(
-             focusedBorder = Border(
--                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-+                border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
-                 shape = RoundedCornerShape(NuvioTheme.radii.md)
-             )
-         ),
-         shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
--        content = { content() }
-+        content = { content() }, scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale()
-     )
- }
- 
-@@ -658,11 +659,11 @@ private fun CollectionListItem(
+@@ -517,10 +518,10 @@ internal fun ImportContent(
+                     val isSelected = mode == importMode
+                     Button(
+                         onClick = { onModeChange(mode) },
+-                        modifier = tabModifier.semantics {
++                        modifier = (tabModifier.semantics {
+                             role = Role.Tab
+                             this.selected = isSelected
+-                        },
++                        }).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), // Nuvio Mod
+                         colors = if (isSelected) {
+                             ButtonDefaults.colors(
+                                 containerColor = NuvioTheme.colors.Primary,
+@@ -538,11 +539,12 @@ internal fun ImportContent(
+                         },
+                         border = ButtonDefaults.border(
+                             focusedBorder = Border(
+-                                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
++                                border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
+                                 shape = RoundedCornerShape(NuvioTheme.radii.md)
+                             )
+                         ),
+-                        shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
++                        shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
++                        scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) ButtonDefaults.scale(focusedScale = 1f) else ButtonDefaults.scale() // Nuvio Mod
+                     ) {
+                         Text(label)
+                     }
+@@ -784,12 +786,12 @@ private fun CollectionListItem(
                      ),
                      border = ButtonDefaults.border(
                          focusedBorder = Border(
 -                            border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
 +                            border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
                              shape = RoundedCornerShape(NuvioTheme.radii.md)
-                         )
+                         ),
+                         focusedDisabledBorder = tvReorderDisabledFocusBorder(RoundedCornerShape(NuvioTheme.radii.md))
                      ),
 -                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
-+                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), modifier = androidx.compose.ui.Modifier.modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale()
++                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), modifier = androidx.compose.ui.Modifier.modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale(),
                  ) {
-                     Icon(Icons.Default.KeyboardArrowUp, stringResource(R.string.cd_move_up))
-                 }
-@@ -678,18 +679,18 @@ private fun CollectionListItem(
+                     Icon(
+                         imageVector = Icons.Default.Reorder,
+@@ -809,12 +811,12 @@ private fun CollectionListItem(
                      ),
                      border = ButtonDefaults.border(
                          focusedBorder = Border(
 -                            border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
 +                            border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
                              shape = RoundedCornerShape(NuvioTheme.radii.md)
-                         )
+                         ),
+                         focusedDisabledBorder = tvReorderDisabledFocusBorder(RoundedCornerShape(NuvioTheme.radii.md))
                      ),
 -                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
-+                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), modifier = androidx.compose.ui.Modifier.modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale()
-                 ) {
-                     Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.cd_move_down))
-                 }
- 
-                 Button(
-                     onClick = onEdit,
--                    modifier = if (editFocusRequester != null) Modifier.focusRequester(editFocusRequester) else Modifier,
-+                    modifier = (if (editFocusRequester != null) Modifier.focusRequester(editFocusRequester) else Modifier).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false),
-                     colors = ButtonDefaults.colors(
-                         containerColor = NuvioTheme.colors.BackgroundCard,
-                         contentColor = NuvioTheme.colors.TextSecondary,
-@@ -698,11 +699,11 @@ private fun CollectionListItem(
-                     ),
-                     border = ButtonDefaults.border(
-                         focusedBorder = Border(
--                            border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-+                            border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
-                             shape = RoundedCornerShape(NuvioTheme.radii.md)
-                         )
-                     ),
--                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
-+                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale()
++                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale(),
                  ) {
                      Icon(Icons.Default.Edit, stringResource(R.string.cd_edit))
                  }
-@@ -717,11 +718,11 @@ private fun CollectionListItem(
+@@ -822,7 +824,7 @@ private fun CollectionListItem(
+                 Button(
+                     onClick = onDelete,
+                     enabled = actionsEnabled && !isMoving,
+-                    modifier = if (deleteFocusRequester != null) Modifier.focusRequester(deleteFocusRequester) else Modifier,
++                    modifier = (if (deleteFocusRequester != null) Modifier.focusRequester(deleteFocusRequester) else Modifier).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), // Nuvio Mod
+                     colors = ButtonDefaults.colors(
+                         containerColor = NuvioTheme.colors.BackgroundCard,
+                         contentColor = NuvioTheme.colors.TextSecondary,
+@@ -831,12 +833,12 @@ private fun CollectionListItem(
                      ),
                      border = ButtonDefaults.border(
                          focusedBorder = Border(
 -                            border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
 +                            border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)),
                              shape = RoundedCornerShape(NuvioTheme.radii.md)
-                         )
+                         ),
+                         focusedDisabledBorder = tvReorderDisabledFocusBorder(RoundedCornerShape(NuvioTheme.radii.md))
                      ),
 -                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
-+                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), modifier = androidx.compose.ui.Modifier.modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale()
++                    shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)), scale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.tv.material3.ButtonDefaults.scale(focusedScale = 1f) else androidx.tv.material3.ButtonDefaults.scale(),
                  ) {
                      Icon(Icons.Default.Delete, stringResource(R.string.cd_delete))
                  }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/collection/FolderDetailViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/collection/FolderDetailViewModel.kt
-index d17598f..ece8042 100644
+index e1879b7..6ee905c 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/collection/FolderDetailViewModel.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/collection/FolderDetailViewModel.kt
-@@ -1343,7 +1343,8 @@ class FolderDetailViewModel @Inject constructor(
+@@ -1346,7 +1346,8 @@ class FolderDetailViewModel @Inject constructor(
                  updateItemInTabs(item.id) { merged ->
                      var result = merged
                  if (finalEnrichment != null) {
@@ -2187,7 +2290,7 @@ index d17598f..ece8042 100644
                          val isModern = _uiState.value.homeLayout == HomeLayout.MODERN
                          result = result.copy(
                              name = if (isModern) finalEnrichment.localizedTitle ?: result.name else result.name,
-@@ -1351,13 +1352,13 @@ class FolderDetailViewModel @Inject constructor(
+@@ -1354,13 +1355,13 @@ class FolderDetailViewModel @Inject constructor(
                              genres = if (finalEnrichment.genres.isNotEmpty()) finalEnrichment.genres else result.genres
                          )
                      }
@@ -2203,7 +2306,7 @@ index d17598f..ece8042 100644
                          result = result.copy(
                              runtime = finalEnrichment.runtimeMinutes?.toString() ?: result.runtime,
                              ageRating = finalEnrichment.ageRating ?: result.ageRating,
-@@ -1654,7 +1655,8 @@ class FolderDetailViewModel @Inject constructor(
+@@ -1657,7 +1658,8 @@ class FolderDetailViewModel @Inject constructor(
                              }
                              updateItemInTabs(item.id) { merged ->
                                  var result = merged
@@ -2213,7 +2316,7 @@ index d17598f..ece8042 100644
                                      val isModern = _uiState.value.homeLayout == HomeLayout.MODERN
                                      result = result.copy(
                                          name = if (isModern) enrichment.localizedTitle ?: result.name else result.name,
-@@ -1662,13 +1664,13 @@ class FolderDetailViewModel @Inject constructor(
+@@ -1665,13 +1667,13 @@ class FolderDetailViewModel @Inject constructor(
                                          genres = if (enrichment.genres.isNotEmpty()) enrichment.genres else result.genres
                                      )
                                  }
@@ -2348,10 +2451,10 @@ index 7d5bd8e..44dad50 100644
 +    remove(PlayerControlAction.WATCH_PARTY) // Nuvio Mod: watch party not used
  }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt
-index d5df468..6772fda 100644
+index b4b4f0d..b94a66e 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt
-@@ -256,7 +256,7 @@ fun PlayerScreen(
+@@ -259,7 +259,7 @@ fun PlayerScreen(
      val isV2 = LocalV2Appearance.current != null
      val uiState = savedUiState.copy(controlLayout = com.nuvio.tv.data.local.PlayerControlLayout.effective(savedUiState.controlLayout, isV2))
      val playerBadges = rememberPlayerBadges(viewModel, uiState)
@@ -2417,7 +2520,7 @@ index b0f1626..fa38cb0 100644
          language = language,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/profile/ModProfileStart.kt b/app/src/main/java/com/nuvio/tv/ui/screens/profile/ModProfileStart.kt
 new file mode 100644
-index 0000000..e2897a1
+index 0000000..0db72ce
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/profile/ModProfileStart.kt
 @@ -0,0 +1,56 @@
@@ -2459,7 +2562,7 @@ index 0000000..e2897a1
 +    pinAsks: Map<Int, PinAsk>,
 +    openRemembered: () -> Unit
 +): Boolean {
-+    val remembered by produceState<Boolean?>(null, profileManager) { value = profileManager.modRemembersStart() }
++    val remembered by produceState<Boolean?>(null, profileManager) { value = profileManager.savedRememberLastProfile() /* Nuvio Mod: Arc now has it */ }
 +    val savedId by produceState<Int?>(null, profileManager) { value = profileManager.savedActiveProfileId() }
 +    var tooLong by remember { mutableStateOf(false) }
 +    LaunchedEffect(Unit) { delay(MOD_PROFILE_HOLD_MS); tooLong = true }
@@ -2478,10 +2581,10 @@ index 0000000..e2897a1
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/profile/ProfileSelectionScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/profile/ProfileSelectionScreen.kt
-index e110039..67bcfa4 100644
+index 67579ce..249459d 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/profile/ProfileSelectionScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/profile/ProfileSelectionScreen.kt
-@@ -2783,7 +2783,7 @@ private fun ProfileNameField(
+@@ -2831,7 +2831,7 @@ private fun ProfileNameField(
                      focusManager.moveFocus(FocusDirection.Down)
                  }
              ),
@@ -2513,10 +2616,10 @@ index 59753ef..256c1f5 100644
          scale = CardDefaults.scale(focusedScale = 1f),
          colors = CardDefaults.colors(
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/scout/ScoutTasteScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/scout/ScoutTasteScreen.kt
-index 1759aa4..91eb43d 100644
+index b558213..21c1ad3 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/scout/ScoutTasteScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/scout/ScoutTasteScreen.kt
-@@ -439,7 +439,7 @@ private fun ScoutGenreRow(name: String, share: Float, strongest: Boolean, onClic
+@@ -441,7 +441,7 @@ private fun ScoutGenreRow(name: String, share: Float, strongest: Boolean, onClic
              .then(if (v2) Modifier.nuvioV2Focus(focused, shape) else Modifier),
          shape = CardDefaults.shape(shape),
          scale = CardDefaults.scale(focusedScale = 1f),
@@ -2526,7 +2629,7 @@ index 1759aa4..91eb43d 100644
              focusedBorder = if (v2) Border.None else Border(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs), shape = shape)
          )
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/scout/ask/AskScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/scout/ask/AskScreen.kt
-index 07d2e4a..08a429b 100644
+index bba4353..9128a2c 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/scout/ask/AskScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/scout/ask/AskScreen.kt
 @@ -658,7 +658,7 @@ internal fun QuestionField(value: String, onValueChange: (String) -> Unit, onSub
@@ -2563,7 +2666,7 @@ index 0000000..2b10710
 +fun String?.modVisibleLines(): String? =
 +    this?.lines()?.filterNot { it.modIsInvisible() }?.joinToString("\n")?.takeIf { it.isNotEmpty() }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/stream/StreamScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/stream/StreamScreen.kt
-index c38b9d5..a68b603 100644
+index 36b78bd..161ef73 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/stream/StreamScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/stream/StreamScreen.kt
 @@ -2,6 +2,7 @@
@@ -2574,7 +2677,7 @@ index c38b9d5..a68b603 100644
  import com.nuvio.tv.core.util.TtffTrace
  import android.content.Intent
  import android.net.Uri
-@@ -136,6 +137,7 @@ import dev.chrisbanes.haze.hazeSource
+@@ -137,6 +138,7 @@ import dev.chrisbanes.haze.hazeSource
  @Composable
  fun StreamScreen(
      viewModel: StreamScreenViewModel = hiltViewModel(),
@@ -2582,7 +2685,7 @@ index c38b9d5..a68b603 100644
      startFromBeginning: Boolean = false,
      restoreSourceSelection: Boolean = false,
      onSourceSelectionRestoreHandled: () -> Unit = {},
-@@ -496,6 +498,7 @@ fun StreamScreen(
+@@ -528,6 +530,7 @@ fun StreamScreen(
                  visible = true,
                  backdropUrl = uiState.backdrop ?: uiState.poster,
                  logoUrl = uiState.logo,
@@ -2590,7 +2693,7 @@ index c38b9d5..a68b603 100644
                  title = uiState.title,
                  message = stringResource(R.string.stream_finding_source),
                  modifier = Modifier.fillMaxSize()
-@@ -505,6 +508,7 @@ fun StreamScreen(
+@@ -537,6 +540,7 @@ fun StreamScreen(
                  visible = true,
                  backdropUrl = uiState.backdrop ?: uiState.poster,
                  logoUrl = uiState.logo,
@@ -2598,7 +2701,7 @@ index c38b9d5..a68b603 100644
                  title = uiState.title,
                  message = if (uiState.directAutoPlayMessage != null) {
                      uiState.directAutoPlayMessage
-@@ -1022,7 +1026,7 @@ private fun RightStreamSection(
+@@ -1063,7 +1067,7 @@ private fun RightStreamSection(
                          if (hazeState != null) {
                              Modifier.hazeEffect(state = hazeState) {
                                  blurRadius = NuvioTheme.effects.blurPanel
@@ -2607,7 +2710,7 @@ index c38b9d5..a68b603 100644
                                  inputScale = HazeInputScale.Fixed(0.66f)
                              }
                          } else {
-@@ -1168,24 +1172,24 @@ private fun ErrorState(
+@@ -1209,24 +1213,24 @@ private fun ErrorState(
          var isFocused by remember { mutableStateOf(false) }
          Card(
              onClick = onRetry,
@@ -2637,7 +2740,7 @@ index c38b9d5..a68b603 100644
                  modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
              )
          }
-@@ -1456,8 +1460,8 @@ private fun StreamCard(
+@@ -1497,8 +1501,8 @@ private fun StreamCard(
      val context = LocalContext.current
      val density = LocalDensity.current
      val unknownStreamLabel = stringResource(R.string.stream_unknown)
@@ -2648,7 +2751,7 @@ index c38b9d5..a68b603 100644
      val hasBadges = stream.badges.isNotEmpty() || (showFileSizeBadges && stream.behaviorHints?.videoSize != null) || reserveBadgeSpace
      val cardShape = RoundedCornerShape(NuvioTheme.radii.md)
      val hasGradientFocusRing = NuvioTheme.palette.focusRingGradient.size > 1
-@@ -1546,7 +1550,7 @@ private fun StreamCard(
+@@ -1587,7 +1591,7 @@ private fun StreamCard(
                      Spacer(modifier = Modifier.height(NuvioTheme.spacing.xxs))
                  }
  
@@ -2657,7 +2760,7 @@ index c38b9d5..a68b603 100644
                      text = streamName,
                      modifier = Modifier.align(streamName.contentTextDirection().toAbsoluteAlignment()),
                      style = MaterialTheme.typography.titleMedium.copy(
-@@ -1669,10 +1673,10 @@ internal fun StreamResultSurface(
+@@ -1710,10 +1714,10 @@ internal fun StreamResultSurface(
      content: @Composable () -> Unit
  ) {
      if (LocalV2Appearance.current != null) {
@@ -2670,7 +2773,7 @@ index c38b9d5..a68b603 100644
                  .nuvioRemoteClick(onClick)
                  .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick)
          ) { content() }
-@@ -1755,27 +1759,27 @@ internal fun PlayerChoiceDialog(
+@@ -1796,27 +1800,27 @@ internal fun PlayerChoiceDialog(
                      var internalFocused by remember { mutableStateOf(false) }
                      Card(
                          onClick = onInternalSelected,
@@ -2704,7 +2807,7 @@ index c38b9d5..a68b603 100644
                              modifier = Modifier
                                  .padding(horizontal = NuvioTheme.spacing.lg, vertical = 14.dp)
                                  .fillMaxWidth(),
-@@ -1786,26 +1790,26 @@ internal fun PlayerChoiceDialog(
+@@ -1827,26 +1831,26 @@ internal fun PlayerChoiceDialog(
                      var externalFocused by remember { mutableStateOf(false) }
                      Card(
                          onClick = onExternalSelected,
@@ -2817,6 +2920,22 @@ index 0000000..1dc4225
 +    fun offerSearch(query: String) { _searchQuery.value = query }
 +    fun takeSearch(): String? = _searchQuery.value.also { _searchQuery.value = null }
 +}
+diff --git a/app/src/main/res/values-fr/mod_changelog_strings.xml b/app/src/main/res/values-fr/mod_changelog_strings.xml
+new file mode 100644
+index 0000000..31d9dcc
+--- /dev/null
++++ b/app/src/main/res/values-fr/mod_changelog_strings.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Nuvio Mod: Paramètres > Avancé > Nouveautés (ModChangelog.kt) -->
++<resources>
++    <string name="mod_changelog_group">Version</string>
++    <string name="mod_changelog_title">Nouveautés</string>
++    <string name="mod_changelog_subtitle">Ce qui a changé dans la version installée sur cette TV</string>
++    <string name="mod_changelog_loading">Chargement…</string>
++    <string name="mod_changelog_failed">Impossible de charger les nouveautés. Vérifiez la connexion Internet.</string>
++    <string name="mod_changelog_no_release">Cette version (%1$s) n\'a pas de publication propre : la plus récente est affichée.</string>
++</resources>
 diff --git a/app/src/main/res/values-fr/mod_genre_strings.xml b/app/src/main/res/values-fr/mod_genre_strings.xml
 new file mode 100644
 index 0000000..93a0ef5
@@ -2850,6 +2969,22 @@ index 0000000..0a968bf
 +    <string name="mod_sources_language_subtitle">Leurs infos viennent de cet addon (réglé dans cette langue), séries comme films</string>
 +    <string name="mod_sources_language_none">Addon habituel</string>
 +    <string name="mod_sources_language_fr">française</string>
++</resources>
+diff --git a/app/src/main/res/values/mod_changelog_strings.xml b/app/src/main/res/values/mod_changelog_strings.xml
+new file mode 100644
+index 0000000..82f26f8
+--- /dev/null
++++ b/app/src/main/res/values/mod_changelog_strings.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Nuvio Mod: Settings > Advanced > Changelog (ModChangelog.kt) -->
++<resources>
++    <string name="mod_changelog_group">Version</string>
++    <string name="mod_changelog_title">Changelog</string>
++    <string name="mod_changelog_subtitle">What\'s new in the version installed on this TV</string>
++    <string name="mod_changelog_loading">Loading…</string>
++    <string name="mod_changelog_failed">Couldn\'t load the changelog. Check the internet connection.</string>
++    <string name="mod_changelog_no_release">This build (%1$s) has no release of its own: the newest release is shown.</string>
 +</resources>
 diff --git a/app/src/main/res/values/mod_genre_strings.xml b/app/src/main/res/values/mod_genre_strings.xml
 new file mode 100644
@@ -3026,7 +3161,7 @@ index 0000000..bb17342
 +    }
 +}
 diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeCatalogIncrementalTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeCatalogIncrementalTest.kt
-index ea23a5e..8a06b13 100644
+index f4912bc..71fc054 100644
 --- a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeCatalogIncrementalTest.kt
 +++ b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeCatalogIncrementalTest.kt
 @@ -125,6 +125,7 @@ class HomeCatalogIncrementalTest {
@@ -3038,7 +3173,7 @@ index ea23a5e..8a06b13 100644
              addonRepository = mockk(relaxed = true),
              startupSyncService = mockk(relaxed = true),
 diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeContinueWatchingOwnershipTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeContinueWatchingOwnershipTest.kt
-index 179833f..a0fe0fb 100644
+index deedbbd..c85cd08 100644
 --- a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeContinueWatchingOwnershipTest.kt
 +++ b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeContinueWatchingOwnershipTest.kt
 @@ -236,6 +236,7 @@ class HomeContinueWatchingOwnershipTest {
@@ -3050,7 +3185,7 @@ index 179833f..a0fe0fb 100644
              addonRepository = mockk(relaxed = true),
              startupSyncService = mockk(relaxed = true),
 diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRepositoryBoundaryTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRepositoryBoundaryTest.kt
-index 7db2358..13de236 100644
+index f27c1b7..ceebf7b 100644
 --- a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRepositoryBoundaryTest.kt
 +++ b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRepositoryBoundaryTest.kt
 @@ -236,6 +236,7 @@ class HomeEnrichmentRepositoryBoundaryTest {
@@ -3062,7 +3197,7 @@ index 7db2358..13de236 100644
              episodeShuffle = com.nuvio.tv.domain.model.EpisodeShuffle(),
              appContext = mockk(relaxed = true),
 diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRetryTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRetryTest.kt
-index 60a0092..8f4b4b3 100644
+index 98a9650..a6e3f32 100644
 --- a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRetryTest.kt
 +++ b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRetryTest.kt
 @@ -450,6 +450,7 @@ class HomeEnrichmentRetryTest {
@@ -3074,7 +3209,7 @@ index 60a0092..8f4b4b3 100644
              episodeShuffle = com.nuvio.tv.domain.model.EpisodeShuffle(),
              appContext = mockk(relaxed = true),
 diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomePosterWatchedTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomePosterWatchedTest.kt
-index 605ffbf..05b5a1c 100644
+index 2a07bca..112aae4 100644
 --- a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomePosterWatchedTest.kt
 +++ b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomePosterWatchedTest.kt
 @@ -111,6 +111,7 @@ class HomePosterWatchedTest {
@@ -3086,7 +3221,7 @@ index 605ffbf..05b5a1c 100644
              episodeShuffle = com.nuvio.tv.domain.model.EpisodeShuffle(),
              appContext = mockk(relaxed = true),
 diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeTrailerCancellationTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeTrailerCancellationTest.kt
-index 4239b1f..14f7541 100644
+index e026ff7..2a81046 100644
 --- a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeTrailerCancellationTest.kt
 +++ b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeTrailerCancellationTest.kt
 @@ -120,6 +120,7 @@ class HomeTrailerCancellationTest {
@@ -3098,7 +3233,7 @@ index 4239b1f..14f7541 100644
              addonRepository = mockk(relaxed = true),
              startupSyncService = mockk(relaxed = true),
 diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeTrailerLookupTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeTrailerLookupTest.kt
-index 631015f..8a2e7e8 100644
+index f901681..a076d88 100644
 --- a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeTrailerLookupTest.kt
 +++ b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeTrailerLookupTest.kt
 @@ -251,6 +251,7 @@ class HomeTrailerLookupTest {
@@ -3110,7 +3245,7 @@ index 631015f..8a2e7e8 100644
              addonRepository = mockk(relaxed = true),
              startupSyncService = mockk(relaxed = true),
 diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeWatchedTitlesPipelineTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeWatchedTitlesPipelineTest.kt
-index 1aa944a..cb29fd8 100644
+index ff6f0d3..edadeb9 100644
 --- a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeWatchedTitlesPipelineTest.kt
 +++ b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeWatchedTitlesPipelineTest.kt
 @@ -288,6 +288,7 @@ class HomeWatchedTitlesPipelineTest {

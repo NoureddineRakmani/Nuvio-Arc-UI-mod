@@ -1,5 +1,5 @@
 diff --git a/app/src/main/java/com/nuvio/tv/ui/navigation/DetailChildHost.kt b/app/src/main/java/com/nuvio/tv/ui/navigation/DetailChildHost.kt
-index ed2a60c..193b2c8 100644
+index 974c974..e2ba0f5 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/navigation/DetailChildHost.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/navigation/DetailChildHost.kt
 @@ -62,6 +62,9 @@ internal fun DetailChildHost(
@@ -336,7 +336,7 @@ index 0000000..6e21db8
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt b/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt
-index 318cea2..d9e6857 100644
+index 340d0d1..a5bc5b2 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt
 @@ -85,7 +85,8 @@ fun NuvioNavHost(
@@ -357,7 +357,7 @@ index 318cea2..d9e6857 100644
              if ((isStreamToPlayer(from, to) && isAutoPlayNav) ||
                  (v2 && (from.startsWith("detail/") || to.startsWith("detail/")))) {
                  ExitTransition.None
-@@ -271,25 +273,31 @@ private fun PlaybackNavHost(
+@@ -271,26 +273,32 @@ private fun PlaybackNavHost(
                  }
              }
  
@@ -365,6 +365,7 @@ index 318cea2..d9e6857 100644
 +            val modHomeViewModel: com.nuvio.tv.ui.screens.home.HomeViewModel = androidx.hilt.navigation.compose.hiltViewModel()
              HomeScreen(
 +                viewModel = modHomeViewModel, // Nuvio Mod
+                 onNavigateToAddons = { navController.navigate(Screen.AddonManager.route) },
                  onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
                      com.nuvio.tv.core.performance.DetailEntryTrace.begin()
                      val heroArtwork = HeroBackdropState.consumeArtworkForTitle(itemId, itemType)
@@ -390,7 +391,7 @@ index 318cea2..d9e6857 100644
                      navController.navigate(createContinueWatchingRoute(item))
                  },
                  onContinueWatchingStartFromBeginning = onContinueWatchingStartFromBeginning@{ item ->
-@@ -297,6 +305,7 @@ private fun PlaybackNavHost(
+@@ -298,6 +306,7 @@ private fun PlaybackNavHost(
                          Toast.makeText(context, R.string.playback_unavailable_message, Toast.LENGTH_SHORT).show()
                          return@onContinueWatchingStartFromBeginning
                      }
@@ -398,7 +399,7 @@ index 318cea2..d9e6857 100644
                      navController.navigate(
                          createContinueWatchingRoute(item, startFromBeginning = true)
                      )
-@@ -306,6 +315,7 @@ private fun PlaybackNavHost(
+@@ -307,6 +316,7 @@ private fun PlaybackNavHost(
                          Toast.makeText(context, R.string.playback_unavailable_message, Toast.LENGTH_SHORT).show()
                          return@onContinueWatchingPlayManually
                      }
@@ -406,7 +407,7 @@ index 318cea2..d9e6857 100644
                      navController.navigate(
                          createContinueWatchingRoute(item, manualSelection = true)
                      )
-@@ -383,6 +393,7 @@ private fun PlaybackNavHost(
+@@ -384,6 +394,7 @@ private fun PlaybackNavHost(
              )
          ) { backStackEntry ->
              val detailArgs = backStackEntry.arguments
@@ -414,7 +415,7 @@ index 318cea2..d9e6857 100644
              if (ServerCatalog.isCollection(detailArgs?.getString("itemId"), detailArgs?.getString("itemType"))) {
                  ServerCatalogDestination(navController, backStackEntry)
                  return@composable
-@@ -403,8 +414,14 @@ private fun PlaybackNavHost(
+@@ -404,8 +415,14 @@ private fun PlaybackNavHost(
              val heroBackdropUrl = detailArgs?.getString("heroBackdropUrl")?.takeIf { it.isNotBlank() }
              val playOnLoad = detailArgs?.getString("playOnLoad")?.toBooleanStrictOrNull() == true
              val manualSelection = detailArgs?.getString("manualSelection")?.toBooleanStrictOrNull() == true
@@ -429,7 +430,7 @@ index 318cea2..d9e6857 100644
                  returnFocusSeason = returnFocusSeason,
                  returnFocusEpisode = returnFocusEpisode,
                  heroRestoreToken = heroRestoreToken,
-@@ -631,7 +648,12 @@ private fun PlaybackNavHost(
+@@ -632,7 +649,12 @@ private fun PlaybackNavHost(
              val startFromBeginning = streamArgs
                  ?.getString("startFromBeginning")
                  ?.toBooleanStrictOrNull() == true
@@ -442,7 +443,7 @@ index 318cea2..d9e6857 100644
                  startFromBeginning = startFromBeginning,
                  restoreSourceSelection = restoreSourceSelection,
                  onSourceSelectionRestoreHandled = {
-@@ -1342,6 +1364,7 @@ private fun PlaybackNavHost(
+@@ -1357,6 +1379,7 @@ private fun PlaybackNavHost(
          rootComposable(Screen.Search.route) { backStackEntry ->
              val searchViewModel: com.nuvio.tv.ui.screens.search.SearchViewModel =
                  androidx.hilt.navigation.compose.hiltViewModel(backStackEntry)
@@ -450,7 +451,7 @@ index 318cea2..d9e6857 100644
              SearchScreen(
                  viewModel = searchViewModel,
                  onAskScout = { question -> navController.navigate(Screen.ScoutAskQuestion.createRoute(question)) },
-@@ -1361,7 +1384,11 @@ private fun PlaybackNavHost(
+@@ -1376,7 +1399,11 @@ private fun PlaybackNavHost(
                          Screen.CatalogSeeAll.createRoute(catalogId, addonId, type, fromSearch = true)
                      )
                  },
@@ -464,10 +465,10 @@ index 318cea2..d9e6857 100644
          }
  
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomePresentation.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomePresentation.kt
-index eb0fae2..bf98896 100644
+index 1539e1a..10974e8 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomePresentation.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomePresentation.kt
-@@ -403,7 +403,8 @@ private fun resolveVisibleHomeRows(input: ModernHomePresentationInput): List<Hom
+@@ -424,7 +424,8 @@ private fun resolveVisibleHomeRows(input: ModernHomePresentationInput): List<Hom
                      latest.takeIf { it.items.isNotEmpty() }?.let(HomeRow::Catalog)
                  }
                  is HomeRow.CollectionRow -> {
