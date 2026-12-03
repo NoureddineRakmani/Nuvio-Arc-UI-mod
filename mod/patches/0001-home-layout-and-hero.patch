@@ -760,7 +760,7 @@ index 99ddb42..5639bb2 100644
      }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModHeroFlight.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModHeroFlight.kt
 new file mode 100644
-index 0000000..00462e8
+index 0000000..cbef5e1
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModHeroFlight.kt
 @@ -0,0 +1,1193 @@
@@ -843,7 +843,7 @@ index 0000000..00462e8
 +    /** How long after the press the page's top block may take before the move is called off. */
 +    private const val WAIT_MS = 1200L
 +    /** How long the move lasts. */
-+    private const val FLIGHT_MS = 300 // Nuvio Mod: was 500, then 400 (2026-12-03: her faster try). A title page is there 0.32-0.43 s after the press (logs): shorter would land first
++    private const val FLIGHT_MS = 225 // Nuvio Mod: was 500, 400, 300 (2026-12-04: her faster ask). A title page is there 0.32-0.43 s after the press (logs): shorter would land first
 +    /** Home's texts and rows are gone by this point of the move (they leave with the logo, from the press). */
 +    private const val HOME_GONE_AT = 0.5f
 +    /** Home's lines under the title (genre, age rating...) are gone by this point, before the description glides over them. */
@@ -851,8 +851,8 @@ index 0000000..00462e8
 +    /** The page's buttons and lines appear from this point, once the description has nearly reached its place. */
 +    private const val PAGE_LINES_FROM = 0.8f
 +    /** Each of the page's lines rises into place over this, one after the other ([LATE_STAGGER_MS] apart). */
-+    private const val LATE_MS = 285 // Nuvio Mod: was 380 (faster try)
-+    private const val LATE_STAGGER_MS = 45 // Nuvio Mod: was 60
++    private const val LATE_MS = 215 // Nuvio Mod: was 380, 285
++    private const val LATE_STAGGER_MS = 34 // Nuvio Mod: was 60, 45
 +    private const val LATE_LINES = 5
 +    private const val LATE_TOTAL_MS = LATE_MS + LATE_STAGGER_MS * (LATE_LINES - 1)
 +    private val lateIn = Animatable(0f)
@@ -860,11 +860,11 @@ index 0000000..00462e8
 +    private val glideTime = Animatable(0f)
 +    /** Ratings and genres opening out (time, 0..1 linear): from the moment the page's copies can be seen, over [REVEAL_MS]. */
 +    private val revealT = Animatable(0f)
-+    private const val REVEAL_MS = 340 // Nuvio Mod: was 450 (faster try)
++    private const val REVEAL_MS = 255 // Nuvio Mod: was 450, 340
 +    /** Once the page is there, Home's texts hand over to the page's (cross-fade) over this. */
-+    private const val HANDOFF_MS = 195 // Nuvio Mod: was 260 (faster try)
++    private const val HANDOFF_MS = 145 // Nuvio Mod: was 260, 195
 +    /** How long a shift of the page's layout takes to be glided out. */
-+    private const val DRIFT_MS = 195 // Nuvio Mod: was 260 (faster try)
++    private const val DRIFT_MS = 145 // Nuvio Mod: was 260, 195
 +    /** Home is kept on screen (under the page) for the whole move. */
 +    private const val HOME_HOLD_MS = (WAIT_MS + HANDOFF_MS + DRIFT_MS + 150).toInt()
 +
