@@ -126,10 +126,10 @@ index e5366e1..b0047ca 100644
      ) {
          Box(
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/HeroArtwork.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/HeroArtwork.kt
-index 5ecf3c4..4c550a0 100644
+index 5ecf3c4..763afc4 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/home/HeroArtwork.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/HeroArtwork.kt
-@@ -48,14 +48,138 @@ internal class ShownHeroMemory<T : Any> {
+@@ -48,14 +48,147 @@ internal class ShownHeroMemory<T : Any> {
          entry = Entry(url, width, height, SoftReference(image))
      }
  
@@ -158,6 +158,15 @@ index 5ecf3c4..4c550a0 100644
 +    val owner = scene.artwork.ownerKey ?: return
 +    if (scene.logoPending || scene.preparedImage == null) return
 +    modShownHeroLogo = ModShownHeroLogo(owner, scene.preview?.logo, scene.preparedLogo)
++}
++
++/**
++ * Nuvio Mod: the logo kept from the screen for [owner] and [url] (same title, same picture), or null. Home re-prepares
++ * the title on its return and its logo may still be loading then: the title went blank for ~0.17 s (log).
++ */
++internal fun modKeptHeroLogo(owner: String?, url: String?): coil3.Image? {
++    val kept = modShownHeroLogo ?: return null
++    return kept.logo?.takeIf { owner != null && kept.owner == owner && url != null && kept.url == url }
 +}
 +
 +/** Nuvio Mod: the empty first scene, with the kept logo when it is this title's and the same logo. */
@@ -751,10 +760,10 @@ index 99ddb42..5639bb2 100644
      }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModHeroFlight.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModHeroFlight.kt
 new file mode 100644
-index 0000000..be2a859
+index 0000000..00462e8
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModHeroFlight.kt
-@@ -0,0 +1,1102 @@
+@@ -0,0 +1,1193 @@
 +package com.nuvio.tv.ui.screens.home
 +
 +import androidx.compose.animation.core.Animatable
@@ -834,7 +843,7 @@ index 0000000..be2a859
 +    /** How long after the press the page's top block may take before the move is called off. */
 +    private const val WAIT_MS = 1200L
 +    /** How long the move lasts. */
-+    private const val FLIGHT_MS = 400 // Nuvio Mod: was 500. A title page is there 0.32-0.43 s after the press (logs): shorter would land first
++    private const val FLIGHT_MS = 300 // Nuvio Mod: was 500, then 400 (2026-12-03: her faster try). A title page is there 0.32-0.43 s after the press (logs): shorter would land first
 +    /** Home's texts and rows are gone by this point of the move (they leave with the logo, from the press). */
 +    private const val HOME_GONE_AT = 0.5f
 +    /** Home's lines under the title (genre, age rating...) are gone by this point, before the description glides over them. */
@@ -842,8 +851,8 @@ index 0000000..be2a859
 +    /** The page's buttons and lines appear from this point, once the description has nearly reached its place. */
 +    private const val PAGE_LINES_FROM = 0.8f
 +    /** Each of the page's lines rises into place over this, one after the other ([LATE_STAGGER_MS] apart). */
-+    private const val LATE_MS = 380
-+    private const val LATE_STAGGER_MS = 60
++    private const val LATE_MS = 285 // Nuvio Mod: was 380 (faster try)
++    private const val LATE_STAGGER_MS = 45 // Nuvio Mod: was 60
 +    private const val LATE_LINES = 5
 +    private const val LATE_TOTAL_MS = LATE_MS + LATE_STAGGER_MS * (LATE_LINES - 1)
 +    private val lateIn = Animatable(0f)
@@ -851,18 +860,22 @@ index 0000000..be2a859
 +    private val glideTime = Animatable(0f)
 +    /** Ratings and genres opening out (time, 0..1 linear): from the moment the page's copies can be seen, over [REVEAL_MS]. */
 +    private val revealT = Animatable(0f)
-+    private const val REVEAL_MS = 450
++    private const val REVEAL_MS = 340 // Nuvio Mod: was 450 (faster try)
 +    /** Once the page is there, Home's texts hand over to the page's (cross-fade) over this. */
-+    private const val HANDOFF_MS = 260
++    private const val HANDOFF_MS = 195 // Nuvio Mod: was 260 (faster try)
 +    /** How long a shift of the page's layout takes to be glided out. */
-+    private const val DRIFT_MS = 260
++    private const val DRIFT_MS = 195 // Nuvio Mod: was 260 (faster try)
 +    /** Home is kept on screen (under the page) for the whole move. */
 +    private const val HOME_HOLD_MS = (WAIT_MS + HANDOFF_MS + DRIFT_MS + 150).toInt()
 +
-+    private enum class Phase { Idle, Flying }
++    private enum class Phase { Idle, Flying, Returning }
 +    private var phase by mutableStateOf(Phase.Idle)
 +    /** A move is on screen, either way. */
 +    private val moving: Boolean get() = phase != Phase.Idle
++    /** Nuvio Mod: an opening runs (the page's own parts only change then; on the way back the page shows as it is). */
++    private val opening: Boolean get() = phase == Phase.Flying
++    /** Nuvio Mod: a glide (either way) is on screen: Home is drawn under the page (ModHomeLayer). */
++    val glideRunning: Boolean get() = phase != Phase.Idle
 +    /** The page's logo is laid out and has taken over from Home's. */
 +    private var pageReady by mutableStateOf(false)
 +    private val progress = Animatable(0f)
@@ -939,6 +952,9 @@ index 0000000..be2a859
 +        var homeHeight = 0f
 +        /** Home's whole genre list, as the page writes it (the genre piece only). */
 +        var homeFullText: String? = null
++        /** Nuvio Mod: Home's copy at the end of the last move, for the way back. */
++        var backFrom: Offset? = null
++        var backHomeWidth = 0f
 +    }
 +    private val pieces = Piece.entries.associateWith { PieceState() }
 +    /** Home's description when the card was pressed (to know the page's description size before it opens). */
@@ -1001,6 +1017,7 @@ index 0000000..be2a859
 +            val pos = c.positionInRoot()
 +            if (homeLogoImage !== image && !homeLogoEmpty.containsKey(image)) scope.launch { emptyBottomOf(image)?.let { homeLogoEmpty[image] = it } } // Nuvio Mod: ready before OK
 +            homeLogoImage = image // Nuvio Mod: measured at the press (see [arm])
++            if (phase == Phase.Returning && !homeBack) homeBack = true // Nuvio Mod: Home is laid out again: the way back can start
 +            homeNode = pos
 +            homeLogo = fitStart(c.size.toSize(), image.width.toFloat(), image.height.toFloat())?.translate(pos)
 +        }.graphicsLayer {
@@ -1023,6 +1040,11 @@ index 0000000..be2a859
 +    /** On Home's rows: fade out as the move goes. */
 +    fun Modifier.modFlightHomeForeground(): Modifier = graphicsLayer {
 +        alpha = if (moving) homeAlpha() else 1f
++    }
++
++    /** Nuvio Mod: on Home's rows: they slide down off the screen as the move goes (and back up on the way back). */
++    fun Modifier.modFlightHomeRows(): Modifier = graphicsLayer {
++        if (moving) translationY = (1f - homeAlpha()) * size.height
 +    }
 +
 +    /** How far Home's texts under the logo have moved with it (its bottom-left corner). */
@@ -1389,7 +1411,82 @@ index 0000000..be2a859
 +        val kept = liveSlot
 +        if (ctx != null && kept != null) com.nuvio.tv.ui.screens.detail.ModHeroReserve.saveLogoSlot(ctx, kept)
 +        learnBottomLine()
++        // Nuvio Mod: Home's places, for the way back (Home comes back laid out the same).
++        backId = itemId
++        backFrom = from
++        backFromNode = fromNode
++        for (st in pieces.values) { st.backFrom = st.from; st.backHomeWidth = st.homeWidth }
 +        DetailEntryTrace.mark("mod_flight_end")
++    }
++
++    // ---- The way back (Nuvio Mod, her try 2026-12-03) -------------------------------------------
++
++    private var pageLogoCoords: LayoutCoordinates? = null
++    private var shownPageId: String? = null
++    private var backId: String? = null
++    private var backFrom: Rect? = null
++    private var backFromNode: Offset? = null
++    /** Home's logo is laid out again after Back (the page stays on screen ~0.2 s while Home is rebuilt). */
++    private var homeBack by mutableStateOf(false)
++
++    /**
++     * Back from the title page that flew in from Home, while that page is still on screen: the opening played
++     * backwards. Home's logo and texts start where the page's are and glide back to their places, Home's rows slide back
++     * up. Called just before the page is closed; false (nothing changes) when it can't start from the page as shown
++     * (another title, the opening still running, the page scrolled down).
++     */
++    private const val RETURN_WAIT_MS = 1500L
++    private const val RETURN_STEP_MS = 33f
++    /** Nuvio Mod: the way back is quicker than the opening (her ask: "it's a back animation, it can go faster"). */
++    private const val RETURN_MS = 90f // her ask: faster again (was 180, then 110)
++
++    fun armReturn(): Boolean {
++        if (phase != Phase.Idle) return false
++        val id = backId ?: return false
++        if (shownPageId != id) return false
++        val logo = pageLogoCoords?.takeIf { it.isAttached } ?: return false
++        val slot = Rect(logo.positionInRoot(), logo.size.toSize())
++        if (slot.top < 0f) return false
++        val homeFrom = backFrom ?: return false
++        job?.cancel()
++        val token = ++flightId
++        for (st in pieces.values) {
++            st.driftJob?.cancel()
++            st.driftJob = null
++            st.from = st.backFrom
++            st.homeWidth = st.backHomeWidth
++            st.aim = st.from?.let { pagePieceLayoutPos(st) ?: it }
++        }
++        from = homeFrom
++        fromNode = backFromNode
++        liveSlot = slot
++        slotComp = Offset.Zero
++        itemId = null
++        pageReady = false
++        homeBack = homeLogo != null // Nuvio Mod: Home kept alive (ModHomeLayer): already laid out, the way back starts now
++        phase = Phase.Returning
++        job = scope.launch {
++            try {
++                drift.snapTo(Offset.Zero)
++                for (st in pieces.values) st.drift.snapTo(Offset.Zero)
++                progress.snapTo(1f)
++                // Home's first frame is drawn where the page's things were; the way back starts from there.
++                if (withTimeoutOrNull(RETURN_WAIT_MS) { snapshotFlow { homeBack }.first { it } } == null) return@launch
++                // Nuvio Mod: frame by frame, at most [RETURN_STEP_MS] per frame: Home's first frames are slow (0.34 s in a
++                // log) and a timed glide was 70% done before the next frame showed.
++                var t = 0f
++                var last = withFrameNanos { it }
++                while (t < RETURN_MS) {
++                    val now = withFrameNanos { it }
++                    t += ((now - last) / 1_000_000f).coerceAtMost(RETURN_STEP_MS)
++                    last = now
++                    progress.snapTo(1f - FastOutSlowInEasing.transform((t / RETURN_MS).coerceAtMost(1f)))
++                }
++            } finally {
++                if (flightId == token) reset()
++            }
++        }
++        return true
 +    }
 +
 +    /** Home -> title page while a move runs: Home stays on screen under the page. */
@@ -1423,6 +1520,7 @@ index 0000000..be2a859
 +    /** In the title page's destination: calls the move off when this page isn't the title flying in. */
 +    @Composable
 +    fun Host(id: String?, closed: Boolean = false) {
++        androidx.compose.runtime.SideEffect { shownPageId = id } // Nuvio Mod: the page the way back would start from
 +        // Nuvio Mod: the page was closed (Back during the opening): end its glide in this same frame, not when the
 +        // page finally leaves the screen after the opening's animation.
 +        if (closed && id != null && id == itemId) androidx.compose.runtime.SideEffect { if (id == itemId) cancel() }
@@ -1480,6 +1578,7 @@ index 0000000..be2a859
 +    fun pageAlpha(): Float = when (phase) {
 +        Phase.Idle -> 1f
 +        Phase.Flying -> if (pageReady && handoff.value >= 1f) 1f else 0f
++        Phase.Returning -> 1f // Nuvio Mod: the page stays as it is until it is removed (0 showed a black frame)
 +    }
 +
 +    /** The page's background colour, drawn through [pageAlpha]. */
@@ -1491,13 +1590,14 @@ index 0000000..be2a859
 +    /** On the box that holds the page's logo: takes over from Home's logo mid-move and lands in place. */
 +    fun Modifier.modFlightPageLogo(): Modifier = onGloballyPositioned { c ->
 +        pageLogoTop = c.positionInRoot().y
++        pageLogoCoords = c // Nuvio Mod: where the way back starts
 +        if (phase == Phase.Flying) {
 +            moveSlot(Rect(c.positionInRoot(), c.size.toSize()))
 +            if (!pageReady) DetailEntryTrace.mark("mod_flight_first_layout")
 +            pageReady = true
 +        }
 +    }.graphicsLayer {
-+        if (!moving) return@graphicsLayer
++        if (!opening) return@graphicsLayer
 +        if (!pageReady) { alpha = 0f; return@graphicsLayer }
 +        val src = from ?: return@graphicsLayer
 +        val slot = liveSlot ?: return@graphicsLayer
@@ -1523,7 +1623,7 @@ index 0000000..be2a859
 +
 +    /** On the block under the page's logo: moves with the logo's bottom-left corner while Home's texts hand over. */
 +    fun Modifier.modFlightPageBlock(): Modifier = onGloballyPositioned { pageBlockOuter = it }.graphicsLayer {
-+        if (!moving) return@graphicsLayer
++        if (!opening) return@graphicsLayer
 +        alpha = if (pageReady) handoff.value else 0f
 +        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha // Nuvio Mod: no layer cut to the block's frame (the pieces glide in from outside it)
 +        val shift = pageBlockShift() ?: return@graphicsLayer
@@ -1533,7 +1633,7 @@ index 0000000..be2a859
 +
 +    /** On the page's buttons and lines (not the gliding pieces): they appear as the description lands, not under it. */
 +    fun Modifier.modFlightPageLate(order: Int = 0, fromAbove: Boolean = false): Modifier = graphicsLayer {
-+        if (!moving) return@graphicsLayer
++        if (!opening) return@graphicsLayer
 +        val t = lateT(order)
 +        alpha = t
 +        translationY = (1f - t) * LATE_RISE.toPx() * (if (fromAbove) -1f else 1f) // Nuvio Mod: [fromAbove] comes down instead
@@ -1541,7 +1641,7 @@ index 0000000..be2a859
 +
 +    /** With [modFlightPageLate] of the same [order]: the line also opens from left to right as it moves in (diagonal entrance). */
 +    fun Modifier.modFlightPageWipe(order: Int): Modifier = drawWithContent {
-+        if (!moving) { drawContent(); return@drawWithContent }
++        if (!opening) { drawContent(); return@drawWithContent }
 +        clipRect(right = size.width * lateT(order)) { this@drawWithContent.drawContent() }
 +    }
 +
@@ -1557,7 +1657,7 @@ index 0000000..be2a859
 +     */
 +    fun Modifier.modFlightPageReveal(piece: Piece, order: Int, duringGlide: Boolean = false, fromMiddle: Boolean = false, ms: Int = REVEAL_MS): Modifier = drawWithContent {
 +        val st = pieces.getValue(piece)
-+        if (!moving || st.from == null || st.homeWidth <= 0f) { drawContent(); return@drawWithContent }
++        if (!opening || st.from == null || st.homeWidth <= 0f) { drawContent(); return@drawWithContent }
 +        val iconShrink = if (piece == Piece.RATINGS) ((RATINGS_HOME_ICON - (ratingsIconSize(RATINGS_HOME_ICON, RATINGS_PAGE_ICON) ?: RATINGS_HOME_ICON)).toPx() * 0.75f * 3f) else 0f // Nuvio Mod
 +        val start = (st.homeWidth * st.growX - iconShrink).coerceIn(0f, size.width)
 +        // [duringGlide]: opens while it glides, from when the page shows, over [ms] (at most [REVEAL_MS]); otherwise after, in its turn.
@@ -1607,7 +1707,7 @@ index 0000000..be2a859
 +            st.pageInsetY = contentInsetY.toPx()
 +            // Nuvio Mod: Home's ratings are centred in a taller box than the page's: their numbers were 3 dp apart (seen doubled).
 +            if (piece == Piece.RATINGS && st.homeHeight > 0f) st.pageInsetY = ((st.pageCoords?.size?.height ?: 0).toFloat() - st.homeHeight) / 2f
-+            if (!moving || !pageReady) return@graphicsLayer
++            if (!opening || !pageReady) return@graphicsLayer
 +            if (st.from == null) return@graphicsLayer // Home didn't show it: it comes in with the block
 +            val live = pagePieceLayoutPos(st) ?: return@graphicsLayer
 +            val pos = piecePos(st) ?: return@graphicsLayer
@@ -2046,7 +2146,7 @@ index 0000000..988e317
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt
-index 6a3b5cf..c2fd94f 100644
+index 6a3b5cf..52ea128 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt
 @@ -318,6 +318,7 @@ fun ModernHomeContent(
@@ -2229,12 +2329,12 @@ index 6a3b5cf..c2fd94f 100644
                  isVerticalRowsScrollingState = isVerticalRowsScrollingState,
                  verticalMoveInFlight = verticalMoveInFlight,
 -                modifier = Modifier.sidebarPageContent()
-+                modifier = with(ModHeroFlight) { Modifier.sidebarPageContent().modFlightHomeForeground() } // Nuvio Mod: fades as a title page opens
++                modifier = with(ModHeroFlight) { Modifier.sidebarPageContent().modFlightHomeRows() } // Nuvio Mod: slides down as a title page opens
                      .menuOpenRowEdge(rowHorizontalPadding)
                      .align(Alignment.BottomStart)
                      .onFocusChanged { contentHasFocus.value = it.hasFocus }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeHero.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeHero.kt
-index 8573c0c..edee409 100644
+index 8573c0c..778c6d7 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeHero.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeHero.kt
 @@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
@@ -2279,7 +2379,7 @@ index 8573c0c..edee409 100644
      val cinematic = com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current?.visualStyle ==
          com.nuvio.tv.domain.model.VisualStyle.CINEMATIC_GLASS
      val liveTrailerGlass = cinematic && com.nuvio.tv.ui.v2.quality.LocalGlassTokens.current.liveBlur &&
-@@ -215,11 +229,56 @@ internal fun ModernHeroMediaLayer(
+@@ -215,18 +229,76 @@ internal fun ModernHeroMediaLayer(
          glassFrame.longValue
          drawContent()
      } else modifier) {
@@ -2292,6 +2392,9 @@ index 8573c0c..edee409 100644
 +      // frame the trailer stops (shouldPlay) or Home is left (modHomeActive), so never black.
 +      val modTrailerCovers = remember { mutableStateOf(false) }
 +      val modCover = remember { mutableStateOf<Pair<String?, Any?>?>(null) } // title and picture the trailer covered
++      val modHeld = remember { arrayOfNulls<String>(3) } // the trailer on screen: url, audio url, playback key
++      val modReveal = remember { mutableStateOf(false) } // the next title's picture is in place under the held trailer
++      val modFade = remember { androidx.compose.animation.core.Animatable(1f) } // the held trailer's alpha
 +      val modOwnerNow = androidx.compose.runtime.rememberUpdatedState(artwork.ownerKey)
 +      val modImageNow = androidx.compose.runtime.rememberUpdatedState(modHeroImage)
 +      LaunchedEffect(shouldPlay, trailerRendered, featheredTrailer) {
@@ -2302,12 +2405,13 @@ index 8573c0c..edee409 100644
 +              modTrailerCovers.value = true
 +          }
 +      }
-+      // Nuvio Mod: moving to another title while the trailer covered the picture: the previous title's picture is not
-+      // shown again (it flashed before the next one's); black, then the next picture fades in, as in Arc. Home learns
-+      // the new title a frame after the trailer stops, so the picture waits 2 frames: same title (Back on Home, end of
-+      // the trailer) shows it again, another title keeps it hidden until its own picture arrives.
++      // Nuvio Mod: moving to another title while the trailer covered the picture: neither the previous title's picture
++      // (it flashed) nor black (her rule). The trailer stays on its frame, paused and silent, until the next title's
++      // picture is in place under it, then fades out over it: trailer -> next picture. Home learns the new title ~90 ms
++      // after the press (log), so the trailer is held from the press: same title after 2 frames (Back on Home, end of
++      // the trailer) drops it and shows the picture at once, as before.
 +      LaunchedEffect(shouldPlay) {
-+          if (shouldPlay) return@LaunchedEffect
++          if (shouldPlay) { modReveal.value = false; modFade.snapTo(1f); return@LaunchedEffect }
 +          val cover = modCover.value ?: return@LaunchedEffect
 +          repeat(2) { androidx.compose.runtime.withFrameNanos { } }
 +          val requested = ModHeroRequested.owner?.invoke()
@@ -2315,7 +2419,12 @@ index 8573c0c..edee409 100644
 +          kotlinx.coroutines.withTimeoutOrNull(MOD_SWITCH_PICTURE_WAIT_MS) {
 +              androidx.compose.runtime.snapshotFlow { modImageNow.value }.first { it != null && it !== cover.second }
 +          }
++          modReveal.value = true
++          repeat(2) { androidx.compose.runtime.withFrameNanos { } } // drawn under the still-opaque trailer first
++          modFade.animateTo(0f, androidx.compose.animation.core.tween(MOD_SWITCH_FADE_MS))
 +          modCover.value = null
++          modReveal.value = false
++          modFade.snapTo(1f)
 +      }
 +      // Nuvio Mod: only when the trailer stopped because another title was chosen: not Back on Home, its end, or
 +      // leaving Home (those keep the title, whose picture shows at once).
@@ -2323,32 +2432,49 @@ index 8573c0c..edee409 100644
 +      LaunchedEffect(shouldPlay) { if (shouldPlay) modTrailerEnded.value = false }
 +      val modOldPicture = modCover.value != null && !shouldPlay && modHomeActive() && !modTrailerEnded.value &&
 +          android.os.SystemClock.uptimeMillis() - ModHeroRequested.backStopAtMs > 1_000L
-+      // Known to be another title: the picture swap gets no picture, so it drops the old one (its dissolve kept it
-+      // under the new one) and the new one fades in over black.
-+      val modLeaving = modOldPicture && ModHeroRequested.owner?.invoke().let { it != null && it != modCover.value?.first }
++      // Known to be another title and its picture not here yet: the picture swap gets no picture, so it drops the old
++      // one at once (never seen again); the next one is put in place whole under the held trailer (modInstant).
++      val modOther = modOldPicture && ModHeroRequested.owner?.invoke().let { it != null && it != modCover.value?.first }
++      val modLeaving = modOther && (modHeroImage == null || modHeroImage === modCover.value?.second)
        BoxWithConstraints(Modifier.fillMaxSize()) {
          HeroBackdropImages(
 -            image = preparedImage,
 +            image = if (modLeaving) null else modHeroImage, // Nuvio Mod: modLeaving
++            modCut = modLeaving, // Nuvio Mod: the previous title's picture is dropped, not dissolved
++            modInstant = modOldPicture, // Nuvio Mod: under the held trailer: no dissolve from black
              modifier = Modifier.fillMaxSize().graphicsLayer {
 -                alpha = if (featheredTrailer) 1f else 1f - transitionProgressState.value
 +                // Nuvio Mod: the picture stays under the trailer until it covers it (was: faded out as the video faded
 +                // in). The video starts, stops (Back on Home, leaving Home) and ends over the picture, never over black.
-+                alpha = if ((modTrailerCovers.value && shouldPlay && modHomeActive()) || modOldPicture) 0f else 1f
++                alpha = if ((modTrailerCovers.value && shouldPlay && modHomeActive()) || (modOldPicture && !modReveal.value)) 0f else 1f
              }.then(if (liveTrailerGlass) Modifier else Modifier.v2GlassSource())
          )
-         if (shouldPlay) {
-@@ -265,18 +324,19 @@ internal fun ModernHeroMediaLayer(
+-        if (shouldPlay) {
+-            val trailerUrlVal = heroTrailerUrl()
+-            val playbackKeyVal = heroTrailerPlaybackKey()
+-            val audioUrlVal = heroTrailerAudioUrl()
+-            val mutedVal = muted()
++        if (shouldPlay || (modOldPicture && modHeld[0] != null)) { // Nuvio Mod: modOldPicture (held on a switch)
++            val trailerUrlVal = if (shouldPlay) heroTrailerUrl() else modHeld[0]
++            val playbackKeyVal = if (shouldPlay) heroTrailerPlaybackKey() else modHeld[2]
++            val audioUrlVal = if (shouldPlay) heroTrailerAudioUrl() else modHeld[1]
++            val mutedVal = if (shouldPlay) muted() else true // Nuvio Mod: held trailer is silent
++            if (shouldPlay) { modHeld[0] = trailerUrlVal; modHeld[1] = audioUrlVal; modHeld[2] = playbackKeyVal } // Nuvio Mod
+             // Feathered mode retains artwork behind the corner video.
+             // The enclosing layer supplies live trailer pixels only at Maximum.
+             // The fullscreen canvas runs behind the rows; use their actual viewport
+@@ -265,18 +337,20 @@ internal fun ModernHeroMediaLayer(
              key(playbackKeyVal ?: trailerUrlVal) {
                // TrailerPlayer wraps AndroidView in AnimatedVisibility; position
                // this outer Box so that wrapper cannot discard BoxScope alignment.
 -              Box(trailerModifier.graphicsLayer { alpha = transitionProgressState.value }) {
-+              Box(trailerModifier.graphicsLayer { alpha = if (modHomeActive()) transitionProgressState.value else 0f }) { // Nuvio Mod: modHomeActive
++              Box(trailerModifier.graphicsLayer { alpha = if (!modHomeActive()) 0f else if (!shouldPlay) modFade.value else transitionProgressState.value }) { // Nuvio Mod: modHomeActive, held trailer fades over the next picture
                  TrailerPlayer(
                      trailerUrl = trailerUrlVal,
                      trailerAudioUrl = audioUrlVal,
                      isPlaying = true,
 -                    onEnded = onTrailerEnded,
++                    isPaused = !shouldPlay, // Nuvio Mod: held on its frame during a switch
 +                    onEnded = { modTrailerEnded.value = true; onTrailerEnded() }, // Nuvio Mod: modTrailerEnded
                      onFirstFrameRendered = onFirstFrameRendered,
                      muted = mutedVal,
@@ -2360,12 +2486,15 @@ index 8573c0c..edee409 100644
                      modifier = Modifier.fillMaxSize()
                  )
                }
-@@ -286,6 +346,12 @@ internal fun ModernHeroMediaLayer(
+@@ -286,6 +360,15 @@ internal fun ModernHeroMediaLayer(
      }
  }
  
 +/** Nuvio Mod: longest the hero stays black waiting for the next title's picture after its trailer stopped. */
 +private const val MOD_SWITCH_PICTURE_WAIT_MS = 3_000L
++
++/** Nuvio Mod: the held trailer's fade over the next title's picture. */
++private const val MOD_SWITCH_FADE_MS = 300
 +
 +/** Nuvio Mod: after its first frame, when Home's trailer surely covers the picture (its fade-ins: 480 and 800 ms). */
 +private const val MOD_TRAILER_COVERS_AFTER_MS = 900L
@@ -2373,7 +2502,7 @@ index 8573c0c..edee409 100644
  private val FULL_SCREEN_HERO_SCRIM = listOf(0.0f to 1f, 0.22f to 0.90f, 0.46f to 0.80f, 0.76f to 0.42f, 1.0f to 0f)
  
  @Composable
-@@ -301,11 +367,13 @@ internal fun ModernHeroGradientLayer(
+@@ -301,11 +384,13 @@ internal fun ModernHeroGradientLayer(
      val pureDark = com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current?.visualStyle ==
          com.nuvio.tv.domain.model.VisualStyle.PURE_LIQUID_DARK
      val menuLayout = com.nuvio.tv.ui.v2.components.LocalSidebarPageLayout.current.takeIf { !pureDark }
@@ -2388,7 +2517,7 @@ index 8573c0c..edee409 100644
              }
              .drawWithCache {
                  val fullScreen = isFullScreen()
-@@ -364,6 +432,8 @@ internal fun ModernHeroGradientLayer(
+@@ -364,6 +449,8 @@ internal fun ModernHeroGradientLayer(
                  )
  
                  onDrawBehind {
@@ -2397,7 +2526,7 @@ index 8573c0c..edee409 100644
                      if (pureDark) drawRect(Color(0xFF03080D).copy(alpha = 0.12f))
                      // 1. Horizontal fade (reversed in RTL)
                      val rectLeft = if (isRtl) size.width - horizontalFadeEndX else 0f
-@@ -373,8 +443,8 @@ internal fun ModernHeroGradientLayer(
+@@ -373,8 +460,8 @@ internal fun ModernHeroGradientLayer(
                          size = Size(horizontalFadeEndX, size.height)
                      )
                      
@@ -2408,7 +2537,7 @@ index 8573c0c..edee409 100644
                          brush = verticalGradient,
                          topLeft = Offset(0f, bottomStripStartY),
                          size = Size(size.width, size.height - bottomStripStartY)
-@@ -521,11 +591,12 @@ private fun HeroTitleContent(
+@@ -521,11 +608,12 @@ private fun HeroTitleContent(
      ) {
          com.nuvio.tv.ui.v2.atmosphere.AtmosphereGreeting(Modifier.graphicsLayer { alpha = metaAlpha })
          // Text remains readable on logo failure/timeout; both choices occupy the same slot.
@@ -2419,11 +2548,11 @@ index 8573c0c..edee409 100644
                  Image(
                      painter = preparedLogo.asPainter(context), contentDescription = preview.title,
 -                    modifier = Modifier.widthIn(max = 220.dp).fillMaxSize().graphicsLayer { alpha = metaAlpha },
-+                    modifier = with(ModHeroFlight) { Modifier.widthIn(max = 220.dp).aspectRatio((preparedLogo.width.toFloat() / preparedLogo.height.coerceAtLeast(1)).coerceAtLeast(0.1f), matchHeightConstraintsFirst = true).graphicsLayer { alpha = metaAlpha }.modFlightHomeLogo(preparedLogo) }, // Nuvio Mod: the logo glides to the title page
++                    modifier = with(ModHeroFlight) { Modifier.widthIn(max = 220.dp).aspectRatio((preparedLogo.width.toFloat() / preparedLogo.height.coerceAtLeast(1)).coerceAtLeast(0.1f), matchHeightConstraintsFirst = true).graphicsLayer { alpha = metaAlpha; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha }.modFlightHomeLogo(preparedLogo) }, // Nuvio Mod: the logo glides to the title page; its fade has no offscreen layer (cut to its box, the gliding logo vanished)
                      contentScale = ContentScale.Fit, alignment = Alignment.CenterStart
                  )
              } else if (!logoPending) {
-@@ -535,8 +606,6 @@ private fun HeroTitleContent(
+@@ -535,8 +623,6 @@ private fun HeroTitleContent(
                      modifier = Modifier.graphicsLayer { alpha = metaAlpha })
              }
          }
@@ -2432,7 +2561,7 @@ index 8573c0c..edee409 100644
          // Read with the configuration as a key, so a language change still shows the new words.
          val configuration = LocalConfiguration.current
          val secondaryMeta = remember(
-@@ -573,6 +642,9 @@ private fun HeroTitleContent(
+@@ -573,13 +659,18 @@ private fun HeroTitleContent(
          val showImdbInPrimaryWithHighlight = showImdbRatings && reserveImdbInPrimaryWithHighlight
          val showImdbInSecondary = showImdbRatings && reserveImdbInSecondary
  
@@ -2442,7 +2571,8 @@ index 8573c0c..edee409 100644
          Row(
              modifier = Modifier
                  .fillMaxWidth()
-@@ -580,6 +652,8 @@ private fun HeroTitleContent(
+-                .graphicsLayer { alpha = metaAlpha },
++                .graphicsLayer { alpha = metaAlpha; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha }, // Nuvio Mod: no offscreen layer (its gliding pieces were cut to it)
              verticalAlignment = Alignment.CenterVertically,
              horizontalArrangement = Arrangement.spacedBy(metaSpacing)
          ) {
@@ -2451,7 +2581,7 @@ index 8573c0c..edee409 100644
              val leadingMetaText = remember(preview.contentTypeText, preview.genres, context) {
                  buildList {
                      preview.contentTypeText?.takeIf { it.isNotBlank() }?.let(::add)
-@@ -588,7 +662,7 @@ private fun HeroTitleContent(
+@@ -588,7 +679,7 @@ private fun HeroTitleContent(
                      }
                  }.joinToString(separator = " • ")
              }
@@ -2460,7 +2590,7 @@ index 8573c0c..edee409 100644
  
              val runtimeText = preview.runtimeText
              val yearText = preview.yearText
-@@ -596,156 +670,194 @@ private fun HeroTitleContent(
+@@ -596,156 +687,194 @@ private fun HeroTitleContent(
                  !yearText.isNullOrBlank() ||
                  reserveImdbInPrimaryWithHighlight
  
@@ -2553,7 +2683,7 @@ index 8573c0c..edee409 100644
 +                maxLines = descriptionMaxLines,
 +                autoScrollEnabled = descriptionAutoScrollEnabled,
 +                paused = trailerPlaying,
-+                modifier = Modifier.weight(1f, fill = false).graphicsLayer { alpha = metaAlpha }
++                modifier = Modifier.weight(1f, fill = false).graphicsLayer { alpha = metaAlpha; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha } // Nuvio Mod: no offscreen layer (the gliding description was cut to it)
 +                    .then(with(ModHeroFlight) { Modifier.modFlightHomePiece(ModHeroFlight.Piece.DESCRIPTION, movesWithLogo = false, text = description)
 +                        .modFlightHomeDescShape(scaledDescriptionStyle.copy(textDirection = description.contentTextDirection())) }) // Nuvio Mod: glides to the page's description, which keeps its line breaks
 +            )
@@ -2564,7 +2694,7 @@ index 8573c0c..edee409 100644
 +            Row(
 +                modifier = Modifier
 +                    .fillMaxWidth()
-+                    .graphicsLayer { alpha = metaAlpha },
++                    .graphicsLayer { alpha = metaAlpha; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha }, // Nuvio Mod: no offscreen layer (its gliding pieces were cut to it)
 +                verticalAlignment = Alignment.CenterVertically,
 +                horizontalArrangement = Arrangement.spacedBy(metaSpacing)
 +            ) {
@@ -2773,7 +2903,7 @@ index 8573c0c..edee409 100644
                      )
                  }
              }
-@@ -754,22 +866,9 @@ private fun HeroTitleContent(
+@@ -754,22 +883,9 @@ private fun HeroTitleContent(
          }
  
          if (preview.logos.isNotEmpty()) {
@@ -2797,7 +2927,7 @@ index 8573c0c..edee409 100644
      }
  }
  
-@@ -844,7 +943,7 @@ private fun HeroImdbMeta(
+@@ -844,7 +960,7 @@ private fun HeroImdbMeta(
  }
  
  @Composable
@@ -2806,7 +2936,7 @@ index 8573c0c..edee409 100644
      leftText: String,
      rightText: String,
      textStyle: androidx.compose.ui.text.TextStyle,
-@@ -884,7 +983,7 @@ private fun HeroCombinedMetaBadge(
+@@ -884,7 +1000,7 @@ private fun HeroCombinedMetaBadge(
  }
  
  @Composable
@@ -2815,7 +2945,23 @@ index 8573c0c..edee409 100644
      text: String,
      textStyle: androidx.compose.ui.text.TextStyle,
      contentColor: Color
-@@ -933,7 +1032,7 @@ private fun HeroBackdropImages(image: coil3.Image?, modifier: Modifier) {
+@@ -922,18 +1038,22 @@ private fun HeroMetaDivider(
+ 
+ /** Explicit two-layer handoff: rapid input cannot accumulate Crossfade target layers. */
+ @Composable
+-private fun HeroBackdropImages(image: coil3.Image?, modifier: Modifier) {
++private fun HeroBackdropImages(image: coil3.Image?, modifier: Modifier, modCut: Boolean = false, modInstant: Boolean = false) { // Nuvio Mod: modCut, modInstant
+     val context = LocalContext.current
+     var current by remember { mutableStateOf(image) }
+     var outgoing by remember { mutableStateOf<coil3.Image?>(null) }
+     val alpha = remember { androidx.compose.animation.core.Animatable(1f) }
+     val grade = com.nuvio.tv.ui.v2.atmosphere.rememberAtmosphereGrade()
+     LaunchedEffect(image) {
++        // Nuvio Mod: another title was chosen while the hero is black: its dissolve kept the previous picture,
++        // which showed (dim) for one frame when the next one arrived (screen recording). Dropped at once instead.
++        if (image == null && modCut) { outgoing = null; current = null; alpha.snapTo(1f); return@LaunchedEffect }
++        if (image != null && modInstant) { outgoing = null; current = image; alpha.snapTo(1f); return@LaunchedEffect }
+         if (image !== current) {
              outgoing = current
              current = image
              alpha.snapTo(0f)
@@ -3047,7 +3193,7 @@ index b84b7be..5beb0ec 100644
          }
      }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/PreparedHeroScene.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/PreparedHeroScene.kt
-index dbfef17..8df5fa6 100644
+index dbfef17..246adda 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/home/PreparedHeroScene.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/PreparedHeroScene.kt
 @@ -27,6 +27,7 @@ internal fun rememberPreparedHeroScene(
@@ -3073,16 +3219,17 @@ index dbfef17..8df5fa6 100644
                      HeroSceneTrace.event("core-selected", owner, "enriching=${target.enrichmentActive}")
                      val logo = async {
                          target.preview?.logo?.takeIf(String::isNotBlank)?.let { url ->
-@@ -85,7 +84,7 @@ private fun PreparedHeroSceneJobs(
+@@ -85,7 +84,8 @@ private fun PreparedHeroSceneJobs(
                          }
                      val decoded = first.image
                      val displayedUrl = first.url
 -                    val logoImage = withTimeoutOrNull(250) { logo.await() }
-+                    val logoImage = if (logo.isCompleted) logo.await() else null // Nuvio Mod: no wait (was 250 ms); a late logo is filled in below
++                    val logoImage = (if (logo.isCompleted) logo.await() else null) // Nuvio Mod: no wait (was 250 ms); a late logo is filled in below
++                        ?: modKeptHeroLogo(owner, target.preview?.logo) // Nuvio Mod: or the one on screen for this title (no blank title on the way back)
                      logo.cancel()
                      coroutineContext.ensureActive()
                      val prepared = target.copy(
-@@ -124,6 +123,7 @@ private fun PreparedHeroSceneJobs(
+@@ -124,6 +124,7 @@ private fun PreparedHeroSceneJobs(
      val logoUrlState = remember { derivedStateOf { latestRequested.value.value.preview?.logo } }
      val logoUrl = logoUrlState.value
      val displayed = presentation.displayed
@@ -3090,7 +3237,7 @@ index dbfef17..8df5fa6 100644
      LaunchedEffect(identity, logoUrl, displayed?.preparedImage, displayed?.artwork?.ownerKey, displayed?.preparedLogo == null) {
          val ticket = presentation.ticket
          if (displayed == null || ticket.identity != identity || displayed.artwork.ownerKey != owner ||
-@@ -152,7 +152,7 @@ internal fun preparedHeroSceneState(
+@@ -152,7 +153,7 @@ internal fun preparedHeroSceneState(
      requested: () -> State<ModernHeroSceneState>
  ): State<ModernHeroSceneState> = derivedStateOf {
      val live = requested().value

@@ -2922,14 +2922,13 @@ index 0000000..1dc4225
 +}
 diff --git a/app/src/main/res/values-fr/mod_changelog_strings.xml b/app/src/main/res/values-fr/mod_changelog_strings.xml
 new file mode 100644
-index 0000000..31d9dcc
+index 0000000..d404f68
 --- /dev/null
 +++ b/app/src/main/res/values-fr/mod_changelog_strings.xml
-@@ -0,0 +1,10 @@
+@@ -0,0 +1,9 @@
 +<?xml version="1.0" encoding="utf-8"?>
-+<!-- Nuvio Mod: Paramètres > Avancé > Nouveautés (ModChangelog.kt) -->
++<!-- Nuvio Mod: Paramètres > À propos > Nouveautés (ModChangelog.kt) -->
 +<resources>
-+    <string name="mod_changelog_group">Version</string>
 +    <string name="mod_changelog_title">Nouveautés</string>
 +    <string name="mod_changelog_subtitle">Ce qui a changé dans la version installée sur cette TV</string>
 +    <string name="mod_changelog_loading">Chargement…</string>
@@ -2972,14 +2971,13 @@ index 0000000..0a968bf
 +</resources>
 diff --git a/app/src/main/res/values/mod_changelog_strings.xml b/app/src/main/res/values/mod_changelog_strings.xml
 new file mode 100644
-index 0000000..82f26f8
+index 0000000..dc6ee85
 --- /dev/null
 +++ b/app/src/main/res/values/mod_changelog_strings.xml
-@@ -0,0 +1,10 @@
+@@ -0,0 +1,9 @@
 +<?xml version="1.0" encoding="utf-8"?>
-+<!-- Nuvio Mod: Settings > Advanced > Changelog (ModChangelog.kt) -->
++<!-- Nuvio Mod: Settings > About > Changelog (ModChangelog.kt) -->
 +<resources>
-+    <string name="mod_changelog_group">Version</string>
 +    <string name="mod_changelog_title">Changelog</string>
 +    <string name="mod_changelog_subtitle">What\'s new in the version installed on this TV</string>
 +    <string name="mod_changelog_loading">Loading…</string>
