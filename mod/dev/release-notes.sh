@@ -17,10 +17,11 @@ prev_key=${PREV_KEY:-$(gh api "repos/${repo}/releases?per_page=1" --jq '.[0].bod
 prev_tag=${prev_key%@*}
 prev_sha=${prev_key#*@}
 
-# Arc's notes without its markers, and without its last sections ("# Download": Arc's own APKs, which must not be
-# installed from here; "# Licence and attribution"), with the "---" line just before them.
+# Arc's notes without its markers, and without its last sections ("# Download" or, in older releases, "# Install":
+# Arc's own APKs, which must not be installed from here; "# Licence and attribution"), with the "---" line just
+# before them.
 clean() {
-  sed -E 's/<!--[^>]*-->//g' | sed '/^Nuvio Arc is my experimental fork/d' | awk '/^# Download/ { exit } { print }' |
+  sed -E 's/<!--[^>]*-->//g' | sed '/^Nuvio Arc is my experimental fork/d' | awk '/^# (Download|Install|Licen[cs]e)/ { exit } { print }' |
     awk '{ l[NR] = $0 } END { n = NR; while (n > 0 && (l[n] ~ /^[[:space:]]*$/ || l[n] == "---")) n--; for (i = 1; i <= n; i++) print l[i] }'
 }
 
