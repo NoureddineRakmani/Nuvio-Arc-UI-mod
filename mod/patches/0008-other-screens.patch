@@ -11,6 +11,32 @@ index fe00a64..4c4bb4f 100644
      val trailerPlaybackMode: TrailerPlaybackMode = TrailerPlaybackMode.IN_APP
      val imdbRatingLogoEnabled: Boolean = true
  }
+diff --git a/app/src/full/java/com/nuvio/tv/updater/ApkInstaller.kt b/app/src/full/java/com/nuvio/tv/updater/ApkInstaller.kt
+index 68620e7..ce357eb 100644
+--- a/app/src/full/java/com/nuvio/tv/updater/ApkInstaller.kt
++++ b/app/src/full/java/com/nuvio/tv/updater/ApkInstaller.kt
+@@ -92,7 +92,7 @@ object ApkInstaller {
+             // Sessions default to internal-only, which the system rejects for an app the user moved to adopted
+             // storage. Auto keeps the update on the volume the app is already on.
+             setInstallLocation(PackageInfo.INSTALL_LOCATION_AUTO)
+-            if (background && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
++            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) { // Nuvio Mod: also when she presses Install (was background only); the system still asks if it must
+                 setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+             }
+         }
+diff --git a/app/src/full/java/com/nuvio/tv/updater/UpdateViewModel.kt b/app/src/full/java/com/nuvio/tv/updater/UpdateViewModel.kt
+index 6c0a36f..3fede9d 100644
+--- a/app/src/full/java/com/nuvio/tv/updater/UpdateViewModel.kt
++++ b/app/src/full/java/com/nuvio/tv/updater/UpdateViewModel.kt
+@@ -321,6 +321,8 @@ class UpdateViewModel @Inject constructor(
+                 if (useSystemInstaller) {
+                     runCatching { ApkInstaller.launchSystemInstaller(context, apkFile) }
+                 } else {
++                    // Nuvio Mod: the "updated" banner also after an install she started (was: idle installs only).
++                    _uiState.value.update?.let { updatePreferences.setAutoInstalledTag(it.tag, it.versionCode) }
+                     runCatching { ApkInstaller.install(context, apkFile, background = false) }
+                         .recoverCatching {
+                             Log.w(TAG, "Session install failed, falling back to the system installer", it)
 diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
 index 2b61668..e2db930 100644
 --- a/app/src/main/AndroidManifest.xml
