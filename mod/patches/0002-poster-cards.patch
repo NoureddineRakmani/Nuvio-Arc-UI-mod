@@ -20,10 +20,10 @@ index c941772..ed666fd 100644
              Box(
                  modifier = Modifier
 diff --git a/app/src/main/java/com/nuvio/tv/ui/components/ContinueWatchingSection.kt b/app/src/main/java/com/nuvio/tv/ui/components/ContinueWatchingSection.kt
-index 9f29618..f0720b1 100644
+index b9b0419..989715f 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/components/ContinueWatchingSection.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/components/ContinueWatchingSection.kt
-@@ -894,7 +894,7 @@ fun ContinueWatchingCard(
+@@ -898,7 +898,7 @@ fun ContinueWatchingCard(
                      }
                  }
                  // Drawn over everything in the artwork, as the focused artwork's own border was.
@@ -122,10 +122,10 @@ index 5a6aac1..8e2f774 100644
  @Stable
  class OwnFocusEdge(val shape: Shape, val focused: State<Boolean>)
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt
-index 834befe..5f7e3e0 100644
+index 0588197..f9e8036 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt
-@@ -454,6 +454,8 @@ internal val LocalRowFocusGlide = staticCompositionLocalOf<RowFocusGlide?> { nul
+@@ -457,6 +457,8 @@ internal val LocalRowFocusGlide = staticCompositionLocalOf<RowFocusGlide?> { nul
  /** A card's V2 focus ring: drawn by its row when it sits in one, otherwise by the card itself. */
  @Composable
  internal fun Modifier.rowFocusRing(focused: Boolean, shape: Shape): Modifier {
@@ -134,7 +134,7 @@ index 834befe..5f7e3e0 100644
      val glide = LocalRowFocusGlide.current
      if (glide == null || v2FocusDrawsOwnEdge()) return nuvioV2Focus(focused, shape, stationary = true)
      if (!focused) return this
-@@ -468,6 +470,7 @@ internal fun Modifier.rowFocusRing(focused: Boolean, shape: Shape): Modifier {
+@@ -471,6 +473,7 @@ internal fun Modifier.rowFocusRing(focused: Boolean, shape: Shape): Modifier {
   */
  @Composable
  internal fun Modifier.rowFocusRing(focused: State<Boolean>, shape: Shape): Modifier {
@@ -142,7 +142,7 @@ index 834befe..5f7e3e0 100644
      val glide = LocalRowFocusGlide.current
      if (glide == null || v2FocusDrawsOwnEdge()) return this
      val report = remember(glide) { RowRingReport(glide) }
-@@ -479,6 +482,7 @@ internal fun Modifier.rowFocusRing(focused: State<Boolean>, shape: Shape): Modif
+@@ -482,6 +485,7 @@ internal fun Modifier.rowFocusRing(focused: State<Boolean>, shape: Shape): Modif
  /** The V2 edge a card draws on itself: outside a row, or when the look is the clear glass edge. */
  @Composable
  internal fun rowOwnFocusEdge(focused: State<Boolean>, shape: Shape): OwnFocusEdge? {
@@ -150,7 +150,7 @@ index 834befe..5f7e3e0 100644
      if (LocalV2Appearance.current == null) return null
      if (LocalRowFocusGlide.current != null && !v2FocusDrawsOwnEdge()) return null
      return remember(shape, focused) { OwnFocusEdge(shape, focused) }
-@@ -523,6 +527,7 @@ internal fun FocusedCardWork(
+@@ -526,6 +530,7 @@ internal fun FocusedCardWork(
  /** The row's focus ring, over all of its cards. */
  @Composable
  private fun RowFocusRing(glide: RowFocusGlide, startPaddingPx: Int) {
@@ -158,7 +158,7 @@ index 834befe..5f7e3e0 100644
      if (!glide.showing || v2FocusDrawsOwnEdge()) return
      val shape = glide.ringShape ?: return
      Box(
-@@ -1390,7 +1395,8 @@ internal fun ModernRowSection(
+@@ -1397,7 +1402,8 @@ internal fun ModernRowSection(
                      }
                      .focusGroup(),
                  contentPadding = PaddingValues(start = rowStartPadding, end = ROW_END_PADDING),
@@ -168,7 +168,7 @@ index 834befe..5f7e3e0 100644
              ) {
                  itemsIndexed(
                      items = row.items.list,
-@@ -1459,9 +1465,12 @@ internal fun ModernRowSection(
+@@ -1471,9 +1477,12 @@ internal fun ModernRowSection(
                      when (val payload = item.payload) {
                          is ModernPayload.ContinueWatching -> {
                              val comingUp = row.key == MODERN_COMING_UP_ROW_KEY
@@ -183,7 +183,7 @@ index 834befe..5f7e3e0 100644
                                      Unit
                                  }
                              }
-@@ -1942,6 +1951,8 @@ private fun ModernCarouselCard(
+@@ -1964,6 +1973,8 @@ private fun ModernCarouselCard(
                              onLongPress()
                              return@onPreviewKeyEvent true
                          }

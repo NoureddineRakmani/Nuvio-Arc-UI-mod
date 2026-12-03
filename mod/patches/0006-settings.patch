@@ -1,17 +1,19 @@
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/AboutScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/AboutScreen.kt
-index cc89b65..9777b35 100644
+index cc89b65..9e961d4 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/AboutScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/AboutScreen.kt
-@@ -147,7 +147,7 @@ fun AboutSettingsContent(
+@@ -146,8 +146,9 @@ fun AboutSettingsContent(
+                             if (AppFeaturePolicy.inAppUpdatesEnabled) {
                                  UpdateChannelSettings(initialFocusRequester, modifier = firstRowModifier)
                              }
++                            ModChangelogRow() // Nuvio Mod: changelog of the installed version
  
 -                            SettingsActionRow(
 +                            if (false) SettingsActionRow( // Nuvio Mod: section not needed
                                  title = stringResource(R.string.about_privacy_policy),
                                  subtitle = stringResource(R.string.about_privacy_policy_subtitle),
                                  trailingIcon = Icons.Default.OpenInNew,
-@@ -185,7 +185,7 @@ fun AboutSettingsContent(
+@@ -185,7 +186,7 @@ fun AboutSettingsContent(
                                  )
                              }
  
@@ -167,7 +169,7 @@ index f40a18a..4eccd85 100644
                  modifier = Modifier
                      .height(36.dp)
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebridSettingsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebridSettingsScreen.kt
-index f33e482..16ddff2 100644
+index c2508e8..6f9d5cb 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebridSettingsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebridSettingsScreen.kt
 @@ -2,6 +2,7 @@
@@ -178,7 +180,7 @@ index f33e482..16ddff2 100644
  import com.nuvio.tv.ui.theme.NuvioTheme
  
  import android.content.Context
-@@ -1624,9 +1625,9 @@ private fun DebridApiKeyDialog(
+@@ -1644,9 +1645,9 @@ private fun DebridApiKeyDialog(
      ) {
          Card(
              onClick = { inputFocusRequester.requestFocus() },
@@ -190,7 +192,7 @@ index f33e482..16ddff2 100644
              colors = CardDefaults.colors(
                  containerColor = Color.Black.copy(alpha = 0.85f),
                  focusedContainerColor = Color.Black.copy(alpha = 0.85f)
-@@ -1637,7 +1638,7 @@ private fun DebridApiKeyDialog(
+@@ -1657,7 +1658,7 @@ private fun DebridApiKeyDialog(
                      shape = RoundedCornerShape(10.dp)
                  ),
                  focusedBorder = Border(
@@ -357,7 +359,7 @@ index 9ac5543..8712e31 100644
              containerColor = if (zen) androidx.compose.ui.graphics.Color.Transparent
              else NuvioTheme.colors.Background,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/DiagnosticsCard.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/DiagnosticsCard.kt
-index 80d5eae..48b21a6 100644
+index b2ee082..ce22498 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/DiagnosticsCard.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/DiagnosticsCard.kt
 @@ -2,6 +2,7 @@
@@ -368,7 +370,7 @@ index 80d5eae..48b21a6 100644
  import com.nuvio.tv.ui.theme.NuvioPrimitives
  import com.nuvio.tv.ui.theme.NuvioTheme
  import com.nuvio.tv.ui.util.keepLtr
-@@ -322,14 +323,14 @@ private fun DiagnosticsSectionCard(
+@@ -322,14 +323,14 @@ internal fun DiagnosticsSectionCard(
  ) {
      Card(
          onClick = { /* read-only */ },
@@ -505,10 +507,10 @@ index e82790c..02052de 100644
          Text(
              text = stringResource(R.string.layout_reset_default),
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/LayoutHomeSettings.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/LayoutHomeSettings.kt
-index ea4ca61..1462ad6 100644
+index 6600dd0..7bd5248 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/LayoutHomeSettings.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/LayoutHomeSettings.kt
-@@ -234,7 +234,7 @@ internal fun LayoutSidebarSection(
+@@ -242,7 +242,7 @@ internal fun LayoutSidebarSection(
              onToggle = { onEvent(LayoutSettingsEvent.SetSidebarCollapsed(!uiState.sidebarCollapsedByDefault)) }
          )
      }
@@ -531,7 +533,7 @@ index e6f9a66..84f82be 100644
      }
  
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/LicensesAttributionsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/LicensesAttributionsScreen.kt
-index 44e82f1..be0d8f3 100644
+index 89af49b..58a48aa 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/LicensesAttributionsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/LicensesAttributionsScreen.kt
 @@ -2,6 +2,7 @@
@@ -542,7 +544,7 @@ index 44e82f1..be0d8f3 100644
  import com.nuvio.tv.ui.theme.NuvioTheme
  
  import android.content.Intent
-@@ -270,16 +271,16 @@ private fun AttributionDetailRow(
+@@ -278,16 +279,16 @@ private fun AttributionDetailRow(
          onClick = {
              context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.url)))
          },
@@ -563,7 +565,7 @@ index 44e82f1..be0d8f3 100644
              )
          ),
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/MDBListSettingsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/MDBListSettingsScreen.kt
-index 15cf9a4..7ad87e9 100644
+index 4a3a0e9..e646ef9 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/MDBListSettingsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/MDBListSettingsScreen.kt
 @@ -2,6 +2,7 @@
@@ -574,7 +576,7 @@ index 15cf9a4..7ad87e9 100644
  import com.nuvio.tv.ui.theme.NuvioTheme
  
  import android.view.KeyEvent
-@@ -310,9 +311,9 @@ private fun MDBListApiKeyDialog(
+@@ -407,9 +408,9 @@ private fun MDBListApiKeyDialog(
      ) {
          Card(
              onClick = { inputFocusRequester.requestFocus() },
@@ -586,7 +588,7 @@ index 15cf9a4..7ad87e9 100644
              colors = CardDefaults.colors(
                  containerColor = settingsItemColor(Color.Black.copy(alpha = 0.85f)),
                  focusedContainerColor = settingsItemColor(Color.Black.copy(alpha = 0.85f))
-@@ -323,7 +324,7 @@ private fun MDBListApiKeyDialog(
+@@ -420,7 +421,7 @@ private fun MDBListApiKeyDialog(
                      shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
                  ),
                  focusedBorder = Border(
@@ -595,7 +597,7 @@ index 15cf9a4..7ad87e9 100644
                      shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
                  )
              ),
-@@ -370,7 +371,7 @@ private fun MDBListApiKeyDialog(
+@@ -467,7 +468,7 @@ private fun MDBListApiKeyDialog(
              modifier = Modifier.fillMaxWidth(),
              horizontalArrangement = Arrangement.End
          ) {
@@ -604,7 +606,7 @@ index 15cf9a4..7ad87e9 100644
                  onClick = onDismiss,
                  colors = ButtonDefaults.colors(
                      containerColor = settingsItemColor(Color.Black.copy(alpha = 0.85f)),
-@@ -380,7 +381,7 @@ private fun MDBListApiKeyDialog(
+@@ -477,7 +478,7 @@ private fun MDBListApiKeyDialog(
                  Text(stringResource(R.string.action_cancel))
              }
              Spacer(modifier = Modifier.width(NuvioTheme.spacing.sm))
@@ -613,7 +615,7 @@ index 15cf9a4..7ad87e9 100644
                  onClick = onClear,
                  colors = ButtonDefaults.colors(
                      containerColor = settingsItemColor(Color.Black.copy(alpha = 0.85f)),
-@@ -390,7 +391,7 @@ private fun MDBListApiKeyDialog(
+@@ -487,7 +488,7 @@ private fun MDBListApiKeyDialog(
                  Text(stringResource(R.string.action_clear))
              }
              Spacer(modifier = Modifier.width(NuvioTheme.spacing.sm))
@@ -622,6 +624,173 @@ index 15cf9a4..7ad87e9 100644
                  onClick = { if (!validating) viewModel.validateAndSaveApiKey(value, onSaved) },
                  colors = ButtonDefaults.colors(
                      containerColor = settingsItemColor(Color.Black.copy(alpha = 0.85f)),
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/ModChangelog.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/ModChangelog.kt
+new file mode 100644
+index 0000000..bed70e5
+--- /dev/null
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/ModChangelog.kt
+@@ -0,0 +1,161 @@
++package com.nuvio.tv.ui.screens.settings
++
++import android.widget.Toast
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.stringResource
++import com.nuvio.tv.R
++import androidx.hilt.navigation.compose.hiltViewModel
++import androidx.lifecycle.ViewModel
++import androidx.lifecycle.compose.collectAsStateWithLifecycle
++import androidx.lifecycle.viewModelScope
++import com.nuvio.tv.BuildConfig
++import com.nuvio.tv.data.remote.api.GitHubReleaseApi
++import com.nuvio.tv.data.remote.dto.GitHubReleaseDto
++import com.nuvio.tv.updater.model.AppUpdate
++import com.nuvio.tv.updater.ui.UpdateReleaseNotesDialog
++import dagger.hilt.android.lifecycle.HiltViewModel
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.asStateFlow
++import kotlinx.coroutines.launch
++import javax.inject.Inject
++
++/**
++ * Nuvio Mod: Settings > About > Changelog. In Arc's own release-notes window: Nuvio Arc's changelog of the Arc version
++ * this build is made on (without Arc's download/install and licence sections), then, at the very end, the latest
++ * "My changes" of PG Prime's releases (the installed one, or the newest older one that has some). Fetched only when
++ * the row is pressed. A build with no release of its own (a test build) shows the newest release and says so.
++ */
++@Composable
++internal fun ModChangelogRow(modifier: Modifier = Modifier) {
++    val viewModel: ModChangelogViewModel = hiltViewModel()
++    val state by viewModel.state.collectAsStateWithLifecycle()
++    val context = LocalContext.current
++    SettingsActionRow(
++        title = stringResource(R.string.mod_changelog_title),
++        subtitle = stringResource(R.string.mod_changelog_subtitle),
++        value = if (state is ModChangelogState.Loading) stringResource(R.string.mod_changelog_loading) else BuildConfig.VERSION_NAME,
++        onClick = { viewModel.open() },
++        modifier = modifier
++    )
++    when (val s = state) {
++        is ModChangelogState.Shown -> UpdateReleaseNotesDialog(update = s.notes, onDismiss = viewModel::close)
++        is ModChangelogState.Failed -> androidx.compose.runtime.LaunchedEffect(s) {
++            Toast.makeText(context, R.string.mod_changelog_failed, Toast.LENGTH_LONG).show()
++            viewModel.close()
++        }
++        else -> Unit
++    }
++}
++
++internal sealed interface ModChangelogState {
++    data object Idle : ModChangelogState
++    data object Loading : ModChangelogState
++    data class Shown(val notes: AppUpdate) : ModChangelogState
++    data object Failed : ModChangelogState
++}
++
++@HiltViewModel
++internal class ModChangelogViewModel @Inject constructor(
++    private val gitHubReleaseApi: GitHubReleaseApi,
++    @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context
++) : ViewModel() {
++    private val _state = MutableStateFlow<ModChangelogState>(ModChangelogState.Idle)
++    val state = _state.asStateFlow()
++    private var job: Job? = null
++
++    fun open() {
++        if (job?.isActive == true) return
++        _state.value = ModChangelogState.Loading
++        job = viewModelScope.launch {
++            _state.value = try {
++                load()?.let { ModChangelogState.Shown(it) } ?: ModChangelogState.Failed
++            } catch (cancelled: CancellationException) {
++                throw cancelled
++            } catch (_: Exception) {
++                ModChangelogState.Failed
++            }
++        }
++    }
++
++    fun close() {
++        job?.cancel()
++        _state.value = ModChangelogState.Idle
++    }
++
++    private suspend fun releases(owner: String, repo: String): List<GitHubReleaseDto>? {
++        val response = gitHubReleaseApi.getReleases(owner = owner, repo = repo)
++        if (!response.isSuccessful) return null
++        return response.body().orEmpty().filter { !it.draft } // newest first
++    }
++
++    private suspend fun load(): AppUpdate? {
++        val installed = BuildConfig.VERSION_NAME
++        val ownRepo = !(BuildConfig.GITHUB_OWNER == ARC_OWNER && BuildConfig.GITHUB_REPO == ARC_REPO)
++        val mine = if (ownRepo) releases(BuildConfig.GITHUB_OWNER, BuildConfig.GITHUB_REPO) ?: return null else emptyList()
++        // The installed release, or for a build without one (test build) the newest.
++        val at = mine.indexOfFirst { it.tagName == installed }
++        val shownTag = (if (at >= 0) mine[at].tagName else mine.firstOrNull()?.tagName)
++        val arcTag = shownTag?.let(::arcTagOf)
++        val arc = releases(ARC_OWNER, ARC_REPO) ?: return null
++        val arcRelease = arc.firstOrNull { it.tagName == arcTag } ?: arc.firstOrNull()
++        val myChanges = mine.drop(maxOf(at, 0)).firstNotNullOfOrNull { myChangesOf(it.body.orEmpty()) }
++        if (arcRelease == null && myChanges == null) return null
++
++        val text = buildString {
++            if (shownTag != installed) append("_").append(context.getString(R.string.mod_changelog_no_release, installed)).append("_\n\n")
++            arcRelease?.let { append("# Nuvio Arc ").append(it.tagName.orEmpty()).append("\n\n").append(cleanArcNotes(it.body.orEmpty())) }
++            myChanges?.let {
++                if (arcRelease != null) append("\n\n---\n\n")
++                append("# PG Prime\n\n").append(it)
++            }
++        }
++        return AppUpdate(
++            tag = shownTag ?: installed,
++            title = "PG Prime ${shownTag ?: installed}",
++            notes = text.trim(),
++            releaseUrl = (if (at >= 0) mine[at] else mine.firstOrNull())?.htmlUrl ?: arcRelease?.htmlUrl,
++            assetName = "", assetUrl = "", assetSizeBytes = null
++        )
++    }
++
++    companion object {
++        private const val ARC_OWNER = "ysosrs123"
++        private const val ARC_REPO = "NuvioTV-Fork"
++        private val COMMENTS = Regex("""<!--[\s\S]*?-->""")
++        /** Arc's sections that are not for PG Prime users: its own APKs and its licence text. */
++        private val DROPPED = Regex("""^#{1,3}\s*(download|install|licen[cs]e)""", RegexOption.IGNORE_CASE)
++
++        /** "1.2.0-arc.4.mod.65" -> "1.2.0-arc.4" (CI writes ".mod." after a tag with "-", else "-mod."). */
++        internal fun arcTagOf(version: String): String =
++            version.substringBefore(".mod.").substringBefore("-mod.")
++
++        /** The bullet list under "# My changes" in one of PG Prime's releases, or null. */
++        internal fun myChangesOf(body: String): String? {
++            val lines = body.replace(COMMENTS, "").lines()
++            val start = lines.indexOfFirst { it.trim().equals("# My changes", ignoreCase = true) }
++            if (start < 0) return null
++            val section = lines.drop(start + 1).takeWhile { !it.startsWith("# ") && it.trim() != "---" }
++            return section.joinToString("\n").trim().takeIf { it.isNotEmpty() }
++        }
++
++        /** Arc's notes without markers, its "experimental fork" disclaimer, and its download/install/licence sections. */
++        internal fun cleanArcNotes(body: String): String {
++            val out = mutableListOf<String>()
++            var dropping = false
++            for (line in body.replace(COMMENTS, "").lines()) {
++                if (line.startsWith("#")) dropping = DROPPED.containsMatchIn(line)
++                if (dropping || line.startsWith("Nuvio Arc is my experimental fork")) continue
++                if (line.trim() == "---" && out.lastOrNull { it.isNotBlank() }?.trim() == "---") continue
++                out += line
++            }
++            while (out.isNotEmpty() && (out.last().isBlank() || out.last().trim() == "---")) out.removeAt(out.lastIndex)
++            while (out.isNotEmpty() && (out.first().isBlank() || out.first().trim() == "---")) out.removeAt(0)
++            return out.joinToString("\n")
++        }
++    }
++}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/ModMetaSourceSettings.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/ModMetaSourceSettings.kt
 new file mode 100644
 index 0000000..a250283
@@ -1070,7 +1239,7 @@ index ae70ffa..3b2eec3 100644
              ),
              border = if (isSelected) Border(
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsScreen.kt
-index 4bcb841..0450b8f 100644
+index eea7c3a..d48c191 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsScreen.kt
 @@ -2,6 +2,7 @@
@@ -1081,7 +1250,7 @@ index 4bcb841..0450b8f 100644
  import com.nuvio.tv.ui.v2.components.sidebarPageContent
  
  import com.nuvio.tv.domain.model.AuthState
-@@ -1469,6 +1470,10 @@ private fun SettingsHorizonFocusPill(bounds: Rect, focused: Boolean, modifier: M
+@@ -1506,6 +1507,10 @@ private fun SettingsHorizonFocusPill(bounds: Rect, focused: Boolean, modifier: M
              )
              .graphicsLayer { alpha = pillAlpha }
              .clip(RoundedCornerShape(SettingsPillRadius))
@@ -1148,10 +1317,10 @@ index c93bf6e..1fe2417 100644
  /** Standalone settings cards need their own material, unlike rows nested in a group panel. */
  @Composable
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsValueRows.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsValueRows.kt
-index 12425df..f858e33 100644
+index c05cd6f..5b2661c 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsValueRows.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsValueRows.kt
-@@ -169,6 +169,7 @@ private fun SliderSettingsItemLayout(
+@@ -172,6 +172,7 @@ private fun SliderSettingsItemLayout(
          modifier = modifier
              .fillMaxWidth()
              .settingsJumpAnchor(title, shape)
@@ -1159,7 +1328,7 @@ index 12425df..f858e33 100644
              .onFocusChanged { state ->
                  val nowFocused = state.isFocused
                  if (isFocused != nowFocused) {
-@@ -298,7 +299,7 @@ private fun SliderStepButton(
+@@ -310,7 +311,7 @@ private fun SliderStepButton(
  
      Card(
          onClick = { if (enabled) onClick() },
@@ -1168,7 +1337,7 @@ index 12425df..f858e33 100644
              val nowFocused = state.isFocused
              if (isFocused != nowFocused) {
                  isFocused = nowFocused
-@@ -353,6 +354,7 @@ internal fun ColorSettingsItem(
+@@ -365,6 +366,7 @@ internal fun ColorSettingsItem(
          onClick = { if (enabled) onClick() },
          modifier = Modifier
              .fillMaxWidth()
@@ -1177,7 +1346,7 @@ index 12425df..f858e33 100644
                  val nowFocused = state.isFocused
                  if (isFocused != nowFocused) {
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/ThemeSettingsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/ThemeSettingsScreen.kt
-index 1f76978..eb7621a 100644
+index 1b75dcf..17c3e33 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/ThemeSettingsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/ThemeSettingsScreen.kt
 @@ -2,6 +2,7 @@
@@ -1188,7 +1357,16 @@ index 1f76978..eb7621a 100644
  import com.nuvio.tv.ui.v2.appearance.LocalV2Appearance
  import com.nuvio.tv.ui.screens.ambient.AMBIENT_BEFORE_OLED_DIM
  import com.nuvio.tv.ui.theme.NuvioTheme
-@@ -692,7 +693,7 @@ private fun SettingsStyleOptionCard(
+@@ -231,7 +232,7 @@ fun ThemeSettingsContent(
+                 V2PreferenceControls(V2PreferencePart.EXPERIENCE, if (isV2) initialFocusRequester else null)
+             }
+             if (isV2) {
+-                item(key = "v2_quality") { V2PreferenceControls(V2PreferencePart.QUALITY) }
++                if (false) item(key = "v2_quality") { V2PreferenceControls(V2PreferencePart.QUALITY) } // Nuvio Mod: quality fixed (no empty gap)
+                 item(key = "v2_scale") { V2PreferenceControls(V2PreferencePart.SCALE) }
+             }
+             item(key = "color_theme") {
+@@ -740,7 +741,7 @@ private fun SettingsStyleOptionCard(
  
      Card(
          onClick = onClick,
@@ -1197,7 +1375,7 @@ index 1f76978..eb7621a 100644
              .onFocusChanged { state ->
                  val nowFocused = state.isFocused
                  if (isFocused != nowFocused) {
-@@ -702,7 +703,7 @@ private fun SettingsStyleOptionCard(
+@@ -750,7 +751,7 @@ private fun SettingsStyleOptionCard(
              .semantics {
                  role = Role.RadioButton
                  this.selected = isSelected
@@ -1206,7 +1384,7 @@ index 1f76978..eb7621a 100644
          colors = CardDefaults.colors(
              containerColor = NuvioTheme.colors.Background,
              focusedContainerColor = NuvioTheme.colors.Background
-@@ -713,7 +714,7 @@ private fun SettingsStyleOptionCard(
+@@ -761,7 +762,7 @@ private fun SettingsStyleOptionCard(
                  shape = cardShape
              ) else Border.None,
              focusedBorder = Border(
@@ -1216,7 +1394,7 @@ index 1f76978..eb7621a 100644
              )
          ),
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/TmdbSettingsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/TmdbSettingsScreen.kt
-index bacbef6..d87e9c9 100644
+index 038496b..086e268 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/TmdbSettingsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/TmdbSettingsScreen.kt
 @@ -137,6 +137,8 @@ fun TmdbSettingsContent(
@@ -1229,10 +1407,10 @@ index bacbef6..d87e9c9 100644
                      SettingsToggleRow(
                          title = stringResource(R.string.tmdb_artwork_title),
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/TrackingSettingsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/TrackingSettingsScreen.kt
-index c20679d..542d80f 100644
+index 8eb8c71..17758b8 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/TrackingSettingsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/TrackingSettingsScreen.kt
-@@ -665,7 +665,7 @@ internal fun TrackingSettingsOverview(
+@@ -741,7 +741,7 @@ internal fun TrackingSettingsOverview(
                      contentPadding = PaddingValues(bottom = NuvioTheme.spacing.md),
                      verticalArrangement = Arrangement.spacedBy(14.dp)
                  ) {
@@ -1241,7 +1419,7 @@ index c20679d..542d80f 100644
                          SettingsGroupCard(
                              title = stringResource(R.string.tracking_accounts_title),
                              subtitle = stringResource(R.string.tracking_accounts_subtitle)
-@@ -745,6 +745,7 @@ internal fun TrackingSettingsOverview(
+@@ -821,6 +821,7 @@ internal fun TrackingSettingsOverview(
                                  onClick = onLibrarySourceClick,
                                  modifier = Modifier
                                      .focusRequester(libraryFocusRequester)
@@ -1250,10 +1428,10 @@ index c20679d..542d80f 100644
                              )
                              SettingsActionRow(
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/V2PreferenceControls.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/V2PreferenceControls.kt
-index 3adec22..1f153db 100644
+index 995a6b2..6c4c7ea 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/V2PreferenceControls.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/V2PreferenceControls.kt
-@@ -60,7 +60,7 @@ internal fun V2PreferenceControls(initialFocusRequester: FocusRequester? = null)
+@@ -63,7 +63,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
              }
          )
          if (appearance != null) {
@@ -1262,7 +1440,7 @@ index 3adec22..1f153db 100644
                  title = stringResource(R.string.v2_intro_animation_title),
                  subtitle = stringResource(R.string.v2_intro_animation_subtitle),
                  checked = appearance.introAnimationEnabled,
-@@ -68,7 +68,7 @@ internal fun V2PreferenceControls(initialFocusRequester: FocusRequester? = null)
+@@ -71,7 +71,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
                      V2AppearancePreferenceStore.update(context) { it.copy(introAnimationEnabled = !it.introAnimationEnabled) }
                  } }
              )
@@ -1271,7 +1449,7 @@ index 3adec22..1f153db 100644
                  SettingsToggleRow(
                      title = stringResource(R.string.v2_intro_sound_title),
                      subtitle = stringResource(R.string.v2_intro_sound_subtitle),
-@@ -78,7 +78,7 @@ internal fun V2PreferenceControls(initialFocusRequester: FocusRequester? = null)
+@@ -81,7 +81,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
                      } }
                  )
              }
@@ -1280,7 +1458,7 @@ index 3adec22..1f153db 100644
                  title = stringResource(R.string.v2_visual_style_title),
                  selected = appearance.visualStyle,
                  options = listOf(
-@@ -89,7 +89,7 @@ internal fun V2PreferenceControls(initialFocusRequester: FocusRequester? = null)
+@@ -92,7 +92,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
                      V2AppearancePreferenceStore.update(context) { it.copy(visualStyle = value) }
                  }
              )
@@ -1289,7 +1467,7 @@ index 3adec22..1f153db 100644
                  title = stringResource(R.string.v2_navigation_title),
                  selected = appearance.navigationStyle,
                  options = listOf(
-@@ -100,7 +100,7 @@ internal fun V2PreferenceControls(initialFocusRequester: FocusRequester? = null)
+@@ -103,7 +103,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
                      V2AppearancePreferenceStore.update(context) { it.copy(navigationStyle = value) }
                  }
              )
@@ -1298,7 +1476,7 @@ index 3adec22..1f153db 100644
                  title = stringResource(R.string.v2_accent_title),
                  subtitle = stringResource(R.string.v2_accent_fixed_hint),
                  selected = appearance.accentMode,
-@@ -112,7 +112,7 @@ internal fun V2PreferenceControls(initialFocusRequester: FocusRequester? = null)
+@@ -115,7 +115,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
                      V2AppearancePreferenceStore.update(context) { it.copy(accentMode = value) }
                  }
              )
@@ -1307,7 +1485,7 @@ index 3adec22..1f153db 100644
                  title = stringResource(R.string.v2_glass_tint),
                  selected = appearance.glassTintMode,
                  options = listOf(
-@@ -124,7 +124,7 @@ internal fun V2PreferenceControls(initialFocusRequester: FocusRequester? = null)
+@@ -127,7 +127,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
                      V2AppearancePreferenceStore.update(context) { it.copy(glassTintMode = value) }
                  }
              )
@@ -1316,7 +1494,7 @@ index 3adec22..1f153db 100644
                  V2ChoiceRow(
                      title = stringResource(R.string.v2_glass_preset),
                      subtitle = if (appearance.isGlassFineTuned) stringResource(R.string.v2_glass_fine_tuned)
-@@ -163,7 +163,7 @@ internal fun V2PreferenceControls(initialFocusRequester: FocusRequester? = null)
+@@ -166,7 +166,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
                      onFocused = {}
                  )
              }
@@ -1325,7 +1503,7 @@ index 3adec22..1f153db 100644
                  title = stringResource(R.string.v2_focus_style_title),
                  selected = appearance.focusStyle,
                  options = listOf(
-@@ -174,7 +174,7 @@ internal fun V2PreferenceControls(initialFocusRequester: FocusRequester? = null)
+@@ -177,7 +177,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
                      V2AppearancePreferenceStore.update(context) { it.copy(focusStyle = value) }
                  }
              )
@@ -1334,7 +1512,7 @@ index 3adec22..1f153db 100644
                  title = stringResource(R.string.v2_player_chrome),
                  selected = appearance.playerChromeStyle,
                  options = listOf(
-@@ -185,7 +185,7 @@ internal fun V2PreferenceControls(initialFocusRequester: FocusRequester? = null)
+@@ -188,7 +188,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
                      V2AppearancePreferenceStore.update(context) { it.copy(playerChromeStyle = value) }
                  }
              )
@@ -1343,19 +1521,19 @@ index 3adec22..1f153db 100644
                  title = stringResource(R.string.v2_settings_background),
                  subtitle = stringResource(R.string.v2_settings_background_help),
                  selected = appearance.settingsBackground,
-@@ -199,7 +199,7 @@ internal fun V2PreferenceControls(initialFocusRequester: FocusRequester? = null)
-                 ),
-                 onSelect = { value -> V2AppearancePreferenceStore.update(context) { it.copy(settingsBackground = value) } }
+@@ -210,7 +210,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
+                     V2AppearancePreferenceStore.update(context) { it.copy(profilePickerPosters = !it.profilePickerPosters) }
+                 } }
              )
 -            V2ChoiceRow(
 +            if (false) V2ChoiceRow( // Nuvio Mod: fixed (ModFixedAppearance)
                  title = stringResource(R.string.v2_settings_presentation),
                  selected = appearance.settingsPresentation,
                  options = listOf(
-@@ -213,7 +213,7 @@ internal fun V2PreferenceControls(initialFocusRequester: FocusRequester? = null)
+@@ -224,7 +224,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
          }
      }
-     if (appearance != null) {
+     if (appearance != null && part == V2PreferencePart.QUALITY) {
 -        SettingsGroupCard(title = stringResource(R.string.v2_quality_title)) {
 +        if (false) SettingsGroupCard(title = stringResource(R.string.v2_quality_title)) { // Nuvio Mod: quality fixed on Enhanced (ModFixedAppearance)
              V2ChoiceRow(

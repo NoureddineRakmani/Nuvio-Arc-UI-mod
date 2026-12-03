@@ -18,7 +18,9 @@ START=$(date +%s)
 # Commands (see mod/README.md, "Editing it yourself"):
 #   bash ~/nuvio-try [smooth|fast]     fresh copy of Arc + my changes from GitHub, build, install
 #   bash ~/nuvio-try edit              fresh copy, no build: then edit files in ~/nuvio-mod-dev/arc/app/src
-#   bash ~/nuvio-try keep [smooth|fast] build and install the folder as it is now, with your edits
+#   bash ~/nuvio-try keep [smooth|fast|quick] build and install the folder as it is now, with your edits
+#        quick = like fast but without R8 and without pre-compiling on the box (~2 min): to check looks and
+#                behaviour; it can be a little less smooth, so never use it to judge speed
 #   bash ~/nuvio-try save "note"       turn your edits into the patch files and send them to GitHub
 #   bash ~/nuvio-try discard           throw your unsaved edits away and start from a fresh copy
 #   bash ~/nuvio-try update [tag]      move my changes onto the newest Arc release (or the one named)
@@ -27,8 +29,8 @@ CMD="${1:-}"
 case "$CMD" in
   trace) exec bash "$(dirname "$0")/trace.sh" ;;
   edit|keep|save|discard|update) shift ;;
-  ""|smooth|fast) CMD="build" ;;
-  *) printf 'Unknown command "%s". Use: smooth, fast, edit, keep, save, discard, update, trace\n' "$CMD"; exit 1 ;;
+  ""|smooth|fast|quick) CMD="build" ;;
+  *) printf 'Unknown command "%s". Use: smooth, fast, quick, edit, keep, save, discard, update, trace\n' "$CMD"; exit 1 ;;
 esac
 shopt -s nullglob
 MARK="$ROOT/prepared"        # line 1: state of app/src right after applying the patches ("updating" during an Arc update); line 2: patch commit used
@@ -116,9 +118,20 @@ export JAVA_HOME ANDROID_HOME="$SDK"
 #   bash ~/nuvio-try          quick build (fast to make, the app is a bit laggy)
 #   bash ~/nuvio-try smooth   quick build + pre-compiled on the TV
 #   bash ~/nuvio-try fast     fully optimized build, like the real releases (takes longer to make)
-if [ "$MODE" = "fast" ]; then
-  step "Building the fully optimized version (several minutes)"
-  ( cd "$ARC" && CI_USE_DEBUG_SIGNING=true ./gradlew :app:assembleFullRelease "-PnuvioAppIdSuffix=$SUFFIX" --console=plain -q ) || fail "The build failed. Copy the red lines above to Claude."
+#   bash ~/nuvio-try quick    like fast without R8 and box pre-compile (~2 min): looks/behaviour only, not speed
+# Test builds only (CI never sets these): no lint scan (it never changes the app), and only the box's ABI.
+DEV_PROPS=(-PmodDevBuild=true)
+adb connect "$BOX" >/dev/null 2>&1 || true
+box_abi=$(adb -s "$BOX" shell getprop ro.product.cpu.abi 2>/dev/null | tr -d '\r' || true)
+[ -n "$box_abi" ] && DEV_PROPS+=("-PmodAbi=$box_abi")
+if [ "$MODE" = "fast" ] || [ "$MODE" = "quick" ]; then
+  if [ "$MODE" = "quick" ]; then
+    step "Building the quick check version (no R8: for looks and behaviour, not for speed)"
+    DEV_PROPS+=(-PmodQuick=true)
+  else
+    step "Building the fully optimized version (several minutes)"
+  fi
+  ( cd "$ARC" && CI_USE_DEBUG_SIGNING=true ./gradlew :app:assembleFullRelease "-PnuvioAppIdSuffix=$SUFFIX" "${DEV_PROPS[@]}" --console=plain -q ) || fail "The build failed. Copy the red lines above to Claude."
   APK_DIR="$ARC/app/build/outputs/apk/full/release"; APK_KIND="release"
 else
   step "Building (first time: 15-30 min, after that much faster)"
