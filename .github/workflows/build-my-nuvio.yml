@@ -22,6 +22,7 @@ on:
 permissions:
   contents: write
   actions: write
+  issues: write # failure notice (last steps)
 
 concurrency:
   group: build-my-nuvio
@@ -234,3 +235,34 @@ jobs:
             --title "PG Prime $MOD_VERSION" \
             --notes-file notes.md \
             app/build/outputs/apk/full/release/*.apk
+
+      # A failed build used to go unnoticed (29 Nov - 3 Dec 2026: Arc 1.2.0-arc.4 needed a hand merge and no
+      # PG Prime update came out). Now a failure opens an issue here (GitHub sends a notification), or adds to the
+      # open one; the next successful build closes it.
+      - name: Tell me when the build fails
+        if: failure()
+        run: |
+          set -uo pipefail
+          title="Automatic build failed: PG Prime did not update"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          arc="${{ steps.arc.outputs.tag }}"
+          body="The automatic build failed, so no new PG Prime came out.
+          Nuvio Arc release: ${arc:-unknown}
+          Failed run: ${run_url}
+
+          If Arc changed the same lines as my changes, tell Claude: \"finish the update to Arc ${arc:-(the newest)}\"."
+          num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
+
+      - name: Close the failure notice once a build works again
+        if: success()
+        run: |
+          set -uo pipefail
+          title="Automatic build failed: PG Prime did not update"
+          for num in $(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[].number'); do
+            gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "Fixed: the build works again (run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})."
+          done
