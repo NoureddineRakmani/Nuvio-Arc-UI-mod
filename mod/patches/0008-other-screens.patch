@@ -928,6 +928,43 @@ index 4ed6709..1418588 100644
 +        )
 +    }
 +}
+diff --git a/app/src/main/java/com/nuvio/tv/ui/components/StreamBadgeChips.kt b/app/src/main/java/com/nuvio/tv/ui/components/StreamBadgeChips.kt
+index 82f9a7d..aae67a7 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/components/StreamBadgeChips.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/components/StreamBadgeChips.kt
+@@ -45,6 +45,9 @@ import coil3.request.crossfade
+ import coil3.size.Precision
+ import com.nuvio.tv.core.network.imageNetworkFetcherFactory
+ import com.nuvio.tv.domain.model.StreamBadge
++import com.nuvio.tv.ui.v2.appearance.LocalV2Appearance // Nuvio Mod
++import com.nuvio.tv.ui.v2.components.GlassRole // Nuvio Mod
++import com.nuvio.tv.ui.v2.components.nuvioGlass // Nuvio Mod
+ import okio.Path.Companion.toOkioPath
+ import kotlin.math.round
+ 
+@@ -270,9 +273,12 @@ internal fun StreamImportedBadgeChip(badge: StreamBadge, crossfade: Boolean = fa
+                 .build()
+         }
+     }
++    // Nuvio Mod: when a badge set asks for a background, draw the app's own glass (same recipe as its buttons and menus).
++    val modGlass = backgroundColor != null && backgroundColor.alpha > 0f && LocalV2Appearance.current != null
+     val chipModifier = Modifier
+         .height(20.dp)
+-        .then(if (backgroundColor != null) Modifier.background(backgroundColor, BadgeChipShape) else Modifier)
++        .then(if (modGlass) Modifier.nuvioGlass(GlassRole.CONTROL, shape = BadgeChipShape)
++            else if (backgroundColor != null) Modifier.background(backgroundColor, BadgeChipShape) else Modifier)
+         .then(if (outlineColor != null) Modifier.border(NuvioTheme.spacing.hairline, outlineColor, BadgeChipShape) else Modifier)
+ 
+     Box(
+@@ -286,7 +292,7 @@ internal fun StreamImportedBadgeChip(badge: StreamBadge, crossfade: Boolean = fa
+             contentDescription = badge.name,
+             modifier = Modifier
+                 .height(NuvioTheme.spacing.lg)
+-                .widthIn(min = 34.dp, max = 92.dp)
++                .widthIn(max = 92.dp) // Nuvio Mod: no 34 dp minimum, so narrow logos (4K, 7.1) get the same side space as the others
+                 .clip(BadgeChipShape),
+             contentScale = ContentScale.Fit
+         )
 diff --git a/app/src/main/java/com/nuvio/tv/ui/components/Synopsis.kt b/app/src/main/java/com/nuvio/tv/ui/components/Synopsis.kt
 index 7a23d12..a22b7c2 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/components/Synopsis.kt
