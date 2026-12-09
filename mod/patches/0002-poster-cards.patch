@@ -122,7 +122,7 @@ index 5a6aac1..8e2f774 100644
  @Stable
  class OwnFocusEdge(val shape: Shape, val focused: State<Boolean>)
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt
-index 0588197..f9e8036 100644
+index 0588197..0e1a01a 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt
 @@ -457,6 +457,8 @@ internal val LocalRowFocusGlide = staticCompositionLocalOf<RowFocusGlide?> { nul
@@ -183,7 +183,48 @@ index 0588197..f9e8036 100644
                                      Unit
                                  }
                              }
-@@ -1964,6 +1973,8 @@ private fun ModernCarouselCard(
+@@ -1499,6 +1508,19 @@ internal fun ModernRowSection(
+                         is ModernPayload.CollectionFolder -> {
+                             val nextCatalogItem = row.items.list.getOrNull(index + 1)?.metaPreview
+                             val prevCatalogItem = row.items.list.getOrNull(index - 1)?.metaPreview
++                            val modNext2 = row.items.list.getOrNull(index + 2)?.metaPreview // Nuvio Mod: two cards on each side ready
++                            val modPrev2 = row.items.list.getOrNull(index - 2)?.metaPreview
++                            val modNext3 = row.items.list.getOrNull(index + 3)?.metaPreview // Nuvio Mod: and a third ahead
++                            // Nuvio Mod: the neighbours' big pictures queued as soon as this card takes focus (the rest waits to settle).
++                            val modContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
++                            val modOnFocused = remember(onFocused, nextCatalogItem, prevCatalogItem, modNext2, modPrev2, modNext3) {
++                                {
++                                    onFocused()
++                                    for (p in listOf(modPrev2, modNext3, modNext2, prevCatalogItem, nextCatalogItem)) { // farthest first: newest goes first
++                                        if (p != null) modQueueHeroPicture(modContext, enrichedPreviews.value.map[p.id] ?: p)
++                                    }
++                                }
++                            }
+                             val metaPreview = item.metaPreview
+                             val isPlaceholder = payload is ModernPayload.Catalog &&
+                                 payload.itemId.startsWith("__placeholder_")
+@@ -1558,13 +1580,17 @@ internal fun ModernRowSection(
+                                 landscapeCatalogCardWidth = landscapeCatalogCardWidth,
+                                 landscapeCatalogCardHeight = landscapeCatalogCardHeight,
+                                 isCatalogItemWatched = isCatalogItemWatched,
+-                                onFocused = onFocused,
++                                onFocused = modOnFocused, // Nuvio Mod (was onFocused)
+                                 onFocusGained = onFocusGained,
+                                 onItemFocus = onItemFocus,
+-                                onPreloadAdjacentItem = remember(nextCatalogItem, prevCatalogItem, onPreloadAdjacentItem) {
++                                onPreloadAdjacentItem = remember(nextCatalogItem, prevCatalogItem, modNext2, modPrev2, modNext3, onPreloadAdjacentItem) { // Nuvio Mod: + 2nd/3rd neighbours
+                                      {
+-                                         nextCatalogItem?.let(onPreloadAdjacentItem)
++                                         // Nuvio Mod: farthest first: the newest is prepared first (ModHomePrepare.picture), so the next card leads.
++                                         modPrev2?.let(onPreloadAdjacentItem)
++                                         modNext3?.let(onPreloadAdjacentItem)
++                                         modNext2?.let(onPreloadAdjacentItem)
+                                          prevCatalogItem?.let(onPreloadAdjacentItem)
++                                         nextCatalogItem?.let(onPreloadAdjacentItem)
+                                      }
+                                 },
+                                 onCatalogSelectionFocused = onCatalogSelectionFocused,
+@@ -1964,6 +1990,8 @@ private fun ModernCarouselCard(
                              onLongPress()
                              return@onPreviewKeyEvent true
                          }
