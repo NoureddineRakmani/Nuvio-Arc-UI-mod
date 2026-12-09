@@ -1,8 +1,8 @@
 diff --git a/app/src/main/java/com/nuvio/tv/ui/components/ContentCard.kt b/app/src/main/java/com/nuvio/tv/ui/components/ContentCard.kt
-index c941772..ed666fd 100644
+index 7957b254..c0cece34 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/components/ContentCard.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/components/ContentCard.kt
-@@ -338,7 +338,6 @@ fun ContentCard(
+@@ -352,7 +352,6 @@ fun ContentCard(
              },
              modifier = Modifier
                  .fillMaxWidth()
@@ -10,7 +10,7 @@ index c941772..ed666fd 100644
                  .onFocusChanged { state ->
                      val focusedNow = state.isFocused
                      if (needsFocusState) {
-@@ -414,7 +413,7 @@ fun ContentCard(
+@@ -428,7 +427,7 @@ fun ContentCard(
                      shape = cardShape
                  )
              ),
@@ -20,10 +20,10 @@ index c941772..ed666fd 100644
              Box(
                  modifier = Modifier
 diff --git a/app/src/main/java/com/nuvio/tv/ui/components/ContinueWatchingSection.kt b/app/src/main/java/com/nuvio/tv/ui/components/ContinueWatchingSection.kt
-index b9b0419..989715f 100644
+index 191c7f70..dce41f51 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/components/ContinueWatchingSection.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/components/ContinueWatchingSection.kt
-@@ -898,7 +898,7 @@ fun ContinueWatchingCard(
+@@ -908,7 +908,7 @@ fun ContinueWatchingCard(
                      }
                  }
                  // Drawn over everything in the artwork, as the focused artwork's own border was.
@@ -33,10 +33,10 @@ index b9b0419..989715f 100644
                  }
              }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/components/GridContentCard.kt b/app/src/main/java/com/nuvio/tv/ui/components/GridContentCard.kt
-index a96c4ef..92c24c9 100644
+index b0859b3e..a43013aa 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/components/GridContentCard.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/components/GridContentCard.kt
-@@ -134,7 +134,6 @@ fun GridContentCard(
+@@ -139,7 +139,6 @@ fun GridContentCard(
                      if (globalLandscape) Modifier.fillMaxWidth().aspectRatio(PosterShape.LANDSCAPE.aspectRatio())
                      else Modifier.width(posterCardStyle.width).height(cardHeight)
                  )
@@ -44,7 +44,7 @@ index a96c4ef..92c24c9 100644
                  .then(
                      if (focusRequester != null) Modifier.focusRequester(focusRequester)
                      else Modifier
-@@ -197,7 +196,7 @@ fun GridContentCard(
+@@ -202,7 +201,7 @@ fun GridContentCard(
                      shape = cardShape
                  )
              ),
@@ -54,7 +54,7 @@ index a96c4ef..92c24c9 100644
              Box(
                  modifier = Modifier
 diff --git a/app/src/main/java/com/nuvio/tv/ui/components/NuvioCard.kt b/app/src/main/java/com/nuvio/tv/ui/components/NuvioCard.kt
-index 5a6aac1..8e2f774 100644
+index 5a6aac1f..8e2f7744 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/components/NuvioCard.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/components/NuvioCard.kt
 @@ -14,6 +14,8 @@ import androidx.compose.ui.draw.clip
@@ -122,10 +122,10 @@ index 5a6aac1..8e2f774 100644
  @Stable
  class OwnFocusEdge(val shape: Shape, val focused: State<Boolean>)
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt
-index 0588197..0e1a01a 100644
+index fc48de37..41f5d021 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt
-@@ -457,6 +457,8 @@ internal val LocalRowFocusGlide = staticCompositionLocalOf<RowFocusGlide?> { nul
+@@ -461,6 +461,8 @@ internal val LocalRowFocusGlide = staticCompositionLocalOf<RowFocusGlide?> { nul
  /** A card's V2 focus ring: drawn by its row when it sits in one, otherwise by the card itself. */
  @Composable
  internal fun Modifier.rowFocusRing(focused: Boolean, shape: Shape): Modifier {
@@ -134,7 +134,7 @@ index 0588197..0e1a01a 100644
      val glide = LocalRowFocusGlide.current
      if (glide == null || v2FocusDrawsOwnEdge()) return nuvioV2Focus(focused, shape, stationary = true)
      if (!focused) return this
-@@ -471,6 +473,7 @@ internal fun Modifier.rowFocusRing(focused: Boolean, shape: Shape): Modifier {
+@@ -475,6 +477,7 @@ internal fun Modifier.rowFocusRing(focused: Boolean, shape: Shape): Modifier {
   */
  @Composable
  internal fun Modifier.rowFocusRing(focused: State<Boolean>, shape: Shape): Modifier {
@@ -142,7 +142,7 @@ index 0588197..0e1a01a 100644
      val glide = LocalRowFocusGlide.current
      if (glide == null || v2FocusDrawsOwnEdge()) return this
      val report = remember(glide) { RowRingReport(glide) }
-@@ -482,6 +485,7 @@ internal fun Modifier.rowFocusRing(focused: State<Boolean>, shape: Shape): Modif
+@@ -486,6 +489,7 @@ internal fun Modifier.rowFocusRing(focused: State<Boolean>, shape: Shape): Modif
  /** The V2 edge a card draws on itself: outside a row, or when the look is the clear glass edge. */
  @Composable
  internal fun rowOwnFocusEdge(focused: State<Boolean>, shape: Shape): OwnFocusEdge? {
@@ -150,7 +150,7 @@ index 0588197..0e1a01a 100644
      if (LocalV2Appearance.current == null) return null
      if (LocalRowFocusGlide.current != null && !v2FocusDrawsOwnEdge()) return null
      return remember(shape, focused) { OwnFocusEdge(shape, focused) }
-@@ -526,6 +530,7 @@ internal fun FocusedCardWork(
+@@ -530,6 +534,7 @@ internal fun FocusedCardWork(
  /** The row's focus ring, over all of its cards. */
  @Composable
  private fun RowFocusRing(glide: RowFocusGlide, startPaddingPx: Int) {
@@ -158,7 +158,7 @@ index 0588197..0e1a01a 100644
      if (!glide.showing || v2FocusDrawsOwnEdge()) return
      val shape = glide.ringShape ?: return
      Box(
-@@ -1397,7 +1402,8 @@ internal fun ModernRowSection(
+@@ -1403,7 +1408,8 @@ internal fun ModernRowSection(
                      }
                      .focusGroup(),
                  contentPadding = PaddingValues(start = rowStartPadding, end = ROW_END_PADDING),
@@ -168,7 +168,7 @@ index 0588197..0e1a01a 100644
              ) {
                  itemsIndexed(
                      items = row.items.list,
-@@ -1471,9 +1477,12 @@ internal fun ModernRowSection(
+@@ -1477,9 +1483,12 @@ internal fun ModernRowSection(
                      when (val payload = item.payload) {
                          is ModernPayload.ContinueWatching -> {
                              val comingUp = row.key == MODERN_COMING_UP_ROW_KEY
@@ -183,7 +183,7 @@ index 0588197..0e1a01a 100644
                                      Unit
                                  }
                              }
-@@ -1499,6 +1508,19 @@ internal fun ModernRowSection(
+@@ -1505,6 +1514,19 @@ internal fun ModernRowSection(
                          is ModernPayload.CollectionFolder -> {
                              val nextCatalogItem = row.items.list.getOrNull(index + 1)?.metaPreview
                              val prevCatalogItem = row.items.list.getOrNull(index - 1)?.metaPreview
@@ -203,7 +203,7 @@ index 0588197..0e1a01a 100644
                              val metaPreview = item.metaPreview
                              val isPlaceholder = payload is ModernPayload.Catalog &&
                                  payload.itemId.startsWith("__placeholder_")
-@@ -1558,13 +1580,17 @@ internal fun ModernRowSection(
+@@ -1564,13 +1586,17 @@ internal fun ModernRowSection(
                                  landscapeCatalogCardWidth = landscapeCatalogCardWidth,
                                  landscapeCatalogCardHeight = landscapeCatalogCardHeight,
                                  isCatalogItemWatched = isCatalogItemWatched,
@@ -224,7 +224,7 @@ index 0588197..0e1a01a 100644
                                       }
                                  },
                                  onCatalogSelectionFocused = onCatalogSelectionFocused,
-@@ -1964,6 +1990,8 @@ private fun ModernCarouselCard(
+@@ -1972,6 +1998,8 @@ private fun ModernCarouselCard(
                              onLongPress()
                              return@onPreviewKeyEvent true
                          }

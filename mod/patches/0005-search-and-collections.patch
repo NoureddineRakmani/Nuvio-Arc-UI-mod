@@ -1,5 +1,5 @@
 diff --git a/app/src/main/java/com/nuvio/tv/ui/navigation/DetailChildHost.kt b/app/src/main/java/com/nuvio/tv/ui/navigation/DetailChildHost.kt
-index 974c974..e2ba0f5 100644
+index 974c974e..e2ba0f5b 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/navigation/DetailChildHost.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/navigation/DetailChildHost.kt
 @@ -62,6 +62,9 @@ internal fun DetailChildHost(
@@ -23,7 +23,7 @@ index 974c974..e2ba0f5 100644
                      .focusGroup()
 diff --git a/app/src/main/java/com/nuvio/tv/ui/navigation/ModHomeNavigation.kt b/app/src/main/java/com/nuvio/tv/ui/navigation/ModHomeNavigation.kt
 new file mode 100644
-index 0000000..e5802f9
+index 00000000..e5802f9f
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/ui/navigation/ModHomeNavigation.kt
 @@ -0,0 +1,300 @@
@@ -329,7 +329,7 @@ index 0000000..e5802f9
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/navigation/ModVoiceNavigation.kt b/app/src/main/java/com/nuvio/tv/ui/navigation/ModVoiceNavigation.kt
 new file mode 100644
-index 0000000..6e21db8
+index 00000000..6e21db87
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/ui/navigation/ModVoiceNavigation.kt
 @@ -0,0 +1,82 @@
@@ -416,7 +416,7 @@ index 0000000..6e21db8
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt b/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt
-index 340d0d1..d404980 100644
+index 312a94ae..4f607dca 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt
 @@ -85,7 +85,8 @@ fun NuvioNavHost(
@@ -490,7 +490,7 @@ index 340d0d1..d404980 100644
 -                    if (!playbackAvailability.canStream(item)) {
 +                    if (navController.modOpenComingUpCard(item, modHomeViewModel)) return@onContinueWatchingClick // Nuvio Mod
 +                    if (!modCanPlay(item)) { // Nuvio Mod: was playbackAvailability.canStream(item)
-                         Toast.makeText(context, R.string.playback_unavailable_message, Toast.LENGTH_SHORT).show()
+                         com.nuvio.tv.ui.components.ArcNotice.makeText(context, R.string.playback_unavailable_message, Toast.LENGTH_SHORT).show()
                          return@onContinueWatchingClick
                      }
 +                    com.nuvio.tv.ui.screens.home.ModStreamSeed.offerFromHome(item) // Nuvio Mod: no black loading screen
@@ -499,7 +499,7 @@ index 340d0d1..d404980 100644
                  onContinueWatchingStartFromBeginning = onContinueWatchingStartFromBeginning@{ item ->
 -                    if (!playbackAvailability.canStream(item)) {
 +                    if (!modCanPlay(item)) { // Nuvio Mod: was playbackAvailability.canStream(item)
-                         Toast.makeText(context, R.string.playback_unavailable_message, Toast.LENGTH_SHORT).show()
+                         com.nuvio.tv.ui.components.ArcNotice.makeText(context, R.string.playback_unavailable_message, Toast.LENGTH_SHORT).show()
                          return@onContinueWatchingStartFromBeginning
                      }
 +                    com.nuvio.tv.ui.screens.home.ModStreamSeed.offerFromHome(item) // Nuvio Mod: no black loading screen
@@ -510,7 +510,7 @@ index 340d0d1..d404980 100644
                  onContinueWatchingPlayManually = onContinueWatchingPlayManually@{ item ->
 -                    if (!playbackAvailability.canStream(item)) {
 +                    if (!modCanPlay(item)) { // Nuvio Mod: was playbackAvailability.canStream(item)
-                         Toast.makeText(context, R.string.playback_unavailable_message, Toast.LENGTH_SHORT).show()
+                         com.nuvio.tv.ui.components.ArcNotice.makeText(context, R.string.playback_unavailable_message, Toast.LENGTH_SHORT).show()
                          return@onContinueWatchingPlayManually
                      }
 +                    com.nuvio.tv.ui.screens.home.ModStreamSeed.offerFromHome(item) // Nuvio Mod: no black loading screen
@@ -571,7 +571,7 @@ index 340d0d1..d404980 100644
                  onBackPress = onBackPress@{ currentVideoId, currentSeason, currentEpisode, autoPlayEnabled, playbackCompleted ->
                      val args = backStackEntry.arguments
                      if (scoutMixNav.backPressed(args?.getString("contentId"), watched = playbackCompleted) &&
-@@ -1282,7 +1306,7 @@ private fun PlaybackNavHost(
+@@ -1288,7 +1312,7 @@ private fun PlaybackNavHost(
                          }
                      }
                  }
@@ -580,7 +580,7 @@ index 340d0d1..d404980 100644
          }
  
          composable(Screen.ScoutAsk.route) {
-@@ -1357,6 +1381,7 @@ private fun PlaybackNavHost(
+@@ -1373,6 +1397,7 @@ private fun PlaybackNavHost(
          rootComposable(Screen.Search.route) { backStackEntry ->
              val searchViewModel: com.nuvio.tv.ui.screens.search.SearchViewModel =
                  androidx.hilt.navigation.compose.hiltViewModel(backStackEntry)
@@ -588,7 +588,7 @@ index 340d0d1..d404980 100644
              SearchScreen(
                  viewModel = searchViewModel,
                  onAskScout = { question -> navController.navigate(Screen.ScoutAskQuestion.createRoute(question)) },
-@@ -1376,7 +1401,11 @@ private fun PlaybackNavHost(
+@@ -1392,7 +1417,11 @@ private fun PlaybackNavHost(
                          Screen.CatalogSeeAll.createRoute(catalogId, addonId, type, fromSearch = true)
                      )
                  },
@@ -602,11 +602,11 @@ index 340d0d1..d404980 100644
          }
  
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomePresentation.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomePresentation.kt
-index 1539e1a..10974e8 100644
+index f4b93892..060d867f 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomePresentation.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomePresentation.kt
-@@ -424,7 +424,8 @@ private fun resolveVisibleHomeRows(input: ModernHomePresentationInput): List<Hom
-                     latest.takeIf { it.items.isNotEmpty() }?.let(HomeRow::Catalog)
+@@ -437,7 +437,8 @@ private fun resolveVisibleHomeRows(input: ModernHomePresentationInput): List<Hom
+                     visible(latest).takeIf { it.items.isNotEmpty() }?.let(HomeRow::Catalog)
                  }
                  is HomeRow.CollectionRow -> {
 -                    homeRow.collection.takeIf(Collection::hasVisibleFolders)?.let(HomeRow::CollectionRow)
@@ -617,7 +617,7 @@ index 1539e1a..10974e8 100644
                      // Keep placeholder rows as-is — they'll be rendered as shimmer skeletons
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/search/ModSearchCollections.kt b/app/src/main/java/com/nuvio/tv/ui/screens/search/ModSearchCollections.kt
 new file mode 100644
-index 0000000..a9d3eca
+index 00000000..a9d3ecaf
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/search/ModSearchCollections.kt
 @@ -0,0 +1,54 @@
@@ -676,7 +676,7 @@ index 0000000..a9d3eca
 +    private const val WARM_AFTER_START_MS = 10_000L
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchScreen.kt
-index 4085ad3..d620cf8 100644
+index 777b0c95..4ed9135b 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchScreen.kt
 @@ -1,5 +1,6 @@
@@ -686,7 +686,7 @@ index 4085ad3..d620cf8 100644
  import com.nuvio.tv.ui.v2.components.sidebarPageContent
  
  import com.nuvio.tv.ui.v2.appearance.LocalV2Appearance
-@@ -34,6 +35,7 @@ import androidx.compose.foundation.background
+@@ -35,6 +36,7 @@ import androidx.compose.foundation.background
  import androidx.compose.foundation.border
  import androidx.compose.foundation.layout.Arrangement
  import androidx.compose.foundation.layout.Box
@@ -694,7 +694,7 @@ index 4085ad3..d620cf8 100644
  import androidx.compose.foundation.layout.Column
  import androidx.compose.foundation.layout.PaddingValues
  import androidx.compose.foundation.layout.Row
-@@ -159,6 +161,7 @@ fun SearchScreen(
+@@ -161,6 +163,7 @@ fun SearchScreen(
      onNavigateToSeeAll: (catalogId: String, addonId: String, type: String) -> Unit = { _, _, _ -> },
      onOpenDiscover: () -> Unit = {},
      onAskScout: (String) -> Unit = {},
@@ -702,7 +702,7 @@ index 4085ad3..d620cf8 100644
      askAccess: com.nuvio.tv.ui.screens.scout.ask.AskAccessViewModel = hiltViewModel()
  ) {
      val askHasKey by askAccess.hasKey.collectAsState()
-@@ -168,6 +171,7 @@ fun SearchScreen(
+@@ -170,6 +173,7 @@ fun SearchScreen(
      val artworkAccent = com.nuvio.tv.ui.v2.appearance.LocalArtworkAccent.current
      var focusedResultsRow by remember { mutableStateOf<String?>(null) }
      val uiState by viewModel.uiState.collectAsState()
@@ -710,7 +710,7 @@ index 4085ad3..d620cf8 100644
      val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
      val watchedSeriesIds by viewModel.watchedSeriesIds.collectAsState()
      val context = LocalContext.current
-@@ -408,8 +412,8 @@ fun SearchScreen(
+@@ -427,8 +431,8 @@ fun SearchScreen(
          searchRowFocusedItemIndex.keys.retainAll(visibleRowKeys)
      }
  
@@ -721,7 +721,7 @@ index 4085ad3..d620cf8 100644
              discoverLocation = uiState.discoverLocation,
              query = trimmedQuery,
              submittedQuery = trimmedSubmittedQuery
-@@ -708,7 +712,7 @@ fun SearchScreen(
+@@ -742,7 +746,7 @@ fun SearchScreen(
                          onOpenDiscover()
                      },
                      discoverFocusRequester = discoverButtonFocusRequester,
@@ -730,7 +730,7 @@ index 4085ad3..d620cf8 100644
                      keyboardController = keyboardController,
                      clearHistoryFocusRequester = if (showRecentSearches) recentClearHistoryFocusRequester else null,
                      isScreenActive = isScreenActive
-@@ -743,15 +747,8 @@ fun SearchScreen(
+@@ -777,15 +781,8 @@ fun SearchScreen(
                              modifier = Modifier.padding(horizontal = 52.dp)
                          )
                      }
@@ -747,7 +747,7 @@ index 4085ad3..d620cf8 100644
              } else {
                  // The "press Done to search" hint is gone: search now runs as you type, so the
                  // instruction is wrong, and it was re-appearing on every keystroke. Neither the
-@@ -759,36 +756,34 @@ fun SearchScreen(
+@@ -793,36 +790,34 @@ fun SearchScreen(
  
                  when {
                      trimmedSubmittedQuery.length < MIN_SEARCH_QUERY_LENGTH && !hasPendingUnsubmittedQuery -> {
@@ -799,7 +799,7 @@ index 4085ad3..d620cf8 100644
                      }
  
                      // Nothing to show yet, either still waiting on the debounce or on the first
-@@ -1366,8 +1361,10 @@ private fun SearchInputField(
+@@ -1403,8 +1398,10 @@ private fun SearchInputField(
                  }
  
                  // Layer 3: Actual button
@@ -812,7 +812,7 @@ index 4085ad3..d620cf8 100644
                      modifier = Modifier
                          .then(
                              if (voiceFocusRequester != null) {
-@@ -1380,16 +1377,24 @@ private fun SearchInputField(
+@@ -1417,16 +1414,24 @@ private fun SearchInputField(
                              isVoiceButtonFocused = it.isFocused
                              onVoiceFocusChanged(it.isFocused)
                          }
@@ -840,8 +840,8 @@ index 4085ad3..d620cf8 100644
                          )
                  ) {
                      Icon(
-@@ -1408,9 +1413,10 @@ private fun SearchInputField(
-             onValueChange = onQueryChanged,
+@@ -1446,9 +1451,10 @@ private fun SearchInputField(
+             readOnly = readOnly,
              modifier = Modifier
                  .weight(1f)
 -                .nuvioV2Focus(fieldFocused, RoundedCornerShape(NuvioTheme.radii.md), stationary = true)
@@ -853,7 +853,7 @@ index 4085ad3..d620cf8 100644
                  .focusRequester(searchFocusRequester)
                  .focusProperties {
                      canFocus = isScreenActive
-@@ -1465,7 +1471,7 @@ private fun SearchInputField(
+@@ -1524,7 +1530,7 @@ private fun SearchInputField(
                  }
              ),
              singleLine = true,
@@ -862,7 +862,7 @@ index 4085ad3..d620cf8 100644
              placeholder = {
                  Text(
                      text = stringResource(R.string.search_placeholder),
-@@ -1520,3 +1526,56 @@ private fun SearchInputField(
+@@ -1579,3 +1585,56 @@ private fun SearchInputField(
          }
      }
  }
@@ -920,10 +920,10 @@ index 4085ad3..d620cf8 100644
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchUiState.kt b/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchUiState.kt
-index b80f048..f07f580 100644
+index 562e2589..08585573 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchUiState.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchUiState.kt
-@@ -35,6 +35,8 @@ data class SearchUiState(
+@@ -61,6 +61,8 @@ data class SearchUiState(
      val catalogRows: List<CatalogRow> = emptyList(),
      val installedAddons: List<Addon> = emptyList(),
      val discoverLocation: DiscoverLocation = DiscoverLocation.IN_SEARCH,
@@ -933,7 +933,7 @@ index b80f048..f07f580 100644
      val discoverLoading: Boolean = false,
      val discoverLoadingMore: Boolean = false,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchViewModel.kt
-index 2ca3011..65d01ed 100644
+index 777bf3e1..60c0f90e 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchViewModel.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchViewModel.kt
 @@ -44,6 +44,9 @@ import kotlinx.coroutines.flow.combine

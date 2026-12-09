@@ -1,8 +1,8 @@
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/AboutScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/AboutScreen.kt
-index cc89b65..9e961d4 100644
+index aba0f09c..b20b6ccc 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/AboutScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/AboutScreen.kt
-@@ -146,8 +146,9 @@ fun AboutSettingsContent(
+@@ -147,8 +147,9 @@ fun AboutSettingsContent(
                              if (AppFeaturePolicy.inAppUpdatesEnabled) {
                                  UpdateChannelSettings(initialFocusRequester, modifier = firstRowModifier)
                              }
@@ -12,8 +12,8 @@ index cc89b65..9e961d4 100644
 +                            if (false) SettingsActionRow( // Nuvio Mod: section not needed
                                  title = stringResource(R.string.about_privacy_policy),
                                  subtitle = stringResource(R.string.about_privacy_policy_subtitle),
-                                 trailingIcon = Icons.Default.OpenInNew,
-@@ -185,7 +186,7 @@ fun AboutSettingsContent(
+                                 trailingIcon = Icons.AutoMirrored.Filled.OpenInNew,
+@@ -186,7 +187,7 @@ fun AboutSettingsContent(
                                  )
                              }
  
@@ -23,7 +23,7 @@ index cc89b65..9e961d4 100644
                                  subtitle = stringResource(R.string.about_licenses_attributions_subtitle),
                                  trailingIcon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/AnimeSkipSettingsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/AnimeSkipSettingsScreen.kt
-index d37b0e5..7579ffa 100644
+index 57d52cb9..00f78199 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/AnimeSkipSettingsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/AnimeSkipSettingsScreen.kt
 @@ -2,6 +2,7 @@
@@ -80,7 +80,7 @@ index d37b0e5..7579ffa 100644
                  colors = ButtonDefaults.colors(
                      containerColor = NuvioTheme.colors.BackgroundCard,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/AppIconPicker.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/AppIconPicker.kt
-index bd968b5..8f03e97 100644
+index bd968b54..8f03e97c 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/AppIconPicker.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/AppIconPicker.kt
 @@ -2,6 +2,7 @@
@@ -134,7 +134,7 @@ index bd968b5..8f03e97 100644
              )
          ),
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/ContentDiscoverySettingsContent.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/ContentDiscoverySettingsContent.kt
-index d18d61d..9e001af 100644
+index d18d61df..9e001afd 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/ContentDiscoverySettingsContent.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/ContentDiscoverySettingsContent.kt
 @@ -142,7 +142,7 @@ private fun ContentDiscoveryHub(
@@ -156,7 +156,7 @@ index d18d61d..9e001af 100644
                  subtitle = stringResource(R.string.party_settings_row_subtitle),
                  onClick = onNavigateToWatchParty,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/CustomThemeEditor.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/CustomThemeEditor.kt
-index f40a18a..4eccd85 100644
+index f40a18a3..4eccd854 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/CustomThemeEditor.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/CustomThemeEditor.kt
 @@ -236,7 +236,7 @@ internal fun CustomThemeEditor(
@@ -169,7 +169,7 @@ index f40a18a..4eccd85 100644
                  modifier = Modifier
                      .height(36.dp)
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebridSettingsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebridSettingsScreen.kt
-index c2508e8..6f9d5cb 100644
+index cd5c6db8..13569ccc 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebridSettingsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebridSettingsScreen.kt
 @@ -2,6 +2,7 @@
@@ -180,7 +180,7 @@ index c2508e8..6f9d5cb 100644
  import com.nuvio.tv.ui.theme.NuvioTheme
  
  import android.content.Context
-@@ -1644,9 +1645,9 @@ private fun DebridApiKeyDialog(
+@@ -1671,9 +1672,9 @@ private fun DebridApiKeyDialog(
      ) {
          Card(
              onClick = { inputFocusRequester.requestFocus() },
@@ -192,7 +192,7 @@ index c2508e8..6f9d5cb 100644
              colors = CardDefaults.colors(
                  containerColor = Color.Black.copy(alpha = 0.85f),
                  focusedContainerColor = Color.Black.copy(alpha = 0.85f)
-@@ -1657,7 +1658,7 @@ private fun DebridApiKeyDialog(
+@@ -1684,7 +1685,7 @@ private fun DebridApiKeyDialog(
                      shape = RoundedCornerShape(10.dp)
                  ),
                  focusedBorder = Border(
@@ -202,7 +202,7 @@ index c2508e8..6f9d5cb 100644
                  )
              ),
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebugMemberTierCard.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebugMemberTierCard.kt
-index d7f9f7d..930fc72 100644
+index d7f9f7d0..930fc723 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebugMemberTierCard.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebugMemberTierCard.kt
 @@ -1,5 +1,6 @@
@@ -243,7 +243,7 @@ index d7f9f7d..930fc72 100644
                      Text(
                          text = label,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebugSettingsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebugSettingsScreen.kt
-index 810de2a..63da480 100644
+index 810de2a5..63da4804 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebugSettingsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebugSettingsScreen.kt
 @@ -2,6 +2,7 @@
@@ -333,7 +333,7 @@ index 810de2a..63da480 100644
          Column(
              modifier = Modifier
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/DeviceAssessmentScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/DeviceAssessmentScreen.kt
-index 9ac5543..8712e31 100644
+index 9ac5543b..8712e312 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/DeviceAssessmentScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/DeviceAssessmentScreen.kt
 @@ -667,6 +667,7 @@ private fun AssessmentItemRow(item: AssessmentItem) {
@@ -359,7 +359,7 @@ index 9ac5543..8712e31 100644
              containerColor = if (zen) androidx.compose.ui.graphics.Color.Transparent
              else NuvioTheme.colors.Background,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/DiagnosticsCard.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/DiagnosticsCard.kt
-index b2ee082..ce22498 100644
+index b2ee0827..ce224989 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/DiagnosticsCard.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/DiagnosticsCard.kt
 @@ -2,6 +2,7 @@
@@ -388,7 +388,7 @@ index b2ee082..ce22498 100644
              )
          ),
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/ExperienceModeConfirmationDialog.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/ExperienceModeConfirmationDialog.kt
-index 42e7823..eaaea35 100644
+index 42e78238..eaaea351 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/ExperienceModeConfirmationDialog.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/ExperienceModeConfirmationDialog.kt
 @@ -54,7 +54,7 @@ internal fun ExperienceModeConfirmationDialog(
@@ -410,7 +410,7 @@ index 42e7823..eaaea35 100644
                      onConfirm()
                      onDismiss()
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/HexColorDialog.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/HexColorDialog.kt
-index 625befb..f82e1de 100644
+index 625befbd..f82e1dee 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/HexColorDialog.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/HexColorDialog.kt
 @@ -134,7 +134,7 @@ internal fun HexColorEditor(
@@ -446,7 +446,7 @@ index 625befb..f82e1de 100644
                  modifier = Modifier.weight(1f).height(36.dp).focusRequester(cancelFocusRequester)
              ) {
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/LayoutCardSettings.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/LayoutCardSettings.kt
-index e82790c..02052de 100644
+index e82790c8..02052ded 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/LayoutCardSettings.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/LayoutCardSettings.kt
 @@ -2,6 +2,7 @@
@@ -507,10 +507,10 @@ index e82790c..02052de 100644
          Text(
              text = stringResource(R.string.layout_reset_default),
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/LayoutHomeSettings.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/LayoutHomeSettings.kt
-index 6600dd0..7bd5248 100644
+index 38b91ac4..ce838569 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/LayoutHomeSettings.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/LayoutHomeSettings.kt
-@@ -242,7 +242,7 @@ internal fun LayoutSidebarSection(
+@@ -247,7 +247,7 @@ internal fun LayoutSidebarSection(
              onToggle = { onEvent(LayoutSettingsEvent.SetSidebarCollapsed(!uiState.sidebarCollapsedByDefault)) }
          )
      }
@@ -520,7 +520,7 @@ index 6600dd0..7bd5248 100644
          rememberedLocation = uiState.lastNonOffDiscoverLocation,
          onLocationSelected = { location -> onEvent(LayoutSettingsEvent.SetDiscoverLocation(location)) }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/LayoutSettingsModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/LayoutSettingsModel.kt
-index e6f9a66..84f82be 100644
+index e6f9a666..84f82bef 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/LayoutSettingsModel.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/LayoutSettingsModel.kt
 @@ -42,7 +42,7 @@ internal fun visibleLayoutSections(
@@ -533,7 +533,7 @@ index e6f9a66..84f82be 100644
      }
  
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/LicensesAttributionsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/LicensesAttributionsScreen.kt
-index 89af49b..58a48aa 100644
+index e55e1633..17ca6cd9 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/LicensesAttributionsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/LicensesAttributionsScreen.kt
 @@ -2,6 +2,7 @@
@@ -544,7 +544,7 @@ index 89af49b..58a48aa 100644
  import com.nuvio.tv.ui.theme.NuvioTheme
  
  import android.content.Intent
-@@ -278,16 +279,16 @@ private fun AttributionDetailRow(
+@@ -280,16 +281,16 @@ private fun AttributionDetailRow(
          onClick = {
              context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.url)))
          },
@@ -565,7 +565,7 @@ index 89af49b..58a48aa 100644
              )
          ),
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/MDBListSettingsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/MDBListSettingsScreen.kt
-index 4a3a0e9..e646ef9 100644
+index b6acd6f2..f6245fa1 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/MDBListSettingsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/MDBListSettingsScreen.kt
 @@ -2,6 +2,7 @@
@@ -626,7 +626,7 @@ index 4a3a0e9..e646ef9 100644
                      containerColor = settingsItemColor(Color.Black.copy(alpha = 0.85f)),
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/ModChangelog.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/ModChangelog.kt
 new file mode 100644
-index 0000000..bed70e5
+index 00000000..bed70e5f
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/ModChangelog.kt
 @@ -0,0 +1,161 @@
@@ -793,7 +793,7 @@ index 0000000..bed70e5
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/ModMetaSourceSettings.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/ModMetaSourceSettings.kt
 new file mode 100644
-index 0000000..a250283
+index 00000000..a2502836
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/ModMetaSourceSettings.kt
 @@ -0,0 +1,92 @@
@@ -890,7 +890,7 @@ index 0000000..a250283
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlaybackAutoPlaySettings.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlaybackAutoPlaySettings.kt
-index f38ae0b..14405ed 100644
+index 6c485093..9840e3c0 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlaybackAutoPlaySettings.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlaybackAutoPlaySettings.kt
 @@ -2,6 +2,7 @@
@@ -901,7 +901,7 @@ index f38ae0b..14405ed 100644
  import com.nuvio.tv.ui.theme.NuvioTheme
  
  import android.view.KeyEvent
-@@ -840,7 +841,7 @@ private fun StreamRegexDialog(
+@@ -844,7 +845,7 @@ private fun StreamRegexDialog(
                                  regex = pattern
                                  regexError = null
                              },
@@ -910,7 +910,7 @@ index f38ae0b..14405ed 100644
                                  .onFocusChanged { isFocused = it.isFocused }
                                  .then(
                                      if (presetIndex == 0) {
-@@ -848,19 +849,19 @@ private fun StreamRegexDialog(
+@@ -852,19 +853,19 @@ private fun StreamRegexDialog(
                                      } else {
                                          Modifier
                                      }
@@ -933,7 +933,7 @@ index f38ae0b..14405ed 100644
                          ) {
                              Text(
                                  text = label,
-@@ -874,9 +875,9 @@ private fun StreamRegexDialog(
+@@ -878,9 +879,9 @@ private fun StreamRegexDialog(
  
                  Card(
                      onClick = { inputFocusRequester.requestFocus() },
@@ -945,7 +945,7 @@ index f38ae0b..14405ed 100644
                      colors = CardDefaults.colors(
                          containerColor = NuvioTheme.colors.BackgroundElevated,
                          focusedContainerColor = NuvioTheme.colors.BackgroundElevated
-@@ -887,7 +888,7 @@ private fun StreamRegexDialog(
+@@ -891,7 +892,7 @@ private fun StreamRegexDialog(
                              shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
                          ),
                          focusedBorder = Border(
@@ -955,7 +955,7 @@ index f38ae0b..14405ed 100644
                          )
                      ),
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlaybackSettingsModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlaybackSettingsModel.kt
-index 9f160b9..b9e9b16 100644
+index 9f160b9f..b9e9b16f 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlaybackSettingsModel.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlaybackSettingsModel.kt
 @@ -40,7 +40,8 @@ internal enum class PlaybackSection(
@@ -969,7 +969,7 @@ index 9f160b9..b9e9b16 100644
  
  internal val PlayerSettings.usesExoPlayerEngine: Boolean
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsCatalog.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsCatalog.kt
-index e964b64..522519b 100644
+index e964b64a..522519bb 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsCatalog.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsCatalog.kt
 @@ -37,6 +37,7 @@ internal fun visibleSettingsCategories(
@@ -981,7 +981,7 @@ index e964b64..522519b 100644
          SettingsCategory.DEBUG -> isDebugBuild && !isEssentialMode
          SettingsCategory.EXPERIENCE -> false
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsDesignSystem.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsDesignSystem.kt
-index 04cebbf..dc1c60f 100644
+index 5a07ae55..a50ef0e5 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsDesignSystem.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsDesignSystem.kt
 @@ -112,7 +112,7 @@ internal val SettingsSecondaryCardRadius = NuvioComponents.tokens.settings.secon
@@ -1003,16 +1003,16 @@ index 04cebbf..dc1c60f 100644
  else if (isV2Settings()) NuvioTheme.colors.Secondary.copy(alpha = .20f) else NuvioTheme.colors.TextPrimary.copy(alpha = 0.1f)
  
  @Composable
-@@ -393,7 +394,7 @@ internal fun SettingsRailButton(
+@@ -394,7 +395,7 @@ internal fun SettingsRailButton(
              .padding(top = NuvioTheme.spacing.xxs, bottom = NuvioTheme.spacing.xxs)
              .fillMaxWidth()
              .heightIn(min = if (LocalV2Appearance.current != null) 54.dp else SettingsRailItemHeight)
 -            .settingsItemFocus(isFocused)
 +            .settingsItemFocus(isFocused, railShape)
+             .settingsCutRing({ isFocused }, RoundedCornerShape(SettingsPillRadius))
              .onFocusChanged { state ->
                  val nowFocused = state.isFocused
-                 if (isFocused != nowFocused) {
-@@ -564,7 +565,7 @@ internal fun SettingsTopBarTab(
+@@ -566,7 +567,7 @@ internal fun SettingsTopBarTab(
              },
          colors = CardDefaults.colors(
              containerColor = if (isSelected) {
@@ -1021,7 +1021,7 @@ index 04cebbf..dc1c60f 100644
              } else {
                  Color.Transparent
              },
-@@ -1048,26 +1049,29 @@ internal fun <T> SettingsSingleChoiceDialog(
+@@ -1054,26 +1055,29 @@ internal fun <T> SettingsSingleChoiceDialog(
                      key = { index, option -> "$index-${option.value}" }
                  ) { index, option ->
                      val isSelected = option.value == selectedValue
@@ -1056,7 +1056,7 @@ index 04cebbf..dc1c60f 100644
                          scale = CardDefaults.scale(focusedScale = 1f)
                      ) {
                          Row(
-@@ -1183,6 +1187,7 @@ internal fun <T> SettingsMultiChoiceDialog(
+@@ -1193,6 +1197,7 @@ internal fun <T> SettingsMultiChoiceDialog(
                          key = { index, option -> "$index-${option.value}" }
                      ) { index, option ->
                          val isSelected = selected.contains(option.value)
@@ -1064,7 +1064,7 @@ index 04cebbf..dc1c60f 100644
                          Card(
                              onClick = {
                                  if (isSelected) {
-@@ -1194,21 +1199,23 @@ internal fun <T> SettingsMultiChoiceDialog(
+@@ -1204,21 +1209,23 @@ internal fun <T> SettingsMultiChoiceDialog(
                              modifier = Modifier
                                  .fillMaxWidth()
                                  .then(if (index == firstSelectedIndex) Modifier.focusRequester(focusRequester) else Modifier)
@@ -1093,7 +1093,7 @@ index 04cebbf..dc1c60f 100644
                              scale = CardDefaults.scale(focusedScale = 1f)
                          ) {
                              Row(
-@@ -1328,9 +1335,8 @@ internal fun SettingsChoiceChip(
+@@ -1338,9 +1345,8 @@ internal fun SettingsChoiceChip(
      Card(
          onClick = onClick,
          modifier = modifier.then(
@@ -1105,7 +1105,7 @@ index 04cebbf..dc1c60f 100644
          ).semantics { this.selected = selected }.onFocusChanged { state ->
              val nowFocused = state.isFocused
              if (isFocused != nowFocused) {
-@@ -1348,7 +1354,7 @@ internal fun SettingsChoiceChip(
+@@ -1358,7 +1364,7 @@ internal fun SettingsChoiceChip(
          },
          colors = CardDefaults.colors(
              containerColor = when {
@@ -1114,7 +1114,7 @@ index 04cebbf..dc1c60f 100644
                  zen -> Color.Transparent
                  selected -> NuvioTheme.colors.Secondary.copy(alpha = 0.12f)
                  else -> NuvioTheme.colors.Background
-@@ -1361,7 +1367,7 @@ internal fun SettingsChoiceChip(
+@@ -1371,7 +1377,7 @@ internal fun SettingsChoiceChip(
          ),
          border = if (zen) {
              CardDefaults.border(
@@ -1124,7 +1124,7 @@ index 04cebbf..dc1c60f 100644
                      shape = RoundedCornerShape(SettingsPillRadius)
                  ) else Border.None,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsPickerDialogs.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsPickerDialogs.kt
-index ae70ffa..3b2eec3 100644
+index ae70ffa2..3b2eec31 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsPickerDialogs.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsPickerDialogs.kt
 @@ -2,6 +2,7 @@
@@ -1239,7 +1239,7 @@ index ae70ffa..3b2eec3 100644
              ),
              border = if (isSelected) Border(
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsScreen.kt
-index eea7c3a..d48c191 100644
+index 35935fb1..56a4ee41 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsScreen.kt
 @@ -2,6 +2,7 @@
@@ -1247,10 +1247,10 @@ index eea7c3a..d48c191 100644
  package com.nuvio.tv.ui.screens.settings
  
 +import com.nuvio.tv.ui.v2.components.modPillHighlight
+ import com.nuvio.tv.ui.util.isRtlLayout
  import com.nuvio.tv.ui.v2.components.sidebarPageContent
  
- import com.nuvio.tv.domain.model.AuthState
-@@ -1506,6 +1507,10 @@ private fun SettingsHorizonFocusPill(bounds: Rect, focused: Boolean, modifier: M
+@@ -1613,6 +1614,10 @@ private fun SettingsHorizonFocusPill(bounds: Rect, focused: Boolean, modifier: M
              )
              .graphicsLayer { alpha = pillAlpha }
              .clip(RoundedCornerShape(SettingsPillRadius))
@@ -1263,7 +1263,7 @@ index eea7c3a..d48c191 100644
      )
  }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsSectionComponents.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsSectionComponents.kt
-index a626731..7d98c0c 100644
+index a6267316..7d98c0cf 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsSectionComponents.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsSectionComponents.kt
 @@ -20,6 +20,8 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -1289,7 +1289,7 @@ index a626731..7d98c0c 100644
          colors = ButtonDefaults.colors(
              containerColor = NuvioTheme.colors.Background,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsV2Surfaces.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsV2Surfaces.kt
-index c93bf6e..1fe2417 100644
+index 9464cedf..4a2c5e93 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsV2Surfaces.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsV2Surfaces.kt
 @@ -15,6 +15,7 @@ import com.nuvio.tv.ui.v2.appearance.V2Atmosphere
@@ -1314,21 +1314,21 @@ index c93bf6e..1fe2417 100644
 +    if (isV2Settings()) modPillHighlight(focused, shape) else this
 +
  
- /** Standalone settings cards need their own material, unlike rows nested in a group panel. */
+ /** True where an Original settings row draws the Obsidian cut ring instead of its focus border. */
  @Composable
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsValueRows.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsValueRows.kt
-index c05cd6f..5b2661c 100644
+index 1ece8d46..92262a9d 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsValueRows.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsValueRows.kt
-@@ -172,6 +172,7 @@ private fun SliderSettingsItemLayout(
+@@ -173,6 +173,7 @@ private fun SliderSettingsItemLayout(
          modifier = modifier
              .fillMaxWidth()
              .settingsJumpAnchor(title, shape)
 +            .settingsItemFocus(isFocused, shape) // Nuvio Mod
+             .settingsCutRing({ isFocused }, shape)
              .onFocusChanged { state ->
                  val nowFocused = state.isFocused
-                 if (isFocused != nowFocused) {
-@@ -310,7 +311,7 @@ private fun SliderStepButton(
+@@ -312,7 +313,7 @@ private fun SliderStepButton(
  
      Card(
          onClick = { if (enabled) onClick() },
@@ -1337,16 +1337,16 @@ index c05cd6f..5b2661c 100644
              val nowFocused = state.isFocused
              if (isFocused != nowFocused) {
                  isFocused = nowFocused
-@@ -365,6 +366,7 @@ internal fun ColorSettingsItem(
+@@ -367,6 +368,7 @@ internal fun ColorSettingsItem(
          onClick = { if (enabled) onClick() },
          modifier = Modifier
              .fillMaxWidth()
 +            .settingsItemFocus(isFocused, settingsRowShape()) // Nuvio Mod
+             .settingsCutRing({ isFocused }, settingsRowShape())
              .onFocusChanged { state ->
                  val nowFocused = state.isFocused
-                 if (isFocused != nowFocused) {
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/ThemeSettingsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/ThemeSettingsScreen.kt
-index 1b75dcf..17c3e33 100644
+index e8aaa2f8..618c847e 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/ThemeSettingsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/ThemeSettingsScreen.kt
 @@ -2,6 +2,7 @@
@@ -1354,11 +1354,11 @@ index 1b75dcf..17c3e33 100644
  package com.nuvio.tv.ui.screens.settings
  
 +import com.nuvio.tv.ui.v2.components.modFocusHighlight
+ import androidx.compose.ui.draw.drawWithCache
  import com.nuvio.tv.ui.v2.appearance.LocalV2Appearance
  import com.nuvio.tv.ui.screens.ambient.AMBIENT_BEFORE_OLED_DIM
- import com.nuvio.tv.ui.theme.NuvioTheme
-@@ -231,7 +232,7 @@ fun ThemeSettingsContent(
-                 V2PreferenceControls(V2PreferencePart.EXPERIENCE, if (isV2) initialFocusRequester else null)
+@@ -268,7 +269,7 @@ fun ThemeSettingsContent(
+                 )
              }
              if (isV2) {
 -                item(key = "v2_quality") { V2PreferenceControls(V2PreferencePart.QUALITY) }
@@ -1366,7 +1366,7 @@ index 1b75dcf..17c3e33 100644
                  item(key = "v2_scale") { V2PreferenceControls(V2PreferencePart.SCALE) }
              }
              item(key = "color_theme") {
-@@ -740,7 +741,7 @@ private fun SettingsStyleOptionCard(
+@@ -792,7 +793,7 @@ private fun SettingsStyleOptionCard(
  
      Card(
          onClick = onClick,
@@ -1375,7 +1375,7 @@ index 1b75dcf..17c3e33 100644
              .onFocusChanged { state ->
                  val nowFocused = state.isFocused
                  if (isFocused != nowFocused) {
-@@ -750,7 +751,7 @@ private fun SettingsStyleOptionCard(
+@@ -802,7 +803,7 @@ private fun SettingsStyleOptionCard(
              .semantics {
                  role = Role.RadioButton
                  this.selected = isSelected
@@ -1384,7 +1384,7 @@ index 1b75dcf..17c3e33 100644
          colors = CardDefaults.colors(
              containerColor = NuvioTheme.colors.Background,
              focusedContainerColor = NuvioTheme.colors.Background
-@@ -761,7 +762,7 @@ private fun SettingsStyleOptionCard(
+@@ -813,7 +814,7 @@ private fun SettingsStyleOptionCard(
                  shape = cardShape
              ) else Border.None,
              focusedBorder = Border(
@@ -1394,7 +1394,7 @@ index 1b75dcf..17c3e33 100644
              )
          ),
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/TmdbSettingsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/TmdbSettingsScreen.kt
-index 038496b..086e268 100644
+index 038496b9..086e2686 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/TmdbSettingsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/TmdbSettingsScreen.kt
 @@ -137,6 +137,8 @@ fun TmdbSettingsContent(
@@ -1407,7 +1407,7 @@ index 038496b..086e268 100644
                      SettingsToggleRow(
                          title = stringResource(R.string.tmdb_artwork_title),
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/TrackingSettingsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/TrackingSettingsScreen.kt
-index 8eb8c71..17758b8 100644
+index 2f1a3c67..f24886f1 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/TrackingSettingsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/TrackingSettingsScreen.kt
 @@ -741,7 +741,7 @@ internal fun TrackingSettingsOverview(
@@ -1428,7 +1428,7 @@ index 8eb8c71..17758b8 100644
                              )
                              SettingsActionRow(
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/V2PreferenceControls.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/V2PreferenceControls.kt
-index 995a6b2..6c4c7ea 100644
+index 04edfc31..e7dad0a6 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/V2PreferenceControls.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/V2PreferenceControls.kt
 @@ -63,7 +63,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
@@ -1458,16 +1458,25 @@ index 995a6b2..6c4c7ea 100644
                  title = stringResource(R.string.v2_visual_style_title),
                  selected = appearance.visualStyle,
                  options = listOf(
-@@ -92,7 +92,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
-                     V2AppearancePreferenceStore.update(context) { it.copy(visualStyle = value) }
-                 }
-             )
+@@ -112,7 +112,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
+                     } }
+                 )
+             }
+-            if (appearance.visualStyle == VisualStyle.CINEMATIC_GLASS || appearance.visualStyle == VisualStyle.PURE_LIQUID_DARK) {
++            if (false && (appearance.visualStyle == VisualStyle.CINEMATIC_GLASS || appearance.visualStyle == VisualStyle.PURE_LIQUID_DARK)) { // Nuvio Mod: the mod's one glass has no cut edge
+                 val cutEdgesOn = com.nuvio.tv.ui.v2.components.ObsidianGlass.cutEdgesOn(
+                     appearance.cutEdges, com.nuvio.tv.ui.v2.quality.LocalVisualQuality.current.tier
+                 )
+@@ -125,7 +125,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
+                     } }
+                 )
+             }
 -            V2ChoiceRow(
 +            if (false) V2ChoiceRow( // Nuvio Mod: fixed (ModFixedAppearance)
                  title = stringResource(R.string.v2_navigation_title),
                  selected = appearance.navigationStyle,
                  options = listOf(
-@@ -103,7 +103,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
+@@ -136,7 +136,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
                      V2AppearancePreferenceStore.update(context) { it.copy(navigationStyle = value) }
                  }
              )
@@ -1476,7 +1485,7 @@ index 995a6b2..6c4c7ea 100644
                  title = stringResource(R.string.v2_accent_title),
                  subtitle = stringResource(R.string.v2_accent_fixed_hint),
                  selected = appearance.accentMode,
-@@ -115,7 +115,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
+@@ -148,7 +148,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
                      V2AppearancePreferenceStore.update(context) { it.copy(accentMode = value) }
                  }
              )
@@ -1485,7 +1494,7 @@ index 995a6b2..6c4c7ea 100644
                  title = stringResource(R.string.v2_glass_tint),
                  selected = appearance.glassTintMode,
                  options = listOf(
-@@ -127,7 +127,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
+@@ -160,7 +160,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
                      V2AppearancePreferenceStore.update(context) { it.copy(glassTintMode = value) }
                  }
              )
@@ -1494,7 +1503,7 @@ index 995a6b2..6c4c7ea 100644
                  V2ChoiceRow(
                      title = stringResource(R.string.v2_glass_preset),
                      subtitle = if (appearance.isGlassFineTuned) stringResource(R.string.v2_glass_fine_tuned)
-@@ -166,7 +166,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
+@@ -199,7 +199,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
                      onFocused = {}
                  )
              }
@@ -1503,7 +1512,7 @@ index 995a6b2..6c4c7ea 100644
                  title = stringResource(R.string.v2_focus_style_title),
                  selected = appearance.focusStyle,
                  options = listOf(
-@@ -177,7 +177,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
+@@ -210,7 +210,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
                      V2AppearancePreferenceStore.update(context) { it.copy(focusStyle = value) }
                  }
              )
@@ -1512,7 +1521,7 @@ index 995a6b2..6c4c7ea 100644
                  title = stringResource(R.string.v2_player_chrome),
                  selected = appearance.playerChromeStyle,
                  options = listOf(
-@@ -188,7 +188,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
+@@ -221,7 +221,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
                      V2AppearancePreferenceStore.update(context) { it.copy(playerChromeStyle = value) }
                  }
              )
@@ -1521,7 +1530,7 @@ index 995a6b2..6c4c7ea 100644
                  title = stringResource(R.string.v2_settings_background),
                  subtitle = stringResource(R.string.v2_settings_background_help),
                  selected = appearance.settingsBackground,
-@@ -210,7 +210,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
+@@ -243,7 +243,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
                      V2AppearancePreferenceStore.update(context) { it.copy(profilePickerPosters = !it.profilePickerPosters) }
                  } }
              )
@@ -1530,7 +1539,7 @@ index 995a6b2..6c4c7ea 100644
                  title = stringResource(R.string.v2_settings_presentation),
                  selected = appearance.settingsPresentation,
                  options = listOf(
-@@ -224,7 +224,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
+@@ -257,7 +257,7 @@ internal fun V2PreferenceControls(part: V2PreferencePart, initialFocusRequester:
          }
      }
      if (appearance != null && part == V2PreferencePart.QUALITY) {

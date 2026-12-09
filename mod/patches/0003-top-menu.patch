@@ -1,8 +1,8 @@
 diff --git a/app/src/main/java/com/nuvio/tv/MainActivity.kt b/app/src/main/java/com/nuvio/tv/MainActivity.kt
-index 68a69c5..6cd3e2f 100644
+index 99fa1ec5..711f7b48 100644
 --- a/app/src/main/java/com/nuvio/tv/MainActivity.kt
 +++ b/app/src/main/java/com/nuvio/tv/MainActivity.kt
-@@ -818,6 +818,7 @@ open class MainActivity : ComponentActivity() {
+@@ -830,6 +830,7 @@ open class MainActivity : ComponentActivity() {
                      LocalAmbientIdleController provides ambientIdleController,
                      com.nuvio.tv.core.player.LocalTrailerPlayerPool provides trailerPlayerPool
                  ) {
@@ -10,7 +10,7 @@ index 68a69c5..6cd3e2f 100644
                  val transparentPlayerBackdrop = PlayerWindowBackdrop.isTransparentRequested
                  Surface(
                      modifier = Modifier.fillMaxSize().onPreviewKeyEvent { event ->
-@@ -959,6 +960,7 @@ open class MainActivity : ComponentActivity() {
+@@ -971,6 +972,7 @@ open class MainActivity : ComponentActivity() {
                          hasSelectedProfileThisSession, profiles.size, activeProfileHasPin, v2ProfilePickerRequested
                      )
  
@@ -18,7 +18,7 @@ index 68a69c5..6cd3e2f 100644
                      if (shouldShowProfileSelection) {
                          SideEffect { startPicture.end() }
                          // The intro follows the pick, so its art is made ready while the profile page is up.
-@@ -1117,6 +1119,7 @@ open class MainActivity : ComponentActivity() {
+@@ -1133,6 +1135,7 @@ open class MainActivity : ComponentActivity() {
                              actualRoute, visibleEntries.map { it.destination.route }
                          )
                          searchKeyOpensSearch = searchButtonOpensSearch(actualRoute, playbackUiActive)
@@ -26,7 +26,7 @@ index 68a69c5..6cd3e2f 100644
                      }
                      val tryingAtmosphere = atmosphereTrial != null
                      LaunchedEffect(tryingAtmosphere) {
-@@ -1300,6 +1303,7 @@ open class MainActivity : ComponentActivity() {
+@@ -1316,6 +1319,7 @@ open class MainActivity : ComponentActivity() {
                          }
                      }
  
@@ -34,7 +34,7 @@ index 68a69c5..6cd3e2f 100644
                      LaunchedEffect(navController, followsLaunchTargets, pendingDeepLink) {
                          val url = pendingDeepLink ?: return@LaunchedEffect
                          if (!followsLaunchTargets) return@LaunchedEffect
-@@ -1515,7 +1519,8 @@ open class MainActivity : ComponentActivity() {
+@@ -1548,7 +1552,8 @@ open class MainActivity : ComponentActivity() {
                              Box(Modifier.fillMaxSize().graphicsLayer {
                                  alpha = if (profileEntry.pending && !profileEntry.revealing) 0f else 1f
                              }) {
@@ -44,7 +44,7 @@ index 68a69c5..6cd3e2f 100644
                                  com.nuvio.tv.ui.v2.navigation.V2TopNavigation(
                                      navigationContent = navigationContent,
                                      currentRoute = currentRoute, rootRoutes = rootRoutes, items = drawerItems,
-@@ -1761,6 +1766,7 @@ open class MainActivity : ComponentActivity() {
+@@ -1839,6 +1844,7 @@ open class MainActivity : ComponentActivity() {
      }
  
      private fun captureDeepLinkIntent(intent: Intent?) {
@@ -52,7 +52,7 @@ index 68a69c5..6cd3e2f 100644
          val url = intent?.dataString?.trim()?.takeIf(String::isNotBlank) ?: return
          pendingDeepLinkUrl.value = url
      }
-@@ -1815,6 +1821,7 @@ open class MainActivity : ComponentActivity() {
+@@ -1895,6 +1901,7 @@ open class MainActivity : ComponentActivity() {
              }
              return true
          }
@@ -60,7 +60,7 @@ index 68a69c5..6cd3e2f 100644
          screensaverController.notifyInteraction()
          if (event.keyCode == KeyEvent.KEYCODE_MENU) {
              if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && calendarReminders.onMenuKey()) {
-@@ -1846,6 +1853,7 @@ open class MainActivity : ComponentActivity() {
+@@ -1926,6 +1933,7 @@ open class MainActivity : ComponentActivity() {
              }
              return true
          }
@@ -69,7 +69,7 @@ index 68a69c5..6cd3e2f 100644
      }
  
 diff --git a/app/src/main/java/com/nuvio/tv/ui/v2/navigation/V2TopNavigation.kt b/app/src/main/java/com/nuvio/tv/ui/v2/navigation/V2TopNavigation.kt
-index b771237..d0a70ad 100644
+index b7712372..d0a70adc 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/v2/navigation/V2TopNavigation.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/v2/navigation/V2TopNavigation.kt
 @@ -1,6 +1,12 @@

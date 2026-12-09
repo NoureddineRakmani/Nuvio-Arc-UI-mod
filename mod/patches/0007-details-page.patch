@@ -1,8 +1,8 @@
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/CastSection.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/CastSection.kt
-index 5927085..231b248 100644
+index 7ae2d50c..99071ce9 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/CastSection.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/CastSection.kt
-@@ -509,12 +509,13 @@ private fun CastMemberItem(
+@@ -510,12 +510,13 @@ private fun CastMemberItem(
                  containerColor = androidx.compose.ui.graphics.Color.Transparent,
                  focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent
              ),
@@ -19,10 +19,10 @@ index 5927085..231b248 100644
              Box(
                  modifier = Modifier
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/CommentsSection.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/CommentsSection.kt
-index 0bdf924..fba35ec 100644
+index 1df649cc..1013fff7 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/CommentsSection.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/CommentsSection.kt
-@@ -546,14 +546,14 @@ private fun CommentCard(
+@@ -547,14 +547,14 @@ private fun CommentCard(
              containerColor = NuvioTheme.colors.BackgroundCard,
              focusedContainerColor = NuvioTheme.colors.BackgroundCard
          ),
@@ -40,7 +40,7 @@ index 0bdf924..fba35ec 100644
          Column(
              modifier = Modifier
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/CompanyLogosSection.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/CompanyLogosSection.kt
-index f7e366c..aafc8b9 100644
+index f7e366cc..aafc8b99 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/CompanyLogosSection.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/CompanyLogosSection.kt
 @@ -309,13 +309,13 @@ private fun CompanyLogoCard(
@@ -60,7 +60,7 @@ index f7e366c..aafc8b9 100644
          Box(
              modifier = Modifier
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/DetailContentInsets.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/DetailContentInsets.kt
-index 8bb83a2..4b539eb 100644
+index 8bb83a28..4b539eba 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/DetailContentInsets.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/DetailContentInsets.kt
 @@ -7,4 +7,4 @@ import com.nuvio.tv.ui.theme.NuvioTheme
@@ -70,16 +70,16 @@ index 8bb83a2..4b539eb 100644
 -    @Composable get() = if (LocalV2Appearance.current != null) 24.dp else NuvioTheme.spacing.xxxl
 +    @Composable get() = if (LocalV2Appearance.current != null) 44.dp /* Nuvio Mod: same as the hero block's bottom margin */ else NuvioTheme.spacing.xxxl
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodeOptionsOverlay.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodeOptionsOverlay.kt
-index 8b98dc2..b63f626 100644
+index f40b60fd..d77bf024 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodeOptionsOverlay.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodeOptionsOverlay.kt
 @@ -1,5 +1,6 @@
  package com.nuvio.tv.ui.screens.detail
  
 +import com.nuvio.tv.ui.v2.components.modFocusHighlight
+ import com.nuvio.tv.ui.util.towardEnd
+ import com.nuvio.tv.ui.util.isRtlLayout
  import android.content.Context
- import android.view.KeyEvent as AndroidKeyEvent
- import androidx.compose.animation.AnimatedContent
 @@ -631,19 +632,19 @@ private fun EpisodeOverlayActionButton(
      Button(
          onClick = action.onClick,
@@ -106,7 +106,7 @@ index 8b98dc2..b63f626 100644
          Text(action.label)
      }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodeRatingsSection.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodeRatingsSection.kt
-index c9b4b13..907dda7 100644
+index c9b4b139..907dda75 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodeRatingsSection.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodeRatingsSection.kt
 @@ -1,5 +1,6 @@
@@ -183,7 +183,7 @@ index c9b4b13..907dda7 100644
                              Column(
                                  modifier = Modifier
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodeShuffleDialog.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodeShuffleDialog.kt
-index 2937cc9..b436fc0 100644
+index 2937cc97..b436fc00 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodeShuffleDialog.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodeShuffleDialog.kt
 @@ -106,13 +106,13 @@ internal fun EpisodeShuffleDialog(
@@ -203,7 +203,7 @@ index 2937cc9..b436fc0 100644
                              includeWatched = include
                              selectedEpisode = readyPicker.pick(include)
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodeShufflePreview.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodeShufflePreview.kt
-index adae93e..7a78c13 100644
+index adae93eb..7a78c13e 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodeShufflePreview.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodeShufflePreview.kt
 @@ -111,7 +111,7 @@ internal fun EpisodeShufflePreview(
@@ -225,10 +225,10 @@ index adae93e..7a78c13 100644
                                  modifier = Modifier.focusProperties { up = backFocus; down = FocusRequester.Cancel }
                              ) {
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodesSection.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodesSection.kt
-index d0c8b41..6867dc4 100644
+index 94fa9f4c..3c07bcbf 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodesSection.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodesSection.kt
-@@ -331,7 +331,7 @@ private fun SeasonTab(
+@@ -340,7 +340,7 @@ private fun SeasonTab(
          RoundedCornerShape(
              when {
                  isPosterMode -> SEASON_TAB_POSTER_CORNER_RADIUS
@@ -237,7 +237,7 @@ index d0c8b41..6867dc4 100644
                  else -> 20.dp
              }
          )
-@@ -376,20 +376,20 @@ private fun SeasonTab(
+@@ -385,20 +385,20 @@ private fun SeasonTab(
              modifier = Modifier
                  .nuvioV2Focus(isFocused, tabShape)
                  .then(
@@ -262,7 +262,7 @@ index d0c8b41..6867dc4 100644
                                  topLeft = Offset((size.width - barWidth) / 2f, size.height - 4.dp.toPx() - barHeight),
                                  size = Size(barWidth, barHeight),
                                  cornerRadius = CornerRadius(barHeight / 2f)
-@@ -459,11 +459,11 @@ private fun SeasonTab(
+@@ -468,11 +468,11 @@ private fun SeasonTab(
              } else {
                  CardDefaults.colors(
                      containerColor = when {
@@ -276,7 +276,7 @@ index d0c8b41..6867dc4 100644
                  )
              },
              border = if (isPosterMode && isSelected && !rowHasFocus) selectedPosterTabBorder else tabBorder,
-@@ -477,7 +477,7 @@ private fun SeasonTab(
+@@ -486,7 +486,7 @@ private fun SeasonTab(
                      style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleMedium,
                      color = when {
                          compact && isFocused -> NuvioTheme.colors.TextPrimary
@@ -285,17 +285,17 @@ index d0c8b41..6867dc4 100644
                          isFocused || isSelected -> NuvioTheme.colors.OnSecondary
                          else -> Color(0xFFE8E8EC)
                      },
-@@ -1059,7 +1059,7 @@ private fun EpisodeCard(
-     if (isV2) {
+@@ -1095,7 +1095,7 @@ private fun EpisodeCard(
+         val stillScope = rememberCoroutineScope()
          Column(Modifier.width(cardMetrics.cardWidth)) {
              Card(onClick = cardClick,
 -                modifier = interactiveModifier.nuvioV2Focus(isFocused, shape),
 +                modifier = interactiveModifier.nuvioV2Focus(isFocused, shape, wash = false), // Nuvio Mod: no highlight over the thumbnail
                  shape = cardShape, colors = cardColors, border = cardBorder, scale = cardScale, glow = cardGlow) {
-                 Box(Modifier.fillMaxWidth().height(cardMetrics.cardHeight).clip(shape).background(cardBgColor)) {
-                     AsyncImage(thumbnailRequest, episode.title.localizeEpisodeTitle(context),
+                 Box(Modifier.fillMaxWidth().height(cardMetrics.cardHeight).clip(shape)
+                     .drawBehind { if (!stillCovers.value) drawRect(cardBgColor) }) {
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/FocusRestoreUtils.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/FocusRestoreUtils.kt
-index 4536976..8e57599 100644
+index 45369764..8e57599f 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/FocusRestoreUtils.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/FocusRestoreUtils.kt
 @@ -3,11 +3,12 @@ package com.nuvio.tv.ui.screens.detail
@@ -313,10 +313,10 @@ index 4536976..8e57599 100644
          if (requested) return true
          if (attempt < 3) {
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt
-index 6a12dbd..7aebdad 100644
+index 8e11f1fa..e78bcc6d 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt
-@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
+@@ -44,6 +44,7 @@ import androidx.compose.runtime.setValue
  import androidx.compose.ui.ExperimentalComposeUiApi
  import androidx.compose.ui.Alignment
  import androidx.compose.ui.Modifier
@@ -324,7 +324,7 @@ index 6a12dbd..7aebdad 100644
  import androidx.compose.foundation.horizontalScroll
  import androidx.compose.foundation.layout.offset
  import androidx.compose.foundation.rememberScrollState
-@@ -298,6 +299,14 @@ fun HeroContentSection(
+@@ -301,6 +302,14 @@ fun HeroContentSection(
          }
      }
      var logoLoaded by remember(logoUrl) { mutableStateOf(false) }
@@ -337,9 +337,9 @@ index 6a12dbd..7aebdad 100644
 +    }
 +    var modLogoAspect by remember(logoUrl) { mutableStateOf(cachedLogo?.intrinsicSize?.let { if (it.width > 0f && it.height > 0f) it.width / it.height else null }) }
      val shouldShowLogo =
-         logoUrl != null &&
+         logoUrl != null && !com.nuvio.tv.ui.components.titlesAsText() &&
              !(isTrailerPlaying && hideLogoDuringTrailer)
-@@ -325,7 +334,7 @@ fun HeroContentSection(
+@@ -328,7 +337,7 @@ fun HeroContentSection(
          label = "logoHeight"
      )
      val logoBottomPadding by animateDpAsState(
@@ -348,7 +348,7 @@ index 6a12dbd..7aebdad 100644
          animationSpec = tween(600),
          label = "logoPadding"
      )
-@@ -336,9 +345,14 @@ fun HeroContentSection(
+@@ -339,9 +348,14 @@ fun HeroContentSection(
      )
      // During a trailer the hero fills the screen so the logo sits at the bottom
      // on screens taller than the hero (lower-density TV boxes).
@@ -365,7 +365,7 @@ index 6a12dbd..7aebdad 100644
          animationSpec = tween(600),
          label = "heroHeight"
      )
-@@ -358,14 +372,16 @@ fun HeroContentSection(
+@@ -361,14 +375,16 @@ fun HeroContentSection(
                  .then(if (v2Hero) Modifier else Modifier.animateContentSize(
                      animationSpec = tween(600)
                  ))
@@ -385,7 +385,7 @@ index 6a12dbd..7aebdad 100644
                      contentAlignment = Alignment.CenterStart
                  ) {
                      // A remote logo must never leave the title blank while it loads.
-@@ -386,7 +402,10 @@ fun HeroContentSection(
+@@ -389,7 +405,10 @@ fun HeroContentSection(
                      AsyncImage(
                          model = logoModel,
                          contentDescription = meta.name,
@@ -397,7 +397,7 @@ index 6a12dbd..7aebdad 100644
                          onError = {
                              if (cachedLogo == null) logoUrl?.let { failedLogoUrls = failedLogoUrls + it }
                          },
-@@ -431,10 +450,18 @@ fun HeroContentSection(
+@@ -436,12 +455,20 @@ fun HeroContentSection(
                  enter = fadeIn(tween(NuvioMotion.tokens.durations.overlay)),
                  exit = fadeOut(tween(NuvioMotion.tokens.durations.overlay))
              ) {
@@ -411,6 +411,8 @@ index 6a12dbd..7aebdad 100644
 +                    Spacer(modifier = Modifier.height(14.dp)) // Nuvio Mod: room between the logo and the buttons
 +                    // Nuvio Mod: the buttons wait for the Play label (it showed a stand-in "Lecture" first), then fade in once.
 +                    val modPlayAlpha by androidx.compose.animation.core.animateFloatAsState(if (nextToWatch != null || !isPlayEnabled) 1f else 0f, androidx.compose.animation.core.tween(220), label = "modPlayLabel")
+                     val latestActionsFocusChanged by rememberUpdatedState(onActionsFocusChanged)
+                     DisposableEffect(Unit) { onDispose { latestActionsFocusChanged(false) } }
                      Row(
 -                        modifier = Modifier
 +                        modifier = with(com.nuvio.tv.ui.screens.home.ModHeroFlight) { Modifier.modFlightPageLate(0, fromAbove = true) } // Nuvio Mod: first in the block (her order), so first to come down in as the description lands
@@ -418,7 +420,7 @@ index 6a12dbd..7aebdad 100644
                              .then(
                                  if (com.nuvio.tv.domain.model.ScoutFeature.available) {
                                      Modifier
-@@ -476,7 +503,8 @@ fun HeroContentSection(
+@@ -484,7 +511,8 @@ fun HeroContentSection(
                              onClick = onToggleLibrary,
                              onLongPress = onLibraryLongPress,
                              busy = isLibraryPending,
@@ -428,7 +430,7 @@ index 6a12dbd..7aebdad 100644
                          )
  
                          if (canToggleWatched) {
-@@ -497,7 +525,8 @@ fun HeroContentSection(
+@@ -505,7 +533,8 @@ fun HeroContentSection(
                                  toggleable = true,
                                  selectedContainerColor = NuvioTheme.colors.Secondary,
                                  selectedContentColor = NuvioTheme.colors.OnSecondary,
@@ -438,7 +440,7 @@ index 6a12dbd..7aebdad 100644
                              )
                          }
  
-@@ -509,12 +538,13 @@ fun HeroContentSection(
+@@ -517,12 +546,13 @@ fun HeroContentSection(
                              )
                          }
  
@@ -454,7 +456,7 @@ index 6a12dbd..7aebdad 100644
                              )
                          }
  
-@@ -526,7 +556,8 @@ fun HeroContentSection(
+@@ -534,7 +564,8 @@ fun HeroContentSection(
                                  ),
                                  onClick = { if (!shuffleActionPending) onRandomEpisodeClick() },
                                  focusRequester = randomEpisodeFocusRequester,
@@ -464,7 +466,7 @@ index 6a12dbd..7aebdad 100644
                              )
                          }
  
-@@ -545,10 +576,18 @@ fun HeroContentSection(
+@@ -553,10 +584,18 @@ fun HeroContentSection(
                              }
                          }
                      }
@@ -487,7 +489,7 @@ index 6a12dbd..7aebdad 100644
                          Text(
                              text = creditLine,
                              style = MaterialTheme.typography.labelLarge.copy(
-@@ -566,48 +605,82 @@ fun HeroContentSection(
+@@ -574,48 +613,82 @@ fun HeroContentSection(
                      // null (indistinguishable from 'still loading'), so a reserved box would sit
                      // empty forever. Instead animate the row in when ratings actually arrive, so
                      // ratingless titles show nothing (no gap) and rated titles get a soft settle.
@@ -595,7 +597,7 @@ index 6a12dbd..7aebdad 100644
                  }
              }
          }
-@@ -626,6 +699,8 @@ internal fun PlayButton(
+@@ -634,6 +707,8 @@ internal fun PlayButton(
      restoreFocusToken: Int = 0,
      onFocusRestored: () -> Unit = {}
  ) {
@@ -604,7 +606,7 @@ index 6a12dbd..7aebdad 100644
      val isV2 = com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null
      val v2Cinematic = com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current?.visualStyle ==
          com.nuvio.tv.domain.model.VisualStyle.CINEMATIC_GLASS
-@@ -633,9 +708,10 @@ internal fun PlayButton(
+@@ -641,9 +716,10 @@ internal fun PlayButton(
      val longPressKeyTracker = rememberLongPressKeyTracker()
      val playFallbackLabel = stringResource(R.string.hero_play)
  
@@ -616,7 +618,7 @@ index 6a12dbd..7aebdad 100644
          }
      }
      val playPainter = rememberRawSvgPainter(rawIconRes = com.nuvio.tv.R.raw.ic_player_play)
-@@ -650,7 +726,7 @@ internal fun PlayButton(
+@@ -658,7 +734,7 @@ internal fun PlayButton(
              }
          },
          modifier = modifier
@@ -625,16 +627,16 @@ index 6a12dbd..7aebdad 100644
              .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
              .onFocusChanged {
                  if (it.hasFocus) com.nuvio.tv.core.performance.DetailEntryTrace.mark("controls_focus", once = true)
-@@ -690,7 +766,7 @@ internal fun PlayButton(
+@@ -698,7 +774,7 @@ internal fun PlayButton(
                  }
                  false
              }
 -            .focusProperties { up = FocusRequester.Cancel }
 +            .focusProperties { up = modMenuUp }
+             .then(with(com.nuvio.tv.ui.v2.components.ObsidianGlass) { Modifier.originalButtonRing(RoundedCornerShape(NuvioTheme.spacing.xxl)) })
              .then(
                  if (text == null) {
-                     Modifier.semantics { this.contentDescription = playFallbackLabel }
-@@ -702,7 +778,7 @@ internal fun PlayButton(
+@@ -711,7 +787,7 @@ internal fun PlayButton(
          colors = ButtonDefaults.colors(
              containerColor = if (isV2) Color.Transparent else NuvioTheme.colors.Secondary,
              focusedContainerColor = if (isV2) {
@@ -643,7 +645,7 @@ index 6a12dbd..7aebdad 100644
              } else {
                  NuvioTheme.colors.Secondary
              },
-@@ -710,15 +786,15 @@ internal fun PlayButton(
+@@ -719,15 +795,15 @@ internal fun PlayButton(
              focusedContentColor = if (isV2) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.OnSecondary
          ),
          shape = ButtonDefaults.shape(
@@ -651,7 +653,7 @@ index 6a12dbd..7aebdad 100644
 +            shape = RoundedCornerShape(if (isV2) com.nuvio.tv.ui.v2.components.ModLook.DETAIL_BUTTON_RADIUS else NuvioTheme.spacing.xxl) /* Nuvio Mod: rounder */
          ),
          border = if (isV2) ButtonDefaults.border() else ButtonDefaults.border(
-             focusedBorder = Border(
+             focusedBorder = if (com.nuvio.tv.ui.v2.components.ObsidianGlass.originalCutRing()) Border.None else Border(
                  border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
 -                shape = RoundedCornerShape(if (isV2) 8.dp else NuvioTheme.spacing.xxl)
 +                shape = RoundedCornerShape(if (isV2) com.nuvio.tv.ui.v2.components.ModLook.DETAIL_BUTTON_RADIUS else NuvioTheme.spacing.xxl) /* Nuvio Mod: rounder */
@@ -662,7 +664,7 @@ index 6a12dbd..7aebdad 100644
      ) {
          Row(
              verticalAlignment = Alignment.CenterVertically,
-@@ -742,7 +818,7 @@ internal fun PlayButton(
+@@ -751,7 +827,7 @@ internal fun PlayButton(
              ) {
                  Text(
                      text = text ?: stringResource(R.string.player_pill_play),
@@ -671,7 +673,7 @@ index 6a12dbd..7aebdad 100644
                  )
              }
          }
-@@ -758,20 +834,24 @@ private fun ScoutRateButton(
+@@ -767,20 +843,24 @@ private fun ScoutRateButton(
      onClick: () -> Unit,
      onFocused: () -> Unit
  ) {
@@ -699,25 +701,25 @@ index 6a12dbd..7aebdad 100644
          }
          return
      }
-@@ -782,7 +862,7 @@ private fun ScoutRateButton(
+@@ -791,7 +871,7 @@ private fun ScoutRateButton(
              .size(NuvioTheme.spacing.xxxl)
              .nuvioControlSurface(CircleShape)
              .onFocusChanged { if (it.isFocused) onFocused() }
 -            .focusProperties { up = FocusRequester.Cancel }
 +            .focusProperties { up = modMenuUp }
+             .then(with(com.nuvio.tv.ui.v2.components.ObsidianGlass) { Modifier.originalButtonRing(CircleShape) })
              .semantics { contentDescription = label },
          colors = IconButtonDefaults.colors(
-             containerColor = if (rating != null) secondary else NuvioTheme.colors.BackgroundCard,
-@@ -791,7 +871,7 @@ private fun ScoutRateButton(
+@@ -801,7 +881,7 @@ private fun ScoutRateButton(
              focusedContentColor = NuvioTheme.colors.OnSecondary
          ),
          border = IconButtonDefaults.border(
--            focusedBorder = Border(border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs), shape = CircleShape)
-+            focusedBorder = Border(border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)), shape = CircleShape)
+-            focusedBorder = if (com.nuvio.tv.ui.v2.components.ObsidianGlass.originalCutRing()) Border.None else Border(border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs), shape = CircleShape)
++            focusedBorder = if (com.nuvio.tv.ui.v2.components.ObsidianGlass.originalCutRing()) Border.None else Border(border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)), shape = CircleShape)
          ),
          shape = IconButtonDefaults.shape(shape = CircleShape)
      ) {
-@@ -808,11 +888,14 @@ private fun ActionIconButtonPainter(
+@@ -818,11 +898,14 @@ private fun ActionIconButtonPainter(
      contentDescription: String,
      onClick: () -> Unit,
      onFocused: () -> Unit = {},
@@ -734,16 +736,16 @@ index 6a12dbd..7aebdad 100644
              Icon(painter, null, Modifier.size(17.dp))
          }
          return
-@@ -826,7 +909,7 @@ private fun ActionIconButtonPainter(
+@@ -836,7 +919,7 @@ private fun ActionIconButtonPainter(
              .onFocusChanged { state ->
                  if (state.isFocused) onFocused()
              }
--            .focusProperties { up = FocusRequester.Cancel },
-+            .focusProperties { up = modMenuUp },
+-            .focusProperties { up = FocusRequester.Cancel }
++            .focusProperties { up = modMenuUp }
+             .then(with(com.nuvio.tv.ui.v2.components.ObsidianGlass) { Modifier.originalButtonRing(CircleShape) }),
          scale = if (isV2) IconButtonDefaults.scale(focusedScale = 1f) else IconButtonDefaults.scale(),
          colors = IconButtonDefaults.colors(
-             containerColor = if (isV2) Color.Transparent else NuvioTheme.colors.BackgroundCard,
-@@ -869,11 +952,14 @@ private fun ActionIconButton(
+@@ -880,11 +963,14 @@ private fun ActionIconButton(
      selectedContentColor: Color = Color.Black,
      busy: Boolean = false,
      onFocused: () -> Unit = {},
@@ -760,16 +762,16 @@ index 6a12dbd..7aebdad 100644
              when {
                  busy -> LoadingIndicator(Modifier.size(17.dp), color = androidx.tv.material3.LocalContentColor.current)
                  icon != null -> Icon(icon, null, Modifier.size(17.dp))
-@@ -933,7 +1019,7 @@ private fun ActionIconButton(
+@@ -944,7 +1030,7 @@ private fun ActionIconButton(
                  }
                  false
              }
 -            .focusProperties { up = FocusRequester.Cancel }
 +            .focusProperties { up = modMenuUp }
+             .then(with(com.nuvio.tv.ui.v2.components.ObsidianGlass) { Modifier.originalButtonRing(CircleShape) })
              .semantics {
                  if (toggleable) {
-                     role = Role.Checkbox
-@@ -1048,50 +1134,81 @@ private fun MetaInfoRow(
+@@ -1060,50 +1146,81 @@ private fun MetaInfoRow(
  
      Column(verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)) {
          // Primary row: Genres, Release, Ratings
@@ -875,7 +877,7 @@ index 6a12dbd..7aebdad 100644
                          color = NuvioTheme.extendedColors.textSecondary
                      )
                  }
-@@ -1099,6 +1216,7 @@ private fun MetaInfoRow(
+@@ -1111,6 +1228,7 @@ private fun MetaInfoRow(
  
              tmdbRating?.let { rating ->
                  Row(
@@ -883,7 +885,7 @@ index 6a12dbd..7aebdad 100644
                      verticalAlignment = Alignment.CenterVertically,
                      horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)
                  ) {
-@@ -1111,7 +1229,7 @@ private fun MetaInfoRow(
+@@ -1123,7 +1241,7 @@ private fun MetaInfoRow(
                      val ratingText = remember(rating) { (rating * 10).toInt().toString() }
                      Text(
                          text = ratingText,
@@ -892,7 +894,7 @@ index 6a12dbd..7aebdad 100644
                          color = NuvioTheme.extendedColors.textSecondary
                      )
                  }
-@@ -1119,7 +1237,7 @@ private fun MetaInfoRow(
+@@ -1131,7 +1249,7 @@ private fun MetaInfoRow(
          }
  
          // Secondary row: Runtime, Age Rating, Status, Country, Language
@@ -901,7 +903,7 @@ index 6a12dbd..7aebdad 100644
              Row(
                  horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
                  verticalAlignment = Alignment.CenterVertically
-@@ -1299,7 +1417,7 @@ private fun formatRuntime(runtime: String): String? {
+@@ -1296,7 +1414,7 @@ private fun formatRuntime(runtime: String): String? {
  private fun MetaInfoDivider() {
      Text(
          text = "•",
@@ -910,7 +912,7 @@ index 6a12dbd..7aebdad 100644
          color = NuvioTheme.extendedColors.textTertiary
      )
  }
-@@ -1308,12 +1426,14 @@ private fun MetaInfoDivider() {
+@@ -1305,12 +1423,14 @@ private fun MetaInfoDivider() {
  @OptIn(ExperimentalTvMaterial3Api::class)
  @Composable
  private fun V2DetailGlassAction(label: String, onClick: () -> Unit, onFocused: () -> Unit,
@@ -926,7 +928,7 @@ index 6a12dbd..7aebdad 100644
          .onPreviewKeyEvent { event ->
              val native = event.nativeKeyEvent
              if (onLongPress != null && native.keyCode == AndroidKeyEvent.KEYCODE_MENU) {
-@@ -1323,8 +1443,12 @@ private fun V2DetailGlassAction(label: String, onClick: () -> Unit, onFocused: (
+@@ -1320,8 +1440,12 @@ private fun V2DetailGlassAction(label: String, onClick: () -> Unit, onFocused: (
                  if (native.action == AndroidKeyEvent.ACTION_UP) consumed = false
                  true
              } else false
@@ -943,7 +945,7 @@ index 6a12dbd..7aebdad 100644
      }
  }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
-index 4c6f044..8018669 100644
+index 7d3c3234..0391219e 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
 @@ -1,5 +1,6 @@
@@ -953,7 +955,7 @@ index 4c6f044..8018669 100644
  import androidx.compose.ui.platform.LocalFocusManager
  import androidx.compose.ui.focus.FocusDirection
  import androidx.compose.ui.draw.drawWithContent
-@@ -120,6 +121,7 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
+@@ -124,6 +125,7 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
  import androidx.tv.material3.MaterialTheme
  import androidx.tv.material3.Text
  import coil3.compose.AsyncImage
@@ -961,7 +963,7 @@ index 4c6f044..8018669 100644
  import coil3.imageLoader
  import coil3.memory.MemoryCache
  import coil3.request.ImageRequest
-@@ -461,6 +463,7 @@ private fun applyDither(bmp: android.graphics.Bitmap) {
+@@ -530,6 +532,7 @@ private fun applyDither(bmp: android.graphics.Bitmap) {
  @Composable
  fun MetaDetailsScreen(
      viewModel: MetaDetailsViewModel = hiltViewModel(),
@@ -969,25 +971,25 @@ index 4c6f044..8018669 100644
      returnFocusSeason: Int? = null,
      returnFocusEpisode: Int? = null,
      heroRestoreToken: Int = 0,
-@@ -607,6 +610,8 @@ fun MetaDetailsScreen(
+@@ -676,6 +679,8 @@ fun MetaDetailsScreen(
      val childOverlayVisible = LocalDetailChildOverlayVisible.current
      val focusManager = LocalFocusManager.current
      val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 +    val modPageOwner = LocalLifecycleOwner.current // Nuvio Mod: this page's back stack entry
 +    androidx.compose.runtime.SideEffect { com.nuvio.tv.ui.navigation.ModBackOnPress.page(modPageOwner, !childOverlayVisible && selectedComment == null && !uiState.isSharedTrailerOverlayVisible && !uiState.isTrailerPlaying) } // Nuvio Mod: Back on press
+     var heroActionsFocused by remember { mutableStateOf(false) }
      BackHandler(enabled = !childOverlayVisible) {
          if (selectedComment != null) {
-             commentOverlayDirection = 0
-@@ -723,7 +728,7 @@ fun MetaDetailsScreen(
+@@ -794,7 +799,7 @@ fun MetaDetailsScreen(
      Box(
          modifier = Modifier
              .fillMaxSize()
 -            .background(NuvioTheme.colors.Background)
 +            .then(with(com.nuvio.tv.ui.screens.home.ModHeroFlight) { Modifier.modFlightPageBackground(NuvioTheme.colors.Background) }) // Nuvio Mod: see-through while Home's block glides in (was .background)
              .onPreviewKeyEvent { keyEvent ->
-                 when (autoPreviewPlayKeyAction(currentIsAutoPreview, keyEvent.nativeKeyEvent.keyCode, keyEvent.nativeKeyEvent.action)) {
-                     AutoPreviewPlayKey.PLAY -> {
-@@ -831,6 +836,16 @@ fun MetaDetailsScreen(
+                 when (
+                     previewWakeKeyStep(
+@@ -925,6 +930,16 @@ fun MetaDetailsScreen(
                  true
              }
      ) {
@@ -1004,7 +1006,7 @@ index 4c6f044..8018669 100644
          PersistentDetailBackdrop(
              url = detailBackdrop.url,
              owner = uiState.meta?.let { "${it.apiType}:${it.id}" },
-@@ -840,7 +855,7 @@ fun MetaDetailsScreen(
+@@ -934,7 +949,7 @@ fun MetaDetailsScreen(
                  uiState.pauseBackgroundTrailerOnScroll,
                  scrolledPastHero
              ),
@@ -1013,7 +1015,7 @@ index 4c6f044..8018669 100644
              scrolledPastHero = scrolledPastHero,
              onLoaded = { settledBackdropUrl = it },
              onFailed = onBackdropFailed
-@@ -852,6 +867,8 @@ fun MetaDetailsScreen(
+@@ -946,6 +961,8 @@ fun MetaDetailsScreen(
                  } else if (queuedPlayPress) {
                      PlaybackHandoffBackdrop(backdropUrl = detailBackdrop.url ?: heroBackdropUrl)
                      LoadingIndicator(modifier = Modifier.fillMaxSize())
@@ -1022,22 +1024,21 @@ index 4c6f044..8018669 100644
                  } else {
                      MetaDetailsSkeleton(backdropAware = detailBackdrop.url != null)
                  }
-@@ -1537,7 +1554,13 @@ private fun MetaDetailsContent(
- ) {
-     val playbackAvailability = LocalPlaybackAvailability.current
-     // Restored secondary focus must remain immediately reachable.
--    val secondaryReady = secondaryContentReady || (detailReturnEpisodeFocusRequest?.season != null && detailReturnEpisodeFocusRequest.episode != null)
-+    // Nuvio Mod: once shown for an episode request (e.g. Back from the player), the rows stay. Consuming the request
-+    // (focus landed on the episode) before the hero picture is in used to remove them, dropping focus to the top.
+@@ -1636,7 +1653,12 @@ private fun MetaDetailsContent(
+     val returnEpisodeFocusPending = detailReturnEpisodeFocusRequest?.season != null && detailReturnEpisodeFocusRequest.episode != null
+     var secondaryShownForReturn by remember(meta.id) { mutableStateOf(false) }
+     SideEffect { if (returnEpisodeFocusPending) secondaryShownForReturn = true }
+-    val secondaryReady = detailSecondaryContentShown(secondaryContentReady, returnEpisodeFocusPending, secondaryShownForReturn)
++    // Nuvio Mod: once shown, the rows stay for this title (saved, so also after Back from the player).
 +    var modSecondaryShown by rememberSaveable(meta.id) { mutableStateOf(false) }
-+    val secondaryReady = modSecondaryShown || secondaryContentReady || (detailReturnEpisodeFocusRequest?.season != null && detailReturnEpisodeFocusRequest.episode != null)
++    val secondaryReady = modSecondaryShown || detailSecondaryContentShown(secondaryContentReady, returnEpisodeFocusPending, secondaryShownForReturn)
 +    if (secondaryReady && !modSecondaryShown) {
 +        androidx.compose.runtime.SideEffect { modSecondaryShown = true }
 +    }
      var pendingDown by remember { mutableStateOf(false) }
      var secondaryDemanded by rememberSaveable(meta.id) { mutableStateOf(false) }
      val detailFocusManager = LocalFocusManager.current
-@@ -2434,9 +2457,12 @@ private fun MetaDetailsContent(
+@@ -2633,9 +2655,12 @@ private fun MetaDetailsContent(
              detailReturnEpisodeFocusRequest?.episode == null &&
              !isTrailerPlaying
          ) {
@@ -1052,7 +1053,7 @@ index 4c6f044..8018669 100644
                  delay(80)
              }
          }
-@@ -3824,7 +3850,10 @@ private fun BackdropLayer(
+@@ -4098,7 +4123,10 @@ private fun BackdropLayer(
          animationSpec = tween(durationMillis = if (isScrolledPastHero) 300 else 800),
          label = "gradientFade"
      )
@@ -1063,7 +1064,7 @@ index 4c6f044..8018669 100644
          TrailerPlayer(
              trailerUrl = trailerUrl,
              trailerAudioUrl = trailerAudioUrl,
-@@ -3845,11 +3874,13 @@ private fun BackdropLayer(
+@@ -4119,11 +4147,13 @@ private fun BackdropLayer(
                      compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                  }
          )
@@ -1077,7 +1078,7 @@ index 4c6f044..8018669 100644
                          if (pureDark && !isTrailerPlaying) drawRect(Color(0xFF03080D), alpha = 0.08f)
                          if (gradientAlphaState.value > 0f) {
                              val srcWidth = kotlin.math.ceil(leftGradient.width * LEFT_GRADIENT_FADE_FRACTION).toInt()
-@@ -3964,18 +3995,21 @@ private fun PeopleSectionTabButton(
+@@ -4238,18 +4268,21 @@ private fun PeopleSectionTabButton(
              .semantics {
                  role = Role.Tab
                  this.selected = selected
@@ -1103,7 +1104,7 @@ index 4c6f044..8018669 100644
      ) {
          Text(
              text = label,
-@@ -3985,7 +4019,8 @@ private fun PeopleSectionTabButton(
+@@ -4259,7 +4292,8 @@ private fun PeopleSectionTabButton(
                  selected -> NuvioTheme.colors.TextPrimary.copy(alpha = 0.92f)
                  else -> NuvioTheme.colors.TextPrimary.copy(alpha = 0.55f)
              },
@@ -1114,10 +1115,10 @@ index 4c6f044..8018669 100644
      }
  }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
-index 5147183..f858516 100644
+index 7309e7dd..4cfef55d 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
-@@ -247,9 +247,9 @@ class MetaDetailsViewModel @Inject constructor(
+@@ -250,9 +250,9 @@ class MetaDetailsViewModel @Inject constructor(
          )
  
      val heroSourceLineEnabled: kotlinx.coroutines.flow.StateFlow<Boolean> = playerSettingsDataStore.playerSettings
@@ -1129,7 +1130,7 @@ index 5147183..f858516 100644
  
      /**
       * Kick the stream prefetch as early as the play target is knowable -
-@@ -1223,12 +1223,17 @@ class MetaDetailsViewModel @Inject constructor(
+@@ -1229,12 +1229,17 @@ class MetaDetailsViewModel @Inject constructor(
                  )
              }
  
@@ -1147,7 +1148,7 @@ index 5147183..f858516 100644
              val preferExternal = layoutPreferenceDataStore.preferExternalMetaAddonDetail.first()
  
              if (preferExternal) {
-@@ -1276,6 +1281,7 @@ class MetaDetailsViewModel @Inject constructor(
+@@ -1282,6 +1287,7 @@ class MetaDetailsViewModel @Inject constructor(
                  }
  
                  if (preferredMeta != null) {
@@ -1155,7 +1156,7 @@ index 5147183..f858516 100644
                      applyMetaWithEnrichment(preferredMeta)
                  } else {
                      metaRepository.getMetaFromAllAddons(type = itemType, id = metaLookupId).flowOn(MetaCaller(TITLE_PAGE_META_CALLER)).collect { result ->
-@@ -1414,6 +1420,7 @@ class MetaDetailsViewModel @Inject constructor(
+@@ -1420,6 +1426,7 @@ class MetaDetailsViewModel @Inject constructor(
      private fun publishMetaToUi(addonMeta: Meta, cachedMdbListRatings: CachedMdbListRatings? = null) {
          com.nuvio.tv.core.performance.DetailEntryTrace.mark("metadata_publish")
          val meta = calendarComingUp.withEarlierReleases(addonMeta)
@@ -1163,7 +1164,7 @@ index 5147183..f858516 100644
          // Update the effective content ID so watch-progress observers pick up
          // the canonical ID (e.g. IMDB "tt0396375") instead of the navigation ID
          // (which may be "tmdb:13836").  Don't downgrade from an IMDB ID to a
-@@ -1482,6 +1489,8 @@ class MetaDetailsViewModel @Inject constructor(
+@@ -1488,6 +1495,8 @@ class MetaDetailsViewModel @Inject constructor(
  
      private fun applyMeta(meta: Meta, cachedMdbListRatings: CachedMdbListRatings? = null) {
          publishMetaToUi(meta, cachedMdbListRatings)
@@ -1172,7 +1173,7 @@ index 5147183..f858516 100644
          // Calculate next to watch after meta is loaded
          reevaluateSeriesWatchedBadge()
          calculateNextToWatch()
-@@ -1498,8 +1507,11 @@ class MetaDetailsViewModel @Inject constructor(
+@@ -1504,8 +1513,11 @@ class MetaDetailsViewModel @Inject constructor(
      /** Metadata timing instrument (grep anchor: MetaTiming). Set in loadMeta. */
      @Volatile
      private var metaLoadStartMs: Long = 0L
@@ -1185,7 +1186,7 @@ index 5147183..f858516 100644
          // Addon text is published first; TMDB hero artwork is published separately
          // before supplementary enrichment. META_APPLY records the final enriched state.
          android.util.Log.i(
-@@ -1947,6 +1959,15 @@ class MetaDetailsViewModel @Inject constructor(
+@@ -1969,6 +1981,15 @@ class MetaDetailsViewModel @Inject constructor(
  
      private class CachedMdbListRatings(val ratings: MDBListRatings, val order: List<String>)
  
@@ -1201,7 +1202,7 @@ index 5147183..f858516 100644
      private suspend fun loadMDBListRatings(meta: Meta) {
          val settings = mdbListSettingsDataStore.settings.first()
          val isMdbListActive = mdbListRepository.isAvailable(settings)
-@@ -1960,7 +1981,8 @@ class MetaDetailsViewModel @Inject constructor(
+@@ -1982,7 +2003,8 @@ class MetaDetailsViewModel @Inject constructor(
  
          _uiState.update { state ->
              state.copy(
@@ -1211,7 +1212,7 @@ index 5147183..f858516 100644
                  mdbListRatingOrder = settings.enabledRatingOrder(),
                  isMdbListRatingsActive = isMdbListActive
              )
-@@ -2119,7 +2141,7 @@ class MetaDetailsViewModel @Inject constructor(
+@@ -2141,7 +2163,7 @@ class MetaDetailsViewModel @Inject constructor(
                          _uiState.update { state ->
                              val current = state.meta ?: meta
                              state.copy(
@@ -1220,7 +1221,7 @@ index 5147183..f858516 100644
                                      background = if (settings.useArtwork) hero.backdrop ?: current.background else current.background,
                                      logo = if (settings.useArtwork) hero.logo ?: current.logo else current.logo,
                                      description = if (settings.useBasicInfo) hero.description ?: current.description else current.description,
-@@ -2153,14 +2175,16 @@ class MetaDetailsViewModel @Inject constructor(
+@@ -2175,14 +2197,16 @@ class MetaDetailsViewModel @Inject constructor(
  
          var updated = meta
  
@@ -1239,7 +1240,7 @@ index 5147183..f858516 100644
              updated = updated.copy(
                  name = enrichment.localizedTitle ?: updated.name,
                  description = enrichment.description ?: updated.description
-@@ -2175,7 +2199,7 @@ class MetaDetailsViewModel @Inject constructor(
+@@ -2197,7 +2221,7 @@ class MetaDetailsViewModel @Inject constructor(
              _uiState.update { it.copy(tmdbRating = enrichment.rating.toFloat()) }
          }
  
@@ -1248,7 +1249,7 @@ index 5147183..f858516 100644
              updated = updated.copy(
                  runtime = enrichment.runtimeMinutes?.toString() ?: updated.runtime,
                  status = enrichment.status ?: updated.status,
-@@ -2293,6 +2317,8 @@ class MetaDetailsViewModel @Inject constructor(
+@@ -2315,6 +2339,8 @@ class MetaDetailsViewModel @Inject constructor(
      ): List<Video> = videos.map { video ->
          val key = if (video.season != null && video.episode != null) video.season to video.episode else null
          val ep = key?.let { episodeMap[it] }
@@ -1259,7 +1260,7 @@ index 5147183..f858516 100644
              overview = if (settings.useEpisodes) ep?.overview ?: video.overview else video.overview,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModDetailsComplete.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModDetailsComplete.kt
 new file mode 100644
-index 0000000..0fec107
+index 00000000..0fec107a
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModDetailsComplete.kt
 @@ -0,0 +1,56 @@
@@ -1321,7 +1322,7 @@ index 0000000..0fec107
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModHeroReserve.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModHeroReserve.kt
 new file mode 100644
-index 0000000..14a0176
+index 00000000..14a0176d
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModHeroReserve.kt
 @@ -0,0 +1,94 @@
@@ -1421,7 +1422,7 @@ index 0000000..14a0176
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModRatingsBadge.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModRatingsBadge.kt
 new file mode 100644
-index 0000000..b0f20a9
+index 00000000..b0f20a92
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModRatingsBadge.kt
 @@ -0,0 +1,25 @@
