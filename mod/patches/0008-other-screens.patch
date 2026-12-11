@@ -24,10 +24,32 @@ index 68620e76..ce357ebc 100644
                  setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
              }
          }
+diff --git a/app/src/full/java/com/nuvio/tv/updater/UpdatePreferences.kt b/app/src/full/java/com/nuvio/tv/updater/UpdatePreferences.kt
+index 69d2b22a..9d7cf7c4 100644
+--- a/app/src/full/java/com/nuvio/tv/updater/UpdatePreferences.kt
++++ b/app/src/full/java/com/nuvio/tv/updater/UpdatePreferences.kt
+@@ -78,7 +78,7 @@ class UpdatePreferences @Inject constructor(
+     }
+ 
+     val autoInstallEnabled: Flow<Boolean> = preferences.map { prefs ->
+-        prefs[autoInstallEnabledKey] ?: false
++        prefs[autoInstallEnabledKey] ?: true // Nuvio Mod: PG Prime installs its updates by itself in the background (her choice)
+     }
+ 
+     /** The update already downloaded, if any, so it survives the app being closed. */
 diff --git a/app/src/full/java/com/nuvio/tv/updater/UpdateViewModel.kt b/app/src/full/java/com/nuvio/tv/updater/UpdateViewModel.kt
-index 9fd83748..6505207c 100644
+index 9fd83748..32d3704a 100644
 --- a/app/src/full/java/com/nuvio/tv/updater/UpdateViewModel.kt
 +++ b/app/src/full/java/com/nuvio/tv/updater/UpdateViewModel.kt
+@@ -38,7 +38,7 @@ data class UpdateUiState(
+     val errorMessage: String? = null,
+     val feedbackMessage: String? = null,
+     val updateBannerEnabled: Boolean = true,
+-    val autoInstallEnabled: Boolean = false,
++    val autoInstallEnabled: Boolean = true, // Nuvio Mod: as UpdatePreferences
+     val autoInstallSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+     val autoInstallNoticeEnabled: Boolean = true,
+     /** Updates the user installs carry dex metadata; off sends them through the system installer screen. */
 @@ -327,6 +327,8 @@ class UpdateViewModel @Inject constructor(
                  if (useSystemInstaller) {
                      runCatching { ApkInstaller.launchSystemInstaller(context, apkFile) }
