@@ -434,7 +434,7 @@ index 00000000..6e21db87
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt b/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt
-index 312a94ae..fcce5669 100644
+index 312a94ae..648227c1 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt
 @@ -85,7 +85,8 @@ fun NuvioNavHost(
@@ -589,7 +589,15 @@ index 312a94ae..fcce5669 100644
                  onBackPress = onBackPress@{ currentVideoId, currentSeason, currentEpisode, autoPlayEnabled, playbackCompleted ->
                      val args = backStackEntry.arguments
                      if (scoutMixNav.backPressed(args?.getString("contentId"), watched = playbackCompleted) &&
-@@ -1288,7 +1312,7 @@ private fun PlaybackNavHost(
+@@ -1013,6 +1037,7 @@ private fun PlaybackNavHost(
+                     val focusSeason = currentSeason ?: initialSeason
+                     val focusEpisode = currentEpisode ?: initialEpisode
+                     fun returnToDetail() {
++                        com.nuvio.tv.ui.screens.detail.ModExitHandoff.toPage(args?.getString("backdrop"), focusSeason != null && focusEpisode != null) // Nuvio Mod
+                         val detailEntry = navController.currentBackStack.value
+                             .lastOrNull {
+                                 val itemId = it.arguments?.getString("itemId").orEmpty()
+@@ -1288,7 +1313,7 @@ private fun PlaybackNavHost(
                          }
                      }
                  }
@@ -598,7 +606,7 @@ index 312a94ae..fcce5669 100644
          }
  
          composable(Screen.ScoutAsk.route) {
-@@ -1373,6 +1397,7 @@ private fun PlaybackNavHost(
+@@ -1373,6 +1398,7 @@ private fun PlaybackNavHost(
          rootComposable(Screen.Search.route) { backStackEntry ->
              val searchViewModel: com.nuvio.tv.ui.screens.search.SearchViewModel =
                  androidx.hilt.navigation.compose.hiltViewModel(backStackEntry)
@@ -606,7 +614,7 @@ index 312a94ae..fcce5669 100644
              SearchScreen(
                  viewModel = searchViewModel,
                  onAskScout = { question -> navController.navigate(Screen.ScoutAskQuestion.createRoute(question)) },
-@@ -1392,7 +1417,11 @@ private fun PlaybackNavHost(
+@@ -1392,7 +1418,11 @@ private fun PlaybackNavHost(
                          Screen.CatalogSeeAll.createRoute(catalogId, addonId, type, fromSearch = true)
                      )
                  },

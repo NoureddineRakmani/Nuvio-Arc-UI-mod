@@ -1003,7 +1003,7 @@ index 8e11f1fa..6e5232fc 100644
      }
  }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
-index 7d3c3234..5236f856 100644
+index 7d3c3234..665caaca 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
 @@ -1,5 +1,6 @@
@@ -1066,14 +1066,15 @@ index 7d3c3234..5236f856 100644
              .onPreviewKeyEvent { keyEvent ->
                  when (
                      previewWakeKeyStep(
-@@ -925,6 +940,20 @@ fun MetaDetailsScreen(
+@@ -925,6 +940,21 @@ fun MetaDetailsScreen(
                  true
              }
      ) {
 +        // Nuvio Mod: a player release held after Back waits while this page still waits for its content (ModExitRelease).
 +        val modPageLoading = uiState.isLoading
-+        SideEffect { com.nuvio.tv.core.player.ModExitRelease.pageLoading = modPageLoading }
-+        DisposableEffect(Unit) { onDispose { com.nuvio.tv.core.player.ModExitRelease.pageLoading = false } }
++        val modPageToken = remember { Any() }
++        SideEffect { com.nuvio.tv.core.player.ModExitRelease.pageWaiting(modPageToken, modPageLoading) }
++        DisposableEffect(Unit) { onDispose { com.nuvio.tv.core.player.ModExitRelease.pageWaiting(modPageToken, false) } }
 +        // Nuvio Mod: Home's picture of this title, from the first frame until the page's own backdrop is in.
 +        if (modSeedImage != null && settledBackdropUrl == null) {
 +            val seedContext = LocalContext.current
@@ -1087,7 +1088,7 @@ index 7d3c3234..5236f856 100644
          PersistentDetailBackdrop(
              url = detailBackdrop.url,
              owner = uiState.meta?.let { "${it.apiType}:${it.id}" },
-@@ -934,7 +963,7 @@ fun MetaDetailsScreen(
+@@ -934,7 +964,7 @@ fun MetaDetailsScreen(
                  uiState.pauseBackgroundTrailerOnScroll,
                  scrolledPastHero
              ),
@@ -1096,7 +1097,7 @@ index 7d3c3234..5236f856 100644
              scrolledPastHero = scrolledPastHero,
              onLoaded = { settledBackdropUrl = it },
              onFailed = onBackdropFailed
-@@ -946,6 +975,8 @@ fun MetaDetailsScreen(
+@@ -946,6 +976,8 @@ fun MetaDetailsScreen(
                  } else if (queuedPlayPress) {
                      PlaybackHandoffBackdrop(backdropUrl = detailBackdrop.url ?: heroBackdropUrl)
                      LoadingIndicator(modifier = Modifier.fillMaxSize())
@@ -1105,7 +1106,7 @@ index 7d3c3234..5236f856 100644
                  } else {
                      MetaDetailsSkeleton(backdropAware = detailBackdrop.url != null)
                  }
-@@ -1636,7 +1667,12 @@ private fun MetaDetailsContent(
+@@ -1636,7 +1668,12 @@ private fun MetaDetailsContent(
      val returnEpisodeFocusPending = detailReturnEpisodeFocusRequest?.season != null && detailReturnEpisodeFocusRequest.episode != null
      var secondaryShownForReturn by remember(meta.id) { mutableStateOf(false) }
      SideEffect { if (returnEpisodeFocusPending) secondaryShownForReturn = true }
@@ -1119,7 +1120,7 @@ index 7d3c3234..5236f856 100644
      var pendingDown by remember { mutableStateOf(false) }
      var secondaryDemanded by rememberSaveable(meta.id) { mutableStateOf(false) }
      val detailFocusManager = LocalFocusManager.current
-@@ -1661,7 +1697,17 @@ private fun MetaDetailsContent(
+@@ -1661,7 +1698,17 @@ private fun MetaDetailsContent(
      }
      val nestedPrefetchStrategy = remember { LazyListPrefetchStrategy(nestedPrefetchItemCount = 2) }
      val detailCacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 1f, behindFraction = 1f) }
@@ -1128,17 +1129,17 @@ index 7d3c3234..5236f856 100644
 +    // the top) starts on the episodes row Arc's return scrolls to, instead of showing its top first and then jumping down.
 +    val modStartOnEpisodes = returnEpisodeFocusPending && isSeries && !com.nuvio.tv.ui.screens.home.ModHeroFlight.glideRunning
 +    val listState = rememberLazyListState(cacheWindow = detailCacheWindow,
-+        initialFirstVisibleItemIndex = if (modStartOnEpisodes) 1 else 0)
++        initialFirstVisibleItemIndex = if (modStartOnEpisodes) MOD_EPISODES_SECTION_INDEX else 0)
 +    // Nuvio Mod: a page that stayed under the player gets back the scroll it had (the top, where Play was pressed) and
 +    // ignores the start above: moved to the episodes row before it draws (it showed its top ~0.5 s, then jumped, 2026-12-11).
 +    remember(detailReturnEpisodeFocusRequest) {
-+        if (modStartOnEpisodes && listState.firstVisibleItemIndex == 0) listState.requestScrollToItem(1)
++        if (modStartOnEpisodes && listState.firstVisibleItemIndex == 0) listState.requestScrollToItem(MOD_EPISODES_SECTION_INDEX)
 +        0
 +    }
      val castRowListState = rememberLazyListState(prefetchStrategy = nestedPrefetchStrategy)
      val moreLikeThisListState = rememberLazyListState(prefetchStrategy = nestedPrefetchStrategy)
      val trailerListState = rememberLazyListState(prefetchStrategy = nestedPrefetchStrategy)
-@@ -2633,9 +2679,12 @@ private fun MetaDetailsContent(
+@@ -2633,9 +2680,12 @@ private fun MetaDetailsContent(
              detailReturnEpisodeFocusRequest?.episode == null &&
              !isTrailerPlaying
          ) {
@@ -1153,16 +1154,24 @@ index 7d3c3234..5236f856 100644
                  delay(80)
              }
          }
-@@ -4014,7 +4063,7 @@ private fun PlayManualOverrideDialog(
+@@ -4013,8 +4063,15 @@ private fun PlayManualOverrideDialog(
+     }
  }
  
++/**
++ * Nuvio Mod: the page list's first section after the hero ("hero" item, then "season_tabs", or the episodes row when
++ * there are no tabs), where a page returning to an episode starts. Should Arc ever put another section first, Arc's own
++ * return focus still scrolls to the episode: the page would only show that section for a moment first.
++ */
++private const val MOD_EPISODES_SECTION_INDEX = 1
++
  @Composable
 -private fun PersistentDetailBackdrop(
 +internal fun PersistentDetailBackdrop( // Nuvio Mod: also drawn by the player in its last frame after Back (ModExitHandoff)
      url: String?, owner: String?, hidden: Boolean, scrolledPastHero: Boolean,
      contentAlpha: () -> Float,
      onLoaded: (String?) -> Unit, onFailed: (String?) -> Unit
-@@ -4022,12 +4071,7 @@ private fun PersistentDetailBackdrop(
+@@ -4022,12 +4079,7 @@ private fun PersistentDetailBackdrop(
      val context = LocalContext.current
      val artworkAccent = com.nuvio.tv.ui.v2.appearance.LocalArtworkAccent.current
      if (owner != null) com.nuvio.tv.ui.v2.appearance.ObserveArtworkAccent(owner, url)
@@ -1176,7 +1185,7 @@ index 7d3c3234..5236f856 100644
      val targetAlpha = if (hidden) 0f else if (scrolledPastHero) 0.15f else 1f
      val alpha = remember { Animatable(targetAlpha) }
      val wasHidden = remember { mutableStateOf(hidden) }
-@@ -4042,6 +4086,11 @@ private fun PersistentDetailBackdrop(
+@@ -4042,6 +4094,11 @@ private fun PersistentDetailBackdrop(
              else -> alpha.animateTo(targetAlpha, tween(fadeMillis))
          }
      }
@@ -1188,7 +1197,7 @@ index 7d3c3234..5236f856 100644
      AsyncImage(model = request, contentDescription = null,
          modifier = Modifier.fillMaxSize().graphicsLayer {
              this.alpha = alpha.value * contentAlpha()
-@@ -4098,7 +4147,10 @@ private fun BackdropLayer(
+@@ -4098,7 +4155,10 @@ private fun BackdropLayer(
          animationSpec = tween(durationMillis = if (isScrolledPastHero) 300 else 800),
          label = "gradientFade"
      )
@@ -1199,7 +1208,7 @@ index 7d3c3234..5236f856 100644
          TrailerPlayer(
              trailerUrl = trailerUrl,
              trailerAudioUrl = trailerAudioUrl,
-@@ -4119,11 +4171,13 @@ private fun BackdropLayer(
+@@ -4119,11 +4179,13 @@ private fun BackdropLayer(
                      compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                  }
          )
@@ -1213,7 +1222,7 @@ index 7d3c3234..5236f856 100644
                          if (pureDark && !isTrailerPlaying) drawRect(Color(0xFF03080D), alpha = 0.08f)
                          if (gradientAlphaState.value > 0f) {
                              val srcWidth = kotlin.math.ceil(leftGradient.width * LEFT_GRADIENT_FADE_FRACTION).toInt()
-@@ -4238,18 +4292,21 @@ private fun PeopleSectionTabButton(
+@@ -4238,18 +4300,21 @@ private fun PeopleSectionTabButton(
              .semantics {
                  role = Role.Tab
                  this.selected = selected
@@ -1239,7 +1248,7 @@ index 7d3c3234..5236f856 100644
      ) {
          Text(
              text = label,
-@@ -4259,7 +4316,8 @@ private fun PeopleSectionTabButton(
+@@ -4259,7 +4324,8 @@ private fun PeopleSectionTabButton(
                  selected -> NuvioTheme.colors.TextPrimary.copy(alpha = 0.92f)
                  else -> NuvioTheme.colors.TextPrimary.copy(alpha = 0.55f)
              },
@@ -1549,26 +1558,47 @@ index 00000000..0fec107a
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModExitHandoff.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModExitHandoff.kt
 new file mode 100644
-index 00000000..52046145
+index 00000000..a8edd93b
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModExitHandoff.kt
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,44 @@
 +package com.nuvio.tv.ui.screens.detail
 +
 +import androidx.compose.foundation.layout.Box
 +import androidx.compose.foundation.layout.fillMaxSize
 +import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.setValue
 +import androidx.compose.ui.Modifier
 +import com.nuvio.tv.ui.theme.NuvioTheme
 +
 +/**
 + * Nuvio Mod: after Back the navigation still shows the player screen for one frame (its switch to the page waits for its
-+ * transition step), and the video is already stopped: that frame was black (log 2026-12-11). The player draws the page's
-+ * own background there instead: the page's colour and [PersistentDetailBackdrop] itself, as the page draws it on its first
-+ * frame (dimmed when it opens on the episodes row). Not a frame of the video.
++ * transition step), and the video is already stopped: that frame was black (log 2026-12-11). When Back goes to a details
++ * page, the navigation says so ([toPage], from returnToDetail) and the player draws that page's own background there:
++ * the page's colour and [PersistentDetailBackdrop] itself, as the page draws it on its first frame (dimmed when it opens
++ * on the episodes row). Not a frame of the video. Back to any other screen: nothing changes.
 + */
++internal object ModExitHandoff {
++    class Page(val backdropUrl: String?, val onEpisode: Boolean)
++
++    /** The details page Back from the player is going to, set by the navigation; cleared when the player screen goes. */
++    var page by androidx.compose.runtime.mutableStateOf<Page?>(null)
++        private set
++
++    fun toPage(backdropUrl: String?, onEpisode: Boolean) { page = Page(backdropUrl, onEpisode) }
++
++    /** In the player screen, on top: draws the page announced by [toPage], if any. */
++    @Composable
++    fun Draw(modifier: Modifier = Modifier) {
++        androidx.compose.runtime.DisposableEffect(Unit) { onDispose { page = null } }
++        val target = page ?: return
++        Background(target.backdropUrl, target.onEpisode, modifier)
++    }
++}
++
 +@Composable
-+internal fun ModExitHandoff(backdropUrl: String?, onEpisode: Boolean, modifier: Modifier = Modifier) {
++private fun Background(backdropUrl: String?, onEpisode: Boolean, modifier: Modifier) {
 +    Box(modifier.fillMaxSize().then(with(com.nuvio.tv.ui.screens.home.ModHeroFlight) { Modifier.modFlightPageBackground(NuvioTheme.colors.Background) })) {
 +        PersistentDetailBackdrop(
 +            url = backdropUrl, owner = null, hidden = false, scrolledPastHero = onEpisode,

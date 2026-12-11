@@ -873,10 +873,10 @@ index 6c82e042..42ad6cf1 100644
  internal fun onlyLauncherServices(servicePackages: List<String>, touchExploration: Boolean): Boolean =
 diff --git a/app/src/main/java/com/nuvio/tv/core/player/ModExitRelease.kt b/app/src/main/java/com/nuvio/tv/core/player/ModExitRelease.kt
 new file mode 100644
-index 00000000..bc171b0c
+index 00000000..494d9e21
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/core/player/ModExitRelease.kt
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,43 @@
 +package com.nuvio.tv.core.player
 +
 +/**
@@ -885,7 +885,7 @@ index 00000000..bc171b0c
 + * almost a second (log 2026-12-11: 344 ms and 919 ms on one Back). Run on a timer or when the player's screen went, it
 + * landed in the first frames of the page returned to: black, then a frozen page. It now waits until that page is up and
 + * the screen thread is calm: [CALM_FRAMES] frames in a row without a long frame, and no page still waiting for its
-+ * content ([pageLoading]). Whatever needs the decoder or the audio output first still runs it at once ([PlayerExitSlot.runNow]).
++ * content ([pageWaiting]). Whatever needs the decoder or the audio output first still runs it at once ([PlayerExitSlot.runNow]).
 + *
 + * Screen thread only.
 + */
@@ -895,9 +895,13 @@ index 00000000..bc171b0c
 +    /** Longest wait, for a screen that never settles (an animation drawing every frame is calm too). */
 +    private const val CAP_NS = 4_000_000_000L
 +
-+    /** Set by a page that is shown but still waiting for its content (the details page while it loads). */
-+    @Volatile
-+    var pageLoading = false
++    /** Pages shown but still waiting for their content (the details page while it loads); each one marks itself. */
++    private val busyPages = HashSet<Any>()
++
++    /** [page] is shown and still waiting for its content ([waiting]), or not any more (also when it goes). */
++    fun pageWaiting(page: Any, waiting: Boolean) {
++        if (waiting) busyPages += page else busyPages -= page
++    }
 +
 +    fun whenCalm(run: () -> Unit) {
 +        val choreographer = android.view.Choreographer.getInstance()
@@ -909,7 +913,7 @@ index 00000000..bc171b0c
 +            override fun doFrame(frameTimeNanos: Long) {
 +                // When this runs, not the frame time: a long frame or a blocked screen thread delays it.
 +                val now = System.nanoTime()
-+                calm = if (last != 0L && now - last <= CALM_FRAME_NS && !pageLoading) calm + 1 else 0
++                calm = if (last != 0L && now - last <= CALM_FRAME_NS && busyPages.isEmpty()) calm + 1 else 0
 +                last = now
 +                if (calm >= CALM_FRAMES || now - startedAt >= CAP_NS) run() else choreographer.postFrameCallback(this)
 +            }
@@ -3372,7 +3376,7 @@ index 83e7d574..d5b3fd70 100644
          (band - with(density) { rowHeight.toDp() } - bottomPadding).coerceAtLeast(8.dp)
      } else 8.dp
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt
-index d7f28e8e..36fa4535 100644
+index d7f28e8e..a5c9d415 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt
 @@ -272,7 +272,7 @@ fun PlayerScreen(
@@ -3384,31 +3388,15 @@ index d7f28e8e..36fa4535 100644
      val partyState by rememberPartyRuntime().state.collectAsState()
      val cinematicGlass = LocalV2Appearance.current?.visualStyle == com.nuvio.tv.domain.model.VisualStyle.CINEMATIC_GLASS
      val v2Focus = remember { V2PlayerFocusState() }
-@@ -328,6 +328,7 @@ fun PlayerScreen(
-     var clockOverlayHeightPx by remember { mutableIntStateOf(0) }
-     val recordingStatus by com.nuvio.tv.core.report.PlaybackRecorder.status.collectAsState()
-     var exitDispatched by remember { mutableStateOf(false) }
-+    var modExitToPageOnEpisode by remember { mutableStateOf<Boolean?>(null) } // Nuvio Mod: ModExitHandoff
-     var externalHandoffInProgress by remember { mutableStateOf(false) }
-     val autoPlayEnabledForBack = playerBackTreatsSkipAsAutoPlay(
-         streamAutoPlayMode = uiState.streamAutoPlayMode,
-@@ -364,6 +365,7 @@ fun PlayerScreen(
-                 (timeline.currentPosition.toFloat() / timeline.duration.toFloat()) >= WatchProgress.COMPLETED_THRESHOLD)
-         offerScoutAsk(completed, false)
-         val (focusSeason, focusEpisode) = uiState.returnFocusSeasonEpisode(completed)
-+        modExitToPageOnEpisode = focusSeason != null && focusEpisode != null // Nuvio Mod
-         onBackPress(
-             uiState.currentVideoId,
-             focusSeason,
-@@ -2984,6 +2986,7 @@ fun PlayerScreen(
+@@ -2984,6 +2984,7 @@ fun PlayerScreen(
              }
          }
          ThumbnailPrepareOverlay(backdropUrl = uiState.backdrop, modifier = Modifier.zIndex(3.5f))
-+        modExitToPageOnEpisode?.let { onEpisode -> com.nuvio.tv.ui.screens.detail.ModExitHandoff(uiState.backdrop, onEpisode, Modifier.zIndex(10f)) } // Nuvio Mod
++        com.nuvio.tv.ui.screens.detail.ModExitHandoff.Draw(Modifier.zIndex(10f)) // Nuvio Mod: the page Back goes to, in this last frame
      }
  }
  
-@@ -4637,7 +4640,7 @@ private fun ProgressBar(
+@@ -4637,7 +4638,7 @@ private fun ProgressBar(
                  .fillMaxWidth()
                  .height(trackHeight)
                  .clip(RoundedCornerShape(50))
@@ -3417,7 +3405,7 @@ index d7f28e8e..36fa4535 100644
                  // Neutral buffer tint remains distinct from both the dim track and themed played fill.
                  .playerProgressFill(
                      progress = { animatedProgress },
-@@ -4645,7 +4648,7 @@ private fun ProgressBar(
+@@ -4645,7 +4646,7 @@ private fun ProgressBar(
                      bufferedColor = Color.White,
                      playedBrush = v2ProgressBrush
                  )
