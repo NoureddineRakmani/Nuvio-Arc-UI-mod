@@ -434,7 +434,7 @@ index 00000000..6e21db87
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt b/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt
-index 312a94ae..648227c1 100644
+index 312a94ae..0a40bc59 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt
 @@ -85,7 +85,8 @@ fun NuvioNavHost(
@@ -463,15 +463,49 @@ index 312a94ae..648227c1 100644
      NavHost(
          navController = navController,
          startDestination = startDestination,
-@@ -152,6 +155,7 @@ private fun PlaybackNavHost(
+@@ -140,7 +143,8 @@ private fun PlaybackNavHost(
+                 ?.getString("autoPlayNav")
+                 ?.toBooleanStrictOrNull() == true
+             if ((isStreamToPlayer(from, to) && isAutoPlayNav) ||
+-                (v2 && (from.startsWith("detail/") || to.startsWith("detail/")))) {
++                (v2 && (from.startsWith("detail/") || to.startsWith("detail/"))) ||
++                from.startsWith("player/")) { // Nuvio Mod: leaving the player is a cut to any screen (a video can't fade: black frames)
+                 EnterTransition.None
+             } else {
+                 fadeIn(animationSpec = tween(transitionMs))
+@@ -152,8 +156,10 @@ private fun PlaybackNavHost(
              val isAutoPlayNav = targetState.arguments
                  ?.getString("autoPlayNav")
                  ?.toBooleanStrictOrNull() == true
 +            com.nuvio.tv.ui.screens.home.ModHeroFlight.homeHold(from, to, Screen.Home.route) ?: // Nuvio Mod: Home stays under an opening title page
              if ((isStreamToPlayer(from, to) && isAutoPlayNav) ||
-                 (v2 && (from.startsWith("detail/") || to.startsWith("detail/")))) {
+-                (v2 && (from.startsWith("detail/") || to.startsWith("detail/")))) {
++                (v2 && (from.startsWith("detail/") || to.startsWith("detail/"))) ||
++                from.startsWith("player/")) { // Nuvio Mod: leaving the player is a cut to any screen (a video can't fade: black frames)
                  ExitTransition.None
-@@ -207,7 +211,7 @@ private fun PlaybackNavHost(
+             } else {
+                 fadeOut(animationSpec = tween(transitionMs))
+@@ -166,7 +172,8 @@ private fun PlaybackNavHost(
+                 ?.getString("autoPlayNav")
+                 ?.toBooleanStrictOrNull() == true
+             if ((isPlayerToStream(from, to) && isAutoPlayNav) ||
+-                (v2 && (from.startsWith("detail/") || to.startsWith("detail/")))) {
++                (v2 && (from.startsWith("detail/") || to.startsWith("detail/"))) ||
++                from.startsWith("player/")) { // Nuvio Mod: leaving the player is a cut to any screen (a video can't fade: black frames)
+                 EnterTransition.None
+             } else {
+                 fadeIn(animationSpec = tween(transitionMs))
+@@ -179,7 +186,8 @@ private fun PlaybackNavHost(
+                 ?.getString("autoPlayNav")
+                 ?.toBooleanStrictOrNull() == true
+             if ((isPlayerToStream(from, to) && isAutoPlayNav) ||
+-                (v2 && (from.startsWith("detail/") || to.startsWith("detail/")))) {
++                (v2 && (from.startsWith("detail/") || to.startsWith("detail/"))) ||
++                from.startsWith("player/")) { // Nuvio Mod: leaving the player is a cut to any screen (a video can't fade: black frames)
+                 ExitTransition.None
+             } else {
+                 fadeOut(animationSpec = tween(transitionMs))
+@@ -207,7 +215,7 @@ private fun PlaybackNavHost(
              )
          }
  
@@ -480,7 +514,7 @@ index 312a94ae..648227c1 100644
              fun createContinueWatchingRoute(
                  item: ContinueWatchingItem,
                  manualSelection: Boolean = false,
-@@ -271,42 +275,50 @@ private fun PlaybackNavHost(
+@@ -271,42 +279,50 @@ private fun PlaybackNavHost(
                  }
              }
  
@@ -535,7 +569,7 @@ index 312a94ae..648227c1 100644
                      navController.navigate(
                          createContinueWatchingRoute(item, manualSelection = true)
                      )
-@@ -334,7 +346,7 @@ private fun PlaybackNavHost(
+@@ -334,7 +350,7 @@ private fun PlaybackNavHost(
                      }
                  }
              )
@@ -544,7 +578,7 @@ index 312a94ae..648227c1 100644
  
          composable(
              route = Screen.Detail.route,
-@@ -384,6 +396,7 @@ private fun PlaybackNavHost(
+@@ -384,6 +400,7 @@ private fun PlaybackNavHost(
              )
          ) { backStackEntry ->
              val detailArgs = backStackEntry.arguments
@@ -552,7 +586,7 @@ index 312a94ae..648227c1 100644
              if (ServerCatalog.isCollection(detailArgs?.getString("itemId"), detailArgs?.getString("itemType"))) {
                  ServerCatalogDestination(navController, backStackEntry)
                  return@composable
-@@ -404,8 +417,14 @@ private fun PlaybackNavHost(
+@@ -404,8 +421,14 @@ private fun PlaybackNavHost(
              val heroBackdropUrl = detailArgs?.getString("heroBackdropUrl")?.takeIf { it.isNotBlank() }
              val playOnLoad = detailArgs?.getString("playOnLoad")?.toBooleanStrictOrNull() == true
              val manualSelection = detailArgs?.getString("manualSelection")?.toBooleanStrictOrNull() == true
@@ -567,7 +601,7 @@ index 312a94ae..648227c1 100644
                  returnFocusSeason = returnFocusSeason,
                  returnFocusEpisode = returnFocusEpisode,
                  heroRestoreToken = heroRestoreToken,
-@@ -632,7 +651,12 @@ private fun PlaybackNavHost(
+@@ -632,7 +655,12 @@ private fun PlaybackNavHost(
              val startFromBeginning = streamArgs
                  ?.getString("startFromBeginning")
                  ?.toBooleanStrictOrNull() == true
@@ -580,7 +614,7 @@ index 312a94ae..648227c1 100644
                  startFromBeginning = startFromBeginning,
                  restoreSourceSelection = restoreSourceSelection,
                  onSourceSelectionRestoreHandled = {
-@@ -994,7 +1018,7 @@ private fun PlaybackNavHost(
+@@ -994,7 +1022,7 @@ private fun PlaybackNavHost(
                  }
              }
  
@@ -589,15 +623,7 @@ index 312a94ae..648227c1 100644
                  onBackPress = onBackPress@{ currentVideoId, currentSeason, currentEpisode, autoPlayEnabled, playbackCompleted ->
                      val args = backStackEntry.arguments
                      if (scoutMixNav.backPressed(args?.getString("contentId"), watched = playbackCompleted) &&
-@@ -1013,6 +1037,7 @@ private fun PlaybackNavHost(
-                     val focusSeason = currentSeason ?: initialSeason
-                     val focusEpisode = currentEpisode ?: initialEpisode
-                     fun returnToDetail() {
-+                        com.nuvio.tv.ui.screens.detail.ModExitHandoff.toPage(args?.getString("backdrop"), focusSeason != null && focusEpisode != null) // Nuvio Mod
-                         val detailEntry = navController.currentBackStack.value
-                             .lastOrNull {
-                                 val itemId = it.arguments?.getString("itemId").orEmpty()
-@@ -1288,7 +1313,7 @@ private fun PlaybackNavHost(
+@@ -1288,7 +1316,7 @@ private fun PlaybackNavHost(
                          }
                      }
                  }
@@ -606,7 +632,7 @@ index 312a94ae..648227c1 100644
          }
  
          composable(Screen.ScoutAsk.route) {
-@@ -1373,6 +1398,7 @@ private fun PlaybackNavHost(
+@@ -1373,6 +1401,7 @@ private fun PlaybackNavHost(
          rootComposable(Screen.Search.route) { backStackEntry ->
              val searchViewModel: com.nuvio.tv.ui.screens.search.SearchViewModel =
                  androidx.hilt.navigation.compose.hiltViewModel(backStackEntry)
@@ -614,7 +640,7 @@ index 312a94ae..648227c1 100644
              SearchScreen(
                  viewModel = searchViewModel,
                  onAskScout = { question -> navController.navigate(Screen.ScoutAskQuestion.createRoute(question)) },
-@@ -1392,7 +1418,11 @@ private fun PlaybackNavHost(
+@@ -1392,7 +1421,11 @@ private fun PlaybackNavHost(
                          Screen.CatalogSeeAll.createRoute(catalogId, addonId, type, fromSearch = true)
                      )
                  },

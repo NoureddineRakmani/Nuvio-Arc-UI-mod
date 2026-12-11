@@ -1003,7 +1003,7 @@ index 8e11f1fa..6e5232fc 100644
      }
  }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
-index 7d3c3234..665caaca 100644
+index 7d3c3234..33967868 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
 @@ -1,5 +1,6 @@
@@ -1040,7 +1040,7 @@ index 7d3c3234..665caaca 100644
 +        mutableStateOf(returnFocusSeason != null && returnFocusEpisode != null && !com.nuvio.tv.ui.screens.home.ModHeroFlight.glideRunning)
 +    }
 +    // Nuvio Mod: a page that stayed under the player comes back with its saved value (the top): dimmed too, as it opens
-+    // on the episodes row (and as the player's last frame draws it, ModExitHandoff).
++    // on the episodes row.
 +    remember(returnFocusSeason, returnFocusEpisode) {
 +        if (returnFocusSeason != null && returnFocusEpisode != null && !com.nuvio.tv.ui.screens.home.ModHeroFlight.glideRunning) scrolledPastHero = true
 +        0
@@ -1154,7 +1154,7 @@ index 7d3c3234..665caaca 100644
                  delay(80)
              }
          }
-@@ -4013,8 +4063,15 @@ private fun PlayManualOverrideDialog(
+@@ -4013,6 +4063,13 @@ private fun PlayManualOverrideDialog(
      }
  }
  
@@ -1166,11 +1166,8 @@ index 7d3c3234..665caaca 100644
 +private const val MOD_EPISODES_SECTION_INDEX = 1
 +
  @Composable
--private fun PersistentDetailBackdrop(
-+internal fun PersistentDetailBackdrop( // Nuvio Mod: also drawn by the player in its last frame after Back (ModExitHandoff)
+ private fun PersistentDetailBackdrop(
      url: String?, owner: String?, hidden: Boolean, scrolledPastHero: Boolean,
-     contentAlpha: () -> Float,
-     onLoaded: (String?) -> Unit, onFailed: (String?) -> Unit
 @@ -4022,12 +4079,7 @@ private fun PersistentDetailBackdrop(
      val context = LocalContext.current
      val artworkAccent = com.nuvio.tv.ui.v2.appearance.LocalArtworkAccent.current
@@ -1554,56 +1551,6 @@ index 00000000..0fec107a
 +    return graphicsLayer {
 +        this.alpha = alpha.value
 +        if (rise) translationY = (1f - alpha.value) * com.nuvio.tv.ui.screens.home.ModHeroFlight.LATE_RISE.toPx() * (if (fromAbove) -1f else 1f) // [fromAbove]: comes down
-+    }
-+}
-diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModExitHandoff.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModExitHandoff.kt
-new file mode 100644
-index 00000000..a8edd93b
---- /dev/null
-+++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModExitHandoff.kt
-@@ -0,0 +1,44 @@
-+package com.nuvio.tv.ui.screens.detail
-+
-+import androidx.compose.foundation.layout.Box
-+import androidx.compose.foundation.layout.fillMaxSize
-+import androidx.compose.runtime.Composable
-+import androidx.compose.runtime.getValue
-+import androidx.compose.runtime.setValue
-+import androidx.compose.ui.Modifier
-+import com.nuvio.tv.ui.theme.NuvioTheme
-+
-+/**
-+ * Nuvio Mod: after Back the navigation still shows the player screen for one frame (its switch to the page waits for its
-+ * transition step), and the video is already stopped: that frame was black (log 2026-12-11). When Back goes to a details
-+ * page, the navigation says so ([toPage], from returnToDetail) and the player draws that page's own background there:
-+ * the page's colour and [PersistentDetailBackdrop] itself, as the page draws it on its first frame (dimmed when it opens
-+ * on the episodes row). Not a frame of the video. Back to any other screen: nothing changes.
-+ */
-+internal object ModExitHandoff {
-+    class Page(val backdropUrl: String?, val onEpisode: Boolean)
-+
-+    /** The details page Back from the player is going to, set by the navigation; cleared when the player screen goes. */
-+    var page by androidx.compose.runtime.mutableStateOf<Page?>(null)
-+        private set
-+
-+    fun toPage(backdropUrl: String?, onEpisode: Boolean) { page = Page(backdropUrl, onEpisode) }
-+
-+    /** In the player screen, on top: draws the page announced by [toPage], if any. */
-+    @Composable
-+    fun Draw(modifier: Modifier = Modifier) {
-+        androidx.compose.runtime.DisposableEffect(Unit) { onDispose { page = null } }
-+        val target = page ?: return
-+        Background(target.backdropUrl, target.onEpisode, modifier)
-+    }
-+}
-+
-+@Composable
-+private fun Background(backdropUrl: String?, onEpisode: Boolean, modifier: Modifier) {
-+    Box(modifier.fillMaxSize().then(with(com.nuvio.tv.ui.screens.home.ModHeroFlight) { Modifier.modFlightPageBackground(NuvioTheme.colors.Background) })) {
-+        PersistentDetailBackdrop(
-+            url = backdropUrl, owner = null, hidden = false, scrolledPastHero = onEpisode,
-+            contentAlpha = { 1f }, onLoaded = {}, onFailed = {}
-+        )
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModHeroReserve.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/ModHeroReserve.kt

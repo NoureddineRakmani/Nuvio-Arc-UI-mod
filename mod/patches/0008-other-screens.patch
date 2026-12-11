@@ -954,7 +954,7 @@ index 00000000..6cb28b70
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/core/player/PlayerExitSlot.kt b/app/src/main/java/com/nuvio/tv/core/player/PlayerExitSlot.kt
-index f05e7703..0af56ada 100644
+index f05e7703..16ab5b5c 100644
 --- a/app/src/main/java/com/nuvio/tv/core/player/PlayerExitSlot.kt
 +++ b/app/src/main/java/com/nuvio/tv/core/player/PlayerExitSlot.kt
 @@ -11,7 +11,9 @@ package com.nuvio.tv.core.player
@@ -1002,6 +1002,28 @@ index f05e7703..0af56ada 100644
              )
          }
      }
+@@ -181,6 +187,21 @@ class PlayerExitState {
+     fun finished() {
+         pending = false
+         released = true
++        stopWhenOffScreen = null // released: the release stopped it
++    }
++
++    // Nuvio Mod: after Back the picture is cleared when the player's screen is gone, not at the key press. The navigation
++    // still shows that screen one more frame, whatever the screen Back goes to, and a stopped video showed it black there
++    // (log 2026-12-11). The sound stops at Back (pause); the stop waits for [screenGone].
++    private var stopWhenOffScreen: (() -> Unit)? = null
++
++    fun stopWhenOffScreen(stop: () -> Unit) {
++        stopWhenOffScreen = stop
++    }
++
++    /** The player's screen has left: the stop held by [stopWhenOffScreen] runs now. */
++    fun screenGone() {
++        stopWhenOffScreen?.also { stopWhenOffScreen = null }?.invoke()
+     }
+ }
+ 
 diff --git a/app/src/main/java/com/nuvio/tv/core/stream/SourcePrefetchSignal.kt b/app/src/main/java/com/nuvio/tv/core/stream/SourcePrefetchSignal.kt
 index 2a160606..6bb8667e 100644
 --- a/app/src/main/java/com/nuvio/tv/core/stream/SourcePrefetchSignal.kt
@@ -3375,8 +3397,33 @@ index 83e7d574..d5b3fd70 100644
          state.resizeMode == androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT) {
          (band - with(density) { rowHeight.toDp() } - bottomPadding).coerceAtLeast(8.dp)
      } else 8.dp
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerExitAfterReturn.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerExitAfterReturn.kt
+index cb87c0ff..69962feb 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerExitAfterReturn.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerExitAfterReturn.kt
+@@ -82,7 +82,10 @@ internal fun PlayerRuntimeController.leaveNowReleaseAfterReturn(): Boolean {
+         PlayerTeardownOrder.run(PlayerTeardownOrder.beforeRelease(leavingScreen = true), now) { step ->
+             when (step) {
+                 TeardownStep.PAUSE -> { player.playWhenReady = false }
+-                TeardownStep.STOP -> { player.stop() }
++                TeardownStep.STOP -> if (true) exitState.stopWhenOffScreen { // Nuvio Mod: when the screen is gone (PlayerExitState)
++                    runCatching { player.stop() }
++                    trim?.trimInBackground()
++                } else { player.stop() }
+                 TeardownStep.DETACH_SURFACE -> {}
+             }
+         }
+@@ -91,7 +94,7 @@ internal fun PlayerRuntimeController.leaveNowReleaseAfterReturn(): Boolean {
+     }
+     // With the target out of reach stop() freed nothing: the pool goes back now, on its own thread and in steps,
+     // instead of staying held until the release while the screen returned to loads its pictures.
+-    trim?.trimInBackground()
++    if (false) trim?.trimInBackground() // Nuvio Mod: with the stop (above)
+     now.mark("trim")
+     val calls = now.slowCalls()
+     android.util.Log.i(PlayerRuntimeController.TAG, "PLAYER_EXIT_NOW: ${now.brief()}" + if (calls.isEmpty()) "" else " $calls")
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt
-index d7f28e8e..a5c9d415 100644
+index d7f28e8e..312ed58c 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt
 @@ -272,7 +272,7 @@ fun PlayerScreen(
@@ -3388,14 +3435,14 @@ index d7f28e8e..a5c9d415 100644
      val partyState by rememberPartyRuntime().state.collectAsState()
      val cinematicGlass = LocalV2Appearance.current?.visualStyle == com.nuvio.tv.domain.model.VisualStyle.CINEMATIC_GLASS
      val v2Focus = remember { V2PlayerFocusState() }
-@@ -2984,6 +2984,7 @@ fun PlayerScreen(
-             }
+@@ -777,6 +777,7 @@ fun PlayerScreen(
+     // The release held after Back runs once the screen returned to is up (the fade between screens has ended).
+     DisposableEffect(Unit) {
+         onDispose {
++            viewModel.controller.exitState.screenGone() // Nuvio Mod: the picture is cleared now that the screen is gone
+             com.nuvio.tv.core.player.PlayerExitSlot.shared.runSoon(com.nuvio.tv.core.player.PlayerExitSlot.BY_SCREEN)
          }
-         ThumbnailPrepareOverlay(backdropUrl = uiState.backdrop, modifier = Modifier.zIndex(3.5f))
-+        com.nuvio.tv.ui.screens.detail.ModExitHandoff.Draw(Modifier.zIndex(10f)) // Nuvio Mod: the page Back goes to, in this last frame
      }
- }
- 
 @@ -4637,7 +4638,7 @@ private fun ProgressBar(
                  .fillMaxWidth()
                  .height(trackHeight)
@@ -4499,10 +4546,10 @@ index 00000000..063c5a83
 +}
 diff --git a/app/src/test/java/com/nuvio/tv/core/player/ModExitReleaseSlotTest.kt b/app/src/test/java/com/nuvio/tv/core/player/ModExitReleaseSlotTest.kt
 new file mode 100644
-index 00000000..4bbf9f9c
+index 00000000..59503a06
 --- /dev/null
 +++ b/app/src/test/java/com/nuvio/tv/core/player/ModExitReleaseSlotTest.kt
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,73 @@
 +package com.nuvio.tv.core.player
 +
 +import org.junit.Assert.assertEquals
@@ -4548,6 +4595,32 @@ index 00000000..4bbf9f9c
 +        calm.single().run()
 +
 +        assertEquals(1, runs)
++    }
++
++    @Test
++    fun `after Back the picture is stopped when the player screen is gone, once`() {
++        val state = PlayerExitState()
++        var stops = 0
++        state.begin()
++        state.stopWhenOffScreen { stops++ }
++
++        assertEquals(0, stops)
++        state.screenGone()
++        state.screenGone()
++
++        assertEquals(1, stops)
++    }
++
++    @Test
++    fun `a release that ran first leaves nothing to stop when the screen goes`() {
++        val state = PlayerExitState()
++        var stops = 0
++        state.begin()
++        state.stopWhenOffScreen { stops++ }
++        state.finished()
++        state.screenGone()
++
++        assertEquals(0, stops)
 +    }
 +}
 diff --git a/app/src/test/java/com/nuvio/tv/data/local/LayoutProfileDefaultsTest.kt b/app/src/test/java/com/nuvio/tv/data/local/LayoutProfileDefaultsTest.kt
