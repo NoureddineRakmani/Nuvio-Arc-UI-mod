@@ -23,10 +23,10 @@ index 974c974e..e2ba0f5b 100644
                      .focusGroup()
 diff --git a/app/src/main/java/com/nuvio/tv/ui/navigation/ModHomeNavigation.kt b/app/src/main/java/com/nuvio/tv/ui/navigation/ModHomeNavigation.kt
 new file mode 100644
-index 00000000..e5802f9f
+index 00000000..ee1c3973
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/ui/navigation/ModHomeNavigation.kt
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,318 @@
 +package com.nuvio.tv.ui.navigation
 +
 +import androidx.navigation.NavController
@@ -82,7 +82,7 @@ index 00000000..e5802f9f
 +            itemId = itemId,
 +            itemType = itemType,
 +            addonBaseUrl = "",
-+            heroBackdropUrl = heroArtwork?.backdropUrl ?: modHeroUrl,
++            heroBackdropUrl = modHeroUrl ?: heroArtwork?.backdropUrl, // Nuvio Mod: the picture Home shows first (the card's stored one can be another)
 +            heroLogoUrl = heroArtwork?.logoUrl,
 +            returnFocusSeason = season,
 +            returnFocusEpisode = episode
@@ -264,7 +264,9 @@ index 00000000..e5802f9f
 + * Nuvio Mod: Home kept alive under a title page opened from it. Home's destination hands its content to [Host], which
 + * draws it behind navigation with Home's own entry (same view model, lifecycle, saved state), so the page opens over a
 + * Home that stays built and Back finds it ready: it used to be rebuilt on Back, one ~0.25 s frame (log) during which
-+ * the way-back glide stood still. Home leaves as before for any other page (with navigation's own 180 ms fade).
++ * the way-back glide stood still. Under any other page (Settings, Search, Library, Calendar… her ask 2026-12-10: leaving
++ * them showed a black frame while Home was rebuilt) Home fades out as navigation's own fade did and stays built, not drawn;
++ * only the player lets it go (its memory goes to playback).
 + * While a page covers it, Home is not drawn (except under a glide) and can't take focus; its lifecycle is the entry's
 + * (CREATED under a page), so its trailer and work pause as before.
 + */
@@ -291,13 +293,29 @@ index 00000000..e5802f9f
 +        val top = nav.currentBackStackEntryAsState().value
 +        val onTop = top === reg.entry
 +        val underPage = top?.destination?.route?.startsWith("detail/") == true && nav.previousBackStackEntry === reg.entry
-+        // Another page than a title: Home fades out as navigation's own fade did, then is let go.
++        // Another page than a title, right over Home: Home fades out as navigation's own fade did (deeper pages: hidden).
 +        val fade = androidx.compose.animation.core.animateFloatAsState(if (onTop || underPage) 1f else 0f,
 +            androidx.compose.animation.core.tween(if (onTop || underPage) 0 else FADE_MS), label = "modHomeLayer")
-+        if (!onTop && !underPage && fade.value <= 0f) return
++        val onPlayer = top?.destination?.route?.startsWith("player/") == true
++        // Back from the player to a page: Home is rebuilt (hidden) once that page is up and calm and the player's release
++        // has run, not while the page is built (one ~0.6 s frame, trace 2026-12-11). Going to Home builds it at once.
++        var afterPlayer by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
++        androidx.compose.runtime.LaunchedEffect(onPlayer, onTop) {
++            if (onPlayer) afterPlayer = true
++            else if (afterPlayer && !onTop) {
++                kotlinx.coroutines.suspendCancellableCoroutine<Unit> { done ->
++                    com.nuvio.tv.core.player.PlayerExitSlot.shared.afterRelease {
++                        com.nuvio.tv.core.player.ModExitRelease.whenCalm { if (done.isActive) done.resumeWith(Result.success(Unit)) }
++                    }
++                }
++                afterPlayer = false
++            } else afterPlayer = false
++        }
++        val kept = onTop || (!onPlayer && !afterPlayer) // Nuvio Mod: kept under every page but the player
++        if (!kept && ((afterPlayer && !onPlayer) || fade.value <= 0f)) return // opening the player: Home fades out as before
 +        androidx.compose.foundation.layout.Box(
 +            androidx.compose.ui.Modifier.fillMaxSize().zIndex(-1f)
-+                .graphicsLayer { alpha = if (onTop) 1f else if (underPage) (if (ModHeroFlight.glideRunning) 1f else 0f) else fade.value }
++                .graphicsLayer { alpha = if (onTop) 1f else if (underPage) (if (ModHeroFlight.glideRunning) 1f else 0f) else if (nav.previousBackStackEntry === reg.entry) fade.value else 0f }
 +                .then(if (onTop) androidx.compose.ui.Modifier else androidx.compose.ui.Modifier.focusProperties { canFocus = false; enter = { androidx.compose.ui.focus.FocusRequester.Cancel } }.focusGroup())
 +                .padding(start = inset)
 +        ) {
@@ -416,7 +434,7 @@ index 00000000..6e21db87
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt b/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt
-index 312a94ae..4f607dca 100644
+index 312a94ae..fcce5669 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt
 @@ -85,7 +85,8 @@ fun NuvioNavHost(
@@ -481,7 +499,7 @@ index 312a94ae..4f607dca 100644
                              itemType = itemType,
                              addonBaseUrl = addonBaseUrl,
 -                            heroBackdropUrl = heroArtwork?.backdropUrl,
-+                            heroBackdropUrl = heroArtwork?.backdropUrl ?: modHeroUrl,
++                            heroBackdropUrl = modHeroUrl ?: heroArtwork?.backdropUrl, // Nuvio Mod: the picture Home shows first (the card's stored one can be another)
                              heroLogoUrl = heroArtwork?.logoUrl
                          )
                      )
@@ -617,16 +635,22 @@ index f4b93892..060d867f 100644
                      // Keep placeholder rows as-is — they'll be rendered as shimmer skeletons
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/search/ModSearchCollections.kt b/app/src/main/java/com/nuvio/tv/ui/screens/search/ModSearchCollections.kt
 new file mode 100644
-index 00000000..a9d3ecaf
+index 00000000..5ea63222
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/search/ModSearchCollections.kt
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,73 @@
 +package com.nuvio.tv.ui.screens.search
 +
 +import android.content.Context
++import coil3.ImageLoader
++import coil3.asImage
++import coil3.decode.DecodeResult
++import coil3.decode.Decoder
++import coil3.fetch.SourceFetchResult
 +import coil3.imageLoader
 +import coil3.request.CachePolicy
 +import coil3.request.ImageRequest
++import coil3.request.Options
 +import kotlinx.coroutines.launch
 +import com.nuvio.tv.domain.model.Collection
 +
@@ -660,19 +684,32 @@ index 00000000..a9d3ecaf
 +        warmScope.launch {
 +            if (wait > 0) kotlinx.coroutines.delay(wait)
 +            val loader = appContext.imageLoader
++            val disk = loader.diskCache
 +            urls.forEach { url ->
-+                // Stored on disk only; decoded tiny here, the tile decodes at its own size when drawn.
-+                loader.enqueue(
-+                    ImageRequest.Builder(appContext).data(url)
-+                        .memoryCachePolicy(CachePolicy.DISABLED)
-+                        .size(64, 64)
-+                        .build()
-+                )
++                // Already on the box (every start after the first): nothing to do, the tile reads it when drawn.
++                if (runCatching { disk?.openSnapshot(url)?.use { true } }.getOrNull() == true) return@forEach
++                // Downloaded to the box only, one at a time: the fetch writes the file, nothing is decoded
++                // (2026-12-10 trace: decoding these on every start cost ~30 s of decode time and held up Home's pictures).
++                runCatching {
++                    loader.execute(
++                        ImageRequest.Builder(appContext).data(url)
++                            .memoryCachePolicy(CachePolicy.DISABLED)
++                            .decoderFactory(StoreOnly)
++                            .build()
++                    )
++                }
 +            }
 +        }
 +    }
 +
-+    private val warmScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
++    /** Skips the decode: the downloaded file is already on disk when a decoder is asked for. */
++    private object StoreOnly : Decoder.Factory {
++        private val nothing by lazy { android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ALPHA_8).asImage() }
++        override fun create(result: SourceFetchResult, options: Options, imageLoader: ImageLoader): Decoder =
++            object : Decoder { override suspend fun decode() = DecodeResult(nothing, isSampled = false) }
++    }
++
++    private val warmScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 +    private const val WARM_AFTER_START_MS = 10_000L
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchScreen.kt

@@ -1,18 +1,18 @@
 diff --git a/app/src/main/java/com/nuvio/tv/data/local/DeviceUiPreferenceStore.kt b/app/src/main/java/com/nuvio/tv/data/local/DeviceUiPreferenceStore.kt
-index f52df5ec..52f0a119 100644
+index f52df5ec..6fd10963 100644
 --- a/app/src/main/java/com/nuvio/tv/data/local/DeviceUiPreferenceStore.kt
 +++ b/app/src/main/java/com/nuvio/tv/data/local/DeviceUiPreferenceStore.kt
-@@ -47,7 +47,7 @@ internal object DeviceUiPreferenceCodec {
-             ?: VisualQualityMode.AUTOMATIC,
-         automaticQualityTier = p[automaticTier],
-         qualityAssessmentKey = p[assessmentKey]
--    )
-+    ).modFixed() // Nuvio Mod: quality fixed on Enhanced
- }
+@@ -74,7 +74,7 @@ internal class DeviceUiMigration(private val legacyPercent: suspend () -> Int?)
+ object DeviceUiPreferenceStore {
+     fun flow(context: Context): Flow<DeviceUiPreferences> = context.deviceUiDataStore.data
+         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+-        .map(DeviceUiPreferenceCodec::decode)
++        .map { DeviceUiPreferenceCodec.decode(it).modFixed() } // Nuvio Mod: quality fixed on Enhanced (storage keeps Arc's codec)
  
- /** Seed once, without modifying the Original renderer's existing scale store. */
+     suspend fun update(context: Context, transform: (DeviceUiPreferences) -> DeviceUiPreferences) {
+         context.deviceUiDataStore.edit { p ->
 diff --git a/app/src/main/java/com/nuvio/tv/data/local/LayoutPreferenceDataStore.kt b/app/src/main/java/com/nuvio/tv/data/local/LayoutPreferenceDataStore.kt
-index ef92c1f7..ee029e9f 100644
+index ef92c1f7..fd56965f 100644
 --- a/app/src/main/java/com/nuvio/tv/data/local/LayoutPreferenceDataStore.kt
 +++ b/app/src/main/java/com/nuvio/tv/data/local/LayoutPreferenceDataStore.kt
 @@ -279,7 +279,7 @@ class LayoutPreferenceDataStore @Inject constructor(
@@ -32,6 +32,27 @@ index ef92c1f7..ee029e9f 100644
          val stored = prefs[discoverLocationKey] ?: DiscoverLocation.IN_SEARCH.name
          runCatching { DiscoverLocation.valueOf(stored) }
              .getOrDefault(DiscoverLocation.IN_SEARCH)
+@@ -1136,6 +1137,20 @@ class LayoutPreferenceDataStore @Inject constructor(
+             hideWatching = prefs[hideWatchingKey] ?: false
+         )
+     }
++
++    // Nuvio Mod: the details page's display settings, kept in memory from app start (Arc keeps two settings this way:
++    // stateIn above), so the page is built with the saved values on its first frame. Read from disk when the page
++    // opened, they arrived ~0.3 s after it (log 2026-12-10: season tabs drawn as chips, then posters). The live flows
++    // above still follow every change; these only give a page its starting values.
++    private val modKept: Map<Flow<*>, StateFlow<Any?>> = listOf<Flow<*>>(
++        detailSeasonPostersEnabled, blurUnwatchedEpisodes, episodeOptionsOverlayStyle, episodeSynopsisUnderRow,
++        detailImdbRatingsVisibility, homeImdbRatingsVisibility, showFullReleaseDate, detailPageTrailerButtonEnabled,
++        posterCardCornerRadiusDp, hideUnreleasedContent
++    ).associateWith { it.stateIn(scope, SharingStarted.Eagerly, null) }
++
++    /** Nuvio Mod: [flow]'s saved value if it is kept in memory (above) and already read, else null. */
++    @Suppress("UNCHECKED_CAST")
++    internal fun <T> savedNow(flow: Flow<T>): T? = modKept[flow]?.value as T?
+ }
+ 
+ internal val legacySearchDiscoverEnabledKey = booleanPreferencesKey("search_discover_enabled")
 diff --git a/app/src/main/java/com/nuvio/tv/data/local/ModFixedAppearance.kt b/app/src/main/java/com/nuvio/tv/data/local/ModFixedAppearance.kt
 new file mode 100644
 index 00000000..42fcd6a8
@@ -98,18 +119,18 @@ index fa8e18ab..eb75770c 100644
          store().edit { it[enabledKey] = enabled }
      }
 diff --git a/app/src/main/java/com/nuvio/tv/data/local/V2AppearancePreferenceStore.kt b/app/src/main/java/com/nuvio/tv/data/local/V2AppearancePreferenceStore.kt
-index 8d082594..37f19d54 100644
+index 8d082594..dc72e2a3 100644
 --- a/app/src/main/java/com/nuvio/tv/data/local/V2AppearancePreferenceStore.kt
 +++ b/app/src/main/java/com/nuvio/tv/data/local/V2AppearancePreferenceStore.kt
-@@ -72,7 +72,7 @@ object V2AppearancePreferenceStore {
-             obsidianEdge = p[obsidianEdge] ?: true,
-             cutEdges = p[cutEdges],
-             originalObsidian = p[originalObsidian] ?: false
--        )
-+        ).modFixed() // Nuvio Mod: choices fixed to the mod's look
-     }
+@@ -77,7 +77,7 @@ object V2AppearancePreferenceStore {
  
      fun flow(context: Context) = context.v2AppearanceDataStore.data
+         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+-        .map(::decode)
++        .map { decode(it).modFixed() } // Nuvio Mod: what the app gets is the mod's fixed look (storage keeps Arc's codec)
+ 
+     suspend fun update(context: Context, transform: (V2AppearancePreferences) -> V2AppearancePreferences) {
+         context.v2AppearanceDataStore.edit { p ->
 diff --git a/app/src/main/java/com/nuvio/tv/data/mapper/CatalogMapper.kt b/app/src/main/java/com/nuvio/tv/data/mapper/CatalogMapper.kt
 index f6ac6487..d7bc5791 100644
 --- a/app/src/main/java/com/nuvio/tv/data/mapper/CatalogMapper.kt
@@ -156,6 +177,32 @@ index dd565957..9c881488 100644
 +    @Json(name = "certificationLocal") val certificationLocal: String? = null,
 +    @Json(name = "certification") val certification: String? = null
  )
+diff --git a/app/src/main/java/com/nuvio/tv/data/repository/ImdbEpisodeRatingsRepository.kt b/app/src/main/java/com/nuvio/tv/data/repository/ImdbEpisodeRatingsRepository.kt
+index d766d8be..b1108084 100644
+--- a/app/src/main/java/com/nuvio/tv/data/repository/ImdbEpisodeRatingsRepository.kt
++++ b/app/src/main/java/com/nuvio/tv/data/repository/ImdbEpisodeRatingsRepository.kt
+@@ -23,7 +23,7 @@ class ImdbEpisodeRatingsRepository @Inject constructor(
+     )
+ 
+     private val tag = "ImdbEpisodeRatingsRepo"
+-    private val cacheTtlMs = 30L * 60L * 1000L
++    private val cacheTtlMs = 6L * 60L * 60L * 1000L // Nuvio Mod: 6 h (was 30 min): an evening of watching never waits for them again
+     private val cache = ConcurrentHashMap<String, CacheEntry>()
+     private val inFlight = mutableMapOf<String, kotlinx.coroutines.Deferred<List<ExternalEpisodeRating>>>()
+     private val inFlightMutex = Mutex()
+@@ -37,6 +37,12 @@ class ImdbEpisodeRatingsRepository @Inject constructor(
+         return alignEpisodeRatings(addonEpisodes, getExternalEpisodes(tmdbId))
+     }
+ 
++    /** Nuvio Mod: the same answer as [getEpisodeRatings] from memory only (null when not kept), for a page's first frame. */
++    internal fun cachedEpisodeRatings(tmdbId: Int?, addonEpisodes: List<AddonEpisodeAirDate>): Map<Pair<Int, Int>, Double>? {
++        val kept = cache["tmdb:${tmdbId?.takeIf { it > 0 } ?: return null}"]?.takeIf { it.expiresAtMs > System.currentTimeMillis() } ?: return null
++        return alignEpisodeRatings(addonEpisodes, kept.episodes)
++    }
++
+     private suspend fun getExternalEpisodes(tmdbId: Int?): List<ExternalEpisodeRating> {
+         val normalizedTmdbId = tmdbId?.takeIf { it > 0 } ?: return emptyList()
+         val cacheKey = "tmdb:$normalizedTmdbId"
 diff --git a/app/src/main/java/com/nuvio/tv/data/repository/MDBListRepository.kt b/app/src/main/java/com/nuvio/tv/data/repository/MDBListRepository.kt
 index f5b7e39c..39d927a2 100644
 --- a/app/src/main/java/com/nuvio/tv/data/repository/MDBListRepository.kt

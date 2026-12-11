@@ -147,16 +147,10 @@ index 71945fc8..50cdf2e0 100644
              val entries = withContext(Dispatchers.IO) { store.load(profileId, context, nowMs) }
              var added = 0
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/GridHomeContent.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/GridHomeContent.kt
-index e5366e18..b0047cad 100644
+index e5366e18..e7166244 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/home/GridHomeContent.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/GridHomeContent.kt
-@@ -1039,12 +1039,12 @@ private fun SeeAllGridCard(
-             ),
-             border = CardDefaults.border(
-                 focusedBorder = Border(
--                    border = NuvioTheme.focusRing.border(posterCardStyle.focusedBorderWidth),
-+                    border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(posterCardStyle.focusedBorderWidth)),
-                     shape = seeAllCardShape
+@@ -1044,7 +1044,7 @@ private fun SeeAllGridCard(
                  )
              ),
              scale = CardDefaults.scale(
@@ -165,12 +159,7 @@ index e5366e18..b0047cad 100644
              )
          ) {
              Box(
-@@ -1134,11 +1134,11 @@ private fun GridCollectionFolderCard(
-         ),
-         border = CardDefaults.border(
-             focusedBorder = Border(
--                border = NuvioTheme.focusRing.border(posterCardStyle.focusedBorderWidth),
-+                border = com.nuvio.tv.ui.v2.components.modNoRingInV2(NuvioTheme.focusRing.border(posterCardStyle.focusedBorderWidth)),
+@@ -1138,7 +1138,7 @@ private fun GridCollectionFolderCard(
                  shape = cardShape
              )
          ),
@@ -180,10 +169,10 @@ index e5366e18..b0047cad 100644
      ) {
          Box(
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/HeroArtwork.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/HeroArtwork.kt
-index 5ecf3c4c..bc883606 100644
+index 5ecf3c4c..faf71c4c 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/home/HeroArtwork.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/HeroArtwork.kt
-@@ -48,14 +48,146 @@ internal class ShownHeroMemory<T : Any> {
+@@ -48,14 +48,149 @@ internal class ShownHeroMemory<T : Any> {
          entry = Entry(url, width, height, SoftReference(image))
      }
  
@@ -247,7 +236,7 @@ index 5ecf3c4c..bc883606 100644
 +}
 +
 +/**
-+ * Nuvio Mod: hero card key -> the IDs of the title on that card, recorded when Home picks its hero
++ * Nuvio Mod: hero owner (Arc's heroOwnerKey) -> the IDs of the title on that card, recorded when Home picks its hero
 + * card. Small and bounded: only the last few cards are kept.
 + */
 +private val modHeroOwnerIds = java.util.Collections.synchronizedMap(
@@ -269,7 +258,10 @@ index 5ecf3c4c..bc883606 100644
 +            else -> Unit
 +        }
 +    }.filter(String::isNotBlank).toSet()
-+    if (ids.isNotEmpty()) modHeroOwnerIds[item.key] = ids
++    // Under Arc's own name for the hero's owner (heroOwnerKey: an episode card adds its season and episode), the name
++    // [modShownHeroOwner] is set from: the card's key alone never matched a Keep watching card.
++    val owner = item.heroOwnerKey()
++    if (ids.isNotEmpty()) modHeroOwnerIds[owner] = ids
 +}
 +
 +/**
@@ -1046,10 +1038,10 @@ index 00000000..c991b498
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModHeroFlight.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModHeroFlight.kt
 new file mode 100644
-index 00000000..354812e8
+index 00000000..23ad96a5
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModHeroFlight.kt
-@@ -0,0 +1,1141 @@
+@@ -0,0 +1,1202 @@
 +package com.nuvio.tv.ui.screens.home
 +
 +import androidx.compose.animation.core.Animatable
@@ -1201,6 +1193,13 @@ index 00000000..354812e8
 +    private val homeLogoEmpty = java.util.Collections.synchronizedMap(java.util.WeakHashMap<coil3.Image, Float>())
 +    /** Where the page's logo box ended last time: the first aim of the next move. */
 +    private var lastSlot: Rect? = null
++    // Nuvio Mod: a title shown as text on Home (no logo picture), and how the page writes its text title.
++    private var homeTitleText: String? = null
++    private var pageTitleStyle: TextStyle? = null
++    private var pageTitlePadPx = 0f
++    private var titleMaxW = 0
++    /** The move under way is a text title's: what is learned about logo boxes is left alone. */
++    private var flightIsText = false
 +    /** For keeping [lastSlot] on the device (so the first glide after the app starts has an aim too). */
 +    private var appContext: android.content.Context? = null
 +
@@ -1279,8 +1278,17 @@ index 00000000..354812e8
 +
 +    /** On Home's logo picture: remembers where it is drawn; glides until the page's logo takes over. */
 +    @Composable
-+    fun Modifier.modFlightHomeLogo(image: coil3.Image): Modifier {
++    fun Modifier.modFlightHomeLogo(image: coil3.Image): Modifier = modFlightHomeTitle(image, null)
++
++    /** Nuvio Mod: on Home's title shown as text (no logo picture): glides to the page's text title the same way. */
++    @Composable
++    fun Modifier.modFlightHomeTextTitle(text: String): Modifier = modFlightHomeTitle(null, text)
++
++    @Composable
++    private fun Modifier.modFlightHomeTitle(image: coil3.Image?, text: String?): Modifier {
 +        if (LocalV2Appearance.current == null) return this
++        pageTitleStyle = com.nuvio.tv.ui.components.titleStyle(androidx.tv.material3.MaterialTheme.typography.displayMedium) // the page's text title (HeroSection)
++        pageTitlePadPx = with(LocalDensity.current) { com.nuvio.tv.ui.theme.NuvioTheme.spacing.sm.toPx() } // and the space under it
 +        appContext = LocalContext.current.applicationContext
 +        measurer = rememberTextMeasurer()
 +        descStyle = androidx.tv.material3.MaterialTheme.typography.bodyMedium
@@ -1299,11 +1307,18 @@ index 00000000..354812e8
 +        DisposableEffect(Unit) { onDispose { homeLogo = null; homeNode = null } }
 +        return onGloballyPositioned { c ->
 +            val pos = c.positionInRoot()
-+            if (homeLogoImage !== image && !homeLogoEmpty.containsKey(image)) scope.launch { emptyBottomOf(image)?.let { homeLogoEmpty[image] = it } } // Nuvio Mod: ready before OK
-+            homeLogoImage = image // Nuvio Mod: measured at the press (see [arm])
++            if (image != null) {
++                if (homeLogoImage !== image && !homeLogoEmpty.containsKey(image)) scope.launch { emptyBottomOf(image)?.let { homeLogoEmpty[image] = it } } // Nuvio Mod: ready before OK
++                homeLogoImage = image // Nuvio Mod: measured at the press (see [arm])
++                homeTitleText = null
++            } else {
++                homeLogoImage = null
++                homeTitleText = text
++            }
 +            if (phase == Phase.Returning && !homeBack) homeBack = true // Nuvio Mod: Home is laid out again: the way back can start
 +            homeNode = pos
-+            homeLogo = fitStart(c.size.toSize(), image.width.toFloat(), image.height.toFloat())?.translate(pos)
++            homeLogo = if (image != null) fitStart(c.size.toSize(), image.width.toFloat(), image.height.toFloat())?.translate(pos)
++                else Rect(pos, c.size.toSize()) // a text title: its box is the text's own size
 +        }.graphicsLayer {
 +            if (!moving) return@graphicsLayer
 +            if (pageReady) { alpha = 0f; return@graphicsLayer }
@@ -1508,7 +1523,12 @@ index 00000000..354812e8
 +        heldLogoEmpty = null
 +        homeLogoImage?.let { img -> scope.launch { emptyBottomOf(img)?.let { if (heldId == id) heldLogoEmpty = it } } }
 +        measureGrow()
-+        val aim = (lastSlot ?: ctx?.let { ModHeroReserve.logoSlot(it) })?.let { slot -> predictLogoSlot(ctx, slot, desc) }
++        flightIsText = homeLogoImage == null && homeTitleText != null
++        val aim = if (flightIsText) predictTextSlot(ctx, desc)
++            else (lastSlot ?: ctx?.let { ModHeroReserve.logoSlot(it) })?.let { slot -> predictLogoSlot(ctx, slot, desc) }
++        // Learned places of the parts under the title are kept from the logo box's top: for a text title, from where a
++        // logo box of the last height would start above the same block.
++        val pieceTop = if (flightIsText) aim?.let { a -> a.bottom + pageTitlePadPx - (pageLogoBoxOuterH ?: (a.height + pageTitlePadPx)) } else aim?.top
 +        clearDescHold()
 +        val held = if (ctx != null && !desc.isNullOrBlank() && ModHeroReserve.number(ctx, "bottom_line") != null) predictDescHeight(ctx, desc) else null
 +        if (held != null && held > 0f) {
@@ -1530,7 +1550,7 @@ index 00000000..354812e8
 +            // Kept as an offset from the logo box's top (parts under the description: from its bottom); the parts between have a fixed size.
 +            val rel = st.lastAim ?: ctx?.let { ModHeroReserve.point(it, piece.key) }
 +            val under = if (piece.belowDescription) descH ?: 0f else 0f
-+            st.aim = st.from?.let { start -> if (rel != null && aim != null) Offset(rel.x, aim.top + under + rel.y) else start }
++            st.aim = st.from?.let { start -> if (rel != null && pieceTop != null) Offset(rel.x, pieceTop + under + rel.y) else start }
 +        }
 +        predictLineAims(ctx)
 +        // No aim yet: the target is the logo's own place, so it holds still until the page is there.
@@ -1629,7 +1649,7 @@ index 00000000..354812e8
 +        reveal.join()
 +        follow.cancel()
 +        track.cancel()
-+        val top = liveSlot?.top
++        val top = liveSlot?.top?.takeIf { !flightIsText } // Nuvio Mod: places are learned from logo boxes only
 +        for ((piece, st) in pieces) {
 +            val aim = st.aim ?: continue
 +            if (st.from == null || top == null) continue
@@ -1641,11 +1661,13 @@ index 00000000..354812e8
 +        // Nuvio Mod: where the ratings row starts (the badge, or the ratings when there is none), for [predictLineAims].
 +        val rowStart = (pieces.getValue(Piece.BADGE).takeIf { it.from != null } ?: pieces.getValue(Piece.RATINGS).takeIf { it.from != null && pieces.getValue(Piece.BADGE).pageCoords?.isAttached != true })?.aim
 +        if (rowStart != null) appContext?.let { ModHeroReserve.savePoint(it, ROW_START_KEY, Offset(rowStart.x, 0f)) }
-+        lastSlot = liveSlot
-+        val ctx = appContext
-+        val kept = liveSlot
-+        if (ctx != null && kept != null) com.nuvio.tv.ui.screens.detail.ModHeroReserve.saveLogoSlot(ctx, kept)
-+        learnBottomLine()
++        if (!flightIsText) { // Nuvio Mod: a text title's box says nothing about the next logo's
++            lastSlot = liveSlot
++            val ctx = appContext
++            val kept = liveSlot
++            if (ctx != null && kept != null) com.nuvio.tv.ui.screens.detail.ModHeroReserve.saveLogoSlot(ctx, kept)
++            learnBottomLine()
++        }
 +        // Nuvio Mod: Home's places, for the way back (Home comes back laid out the same).
 +        backId = itemId
 +        backFrom = from
@@ -1854,6 +1876,37 @@ index 00000000..354812e8
 +        scaleY = k
 +        translationX = r.left - slot.left - k * dst.left
 +        translationY = r.top - slot.top - k * dst.top
++    }
++
++    /**
++     * Nuvio Mod: on the page's title shown as text: takes over from Home's text title like the logo does. Learns the
++     * width the page gives it, so the next text title's place is known at the press ([predictTextSlot]).
++     */
++    fun Modifier.modFlightPageTextTitle(): Modifier = layout { measurable, constraints ->
++        if (constraints.hasBoundedWidth && constraints.maxWidth != titleMaxW) {
++            titleMaxW = constraints.maxWidth
++            appContext?.let { ModHeroReserve.saveNumber(it, "title_maxw", constraints.maxWidth.toFloat()) }
++        }
++        val p = measurable.measure(constraints)
++        layout(p.width, p.height) { p.place(0, 0) }
++    }.modFlightPageLogo()
++
++    /**
++     * Nuvio Mod: where the page's text title will be: the block under it ends on the learned bottom line, the description
++     * box is measured from Home's text, and the title is measured as the page writes it (style, width, 2 lines).
++     */
++    private fun predictTextSlot(ctx: android.content.Context?, desc: String?): Rect? {
++        if (ctx == null) return null
++        val text = homeTitleText ?: return null
++        val m = measurer ?: return null
++        val style = pageTitleStyle ?: return null
++        val maxW = titleMaxW.takeIf { it > 0 } ?: ModHeroReserve.number(ctx, "title_maxw")?.toInt() ?: return null
++        val left = (lastSlot ?: ModHeroReserve.logoSlot(ctx))?.left ?: return null
++        val v3 = ModHeroReserve.number(ctx, "bottom_line_v3") ?: return null
++        val d = predictDescHeight(ctx, desc) ?: return null
++        val size = m.measure(text, style, overflow = TextOverflow.Ellipsis, maxLines = 2, constraints = Constraints(maxWidth = maxW)).size
++        val bottom = v3 - d - pageTitlePadPx
++        return Rect(Offset(left, bottom - size.height), Size(size.width.toFloat(), size.height.toFloat()))
 +    }
 +
 +    /** How far the page's block under the logo is moved with the logo (its bottom-left corner). */
@@ -2544,6 +2597,73 @@ index 00000000..96df2791
 +        }
 +    )
 +}
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModPagePicture.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModPagePicture.kt
+new file mode 100644
+index 00000000..08a652cd
+--- /dev/null
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModPagePicture.kt
+@@ -0,0 +1,61 @@
++package com.nuvio.tv.ui.screens.home
++
++import android.content.Context
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.remember
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.layout.ContentScale
++import androidx.compose.ui.platform.LocalContext
++import coil3.compose.AsyncImage
++import coil3.compose.asPainter
++import coil3.request.ImageRequest
++import coil3.request.crossfade
++import com.nuvio.tv.ui.v2.components.v2GlassSource
++
++/**
++ * Nuvio Mod: the title's picture behind a page's glass, one way for every page (details, sources, Settings and the other
++ * pages with the title's picture as background): Home's look (full strength, nothing over it), screen-sized, starting from
++ * the copy Home already decoded when it is the same picture. Pages used to draw it each their own way (dimmed to 50-82 %,
++ * shaded, smaller and late), so the glass over it was darker than Home's and changed when a page left.
++ */
++internal object ModPagePicture {
++    /**
++     * The request every page uses for [url]: Home's own (same address, size and memory key as Home's full-screen hero), so
++     * the picture Home decoded is the one every page draws, at once and without a second decode or a swap. Home's copy
++     * at another size (hero not full screen) is shown while the screen-size one is decoded.
++     */
++    fun request(context: Context, url: String?): ImageRequest {
++        if (url.isNullOrBlank()) return ImageRequest.Builder(context).data(null).build()
++        val width = context.resources.displayMetrics.widthPixels.coerceAtLeast(1)
++        val height = context.resources.displayMetrics.heightPixels.coerceAtLeast(1)
++        return HeroImageRequests.backdrop(context, url, width, height)
++            .apply { HeroImageRequests.backdropKey(url)?.let { placeholderMemoryCacheKey(it) } }
++            .build()
++    }
++
++    /**
++     * The picture already in memory for [url] (Home's copy, at screen size or Home's), read at once: drawn on a page's
++     * first frame, where the normal load only answers a frame or more later (a black or grey first frame).
++     */
++    fun cached(context: Context, url: String?): coil3.Image? {
++        if (url.isNullOrBlank()) return null
++        val cache = coil3.SingletonImageLoader.get(context).memoryCache ?: return null
++        val r = request(context, url)
++        return (r.memoryCacheKey?.let { cache[coil3.memory.MemoryCache.Key(it, r.memoryCacheKeyExtras)]?.image }
++            ?: r.placeholderMemoryCacheKey?.let { cache[it]?.image })
++    }
++
++    /** The picture filling the page, as the glass's background ([glassSource] false when an outer box already is). */
++    @Composable
++    fun Background(url: String?, modifier: Modifier = Modifier, glassSource: Boolean = true) {
++        val context = LocalContext.current
++        val request = remember(context, url) { request(context, url) }
++        val now = remember(context, url) { cached(context, url) }
++        val m = modifier.fillMaxSize().then(if (glassSource) Modifier.v2GlassSource() else Modifier)
++        // From memory: drawn at once, nothing to load. Otherwise the normal load.
++        if (now != null) androidx.compose.foundation.Image(painter = remember(now) { now.asPainter(context) }, contentDescription = null,
++            contentScale = ContentScale.Crop, modifier = m)
++        else AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = m)
++    }
++}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt
 index 5e025853..a0c2405f 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt
@@ -2742,7 +2862,7 @@ index 5e025853..a0c2405f 100644
                      .align(Alignment.BottomStart)
                      .onFocusChanged { contentHasFocus.value = it.hasFocus }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeHero.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeHero.kt
-index a80541fe..237dcc86 100644
+index a80541fe..6fb563bf 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeHero.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeHero.kt
 @@ -48,6 +48,8 @@ import androidx.compose.ui.graphics.Brush
@@ -2937,7 +3057,7 @@ index a80541fe..237dcc86 100644
                          brush = verticalGradient,
                          topLeft = Offset(0f, bottomStripStartY),
                          size = Size(size.width, size.height - bottomStripStartY)
-@@ -521,13 +607,14 @@ private fun HeroTitleContent(
+@@ -521,24 +607,23 @@ private fun HeroTitleContent(
      ) {
          com.nuvio.tv.ui.v2.atmosphere.AtmosphereGreeting(Modifier.graphicsLayer { alpha = metaAlpha })
          // Text remains readable on logo failure/timeout; both choices occupy the same slot.
@@ -2954,8 +3074,11 @@ index a80541fe..237dcc86 100644
                      contentScale = ContentScale.Fit, alignment = Alignment.CenterStart
                  )
              } else if (!logoPending || asText) {
-@@ -537,8 +624,6 @@ private fun HeroTitleContent(
-                     modifier = Modifier.graphicsLayer { alpha = metaAlpha })
+                 Text(text = preview.title, style = com.nuvio.tv.ui.components.titleStyle(scaledTitleStyle),
+                     color = NuvioTheme.colors.TextPrimary, maxLines = 2,
+                     overflow = TextOverflow.Ellipsis,
+-                    modifier = Modifier.graphicsLayer { alpha = metaAlpha })
++                    modifier = with(ModHeroFlight) { Modifier.graphicsLayer { alpha = metaAlpha; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha }.modFlightHomeTextTitle(preview.title) }) // Nuvio Mod: a text title glides to the page too
              }
          }
 -
