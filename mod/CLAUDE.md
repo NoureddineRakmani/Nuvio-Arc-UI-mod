@@ -58,7 +58,8 @@ banners as plain files), `.github/workflows/build-my-nuvio.yml`. These are edite
 4. `bash ~/nuvio-try keep fast` — build the edits (optimized, like real Arc) and install "PG Prime Test".
    `keep` alone = quick debug build: laggy, never compare its speed with Arc.
 5. She tries it on the TV.
-6. `bash ~/nuvio-try save "note"` — turns `arc/app/src` into the 9 patch files, verifies them on a clean copy,
+6. `bash ~/nuvio-try save "note"` — runs the targeted tests (`run_tests` in try.sh: test files the patches add or
+   change + tests naming a file changed since the last save; on an Arc update, files both changed), then turns `arc/app/src` into the 9 patch files, verifies them on a clean copy,
    commits and pushes to `dev`. Needs `gh auth login && gh auth setup-git` and a git name/email (ask her).
 `bash ~/nuvio-try discard` throws unsaved edits away. Never hand-edit `mod/patches/*.patch`; `save` regenerates them.
 

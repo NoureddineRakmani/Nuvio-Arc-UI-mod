@@ -80,21 +80,18 @@ git -C "$ARC" reset -q
 printf '%s\n%s\n' "$(src_tree)" "$(git -C "$MINE" rev-parse HEAD)" > "$MARK"
 }
 
-build_install() {
-local MODE="${1:-}"
-
-# 4. Make it the separate test app: its own name and icons, updater off. Nothing in app/src changes
-#    (mod/dev/brand.py writes an extra resource folder, arc/mod-brand, that the build puts on top).
-python3 "$MINE/mod/dev/brand.py" "$ARC" "$MINE/mod" --name "$NAME" --app-name "$LABEL" --no-updates \
-  || fail "Could not prepare the test app's name and icons. Tell Claude."
-
+# App settings, Android SDK and Java 17: what Gradle needs (builds, and the tests run by save).
+build_env() {
 # 5. App settings (the same 13 lines as the MOD_LOCAL_PROPERTIES secret).
 SETTINGS="$ROOT/app-settings.txt"
 if [ ! -f "$SETTINGS" ]; then
   found=$(find "$HOME/Downloads" "$HOME/Téléchargements" "$HOME" -maxdepth 1 -name 'MOD_LOCAL_PROPERTIES*.txt' 2>/dev/null | head -1 || true)
   if [ -n "$found" ]; then cp "$found" "$SETTINGS"; echo "Using app settings from $found"; fi
 fi
-SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+# The SDK Android Studio installed in the home folder first: another one named in the environment (/opt/android-sdk)
+# has no accepted licences and stopped builds.
+if [ -d "$HOME/Android/Sdk/platforms" ]; then SDK="$HOME/Android/Sdk"; else SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"; fi
+export ANDROID_SDK_ROOT="$SDK"
 [ -d "$SDK/platforms" ] || fail "Android SDK not found at $SDK."
 { echo "sdk.dir=$SDK"; [ -f "$SETTINGS" ] && cat "$SETTINGS"
   # Scout (Arc's assistant, "Ask") is on unless the settings file says otherwise.
@@ -113,6 +110,18 @@ if [ -z "$JAVA_HOME" ]; then
   JAVA_HOME=/usr/lib/jvm/java-17-openjdk
 fi
 export JAVA_HOME ANDROID_HOME="$SDK"
+}
+
+build_install() {
+local MODE="${1:-}"
+
+# 4. Make it the separate test app: its own name and icons, updater off. Nothing in app/src changes
+#    (mod/dev/brand.py writes an extra resource folder, arc/mod-brand, that the build puts on top).
+python3 "$MINE/mod/dev/brand.py" "$ARC" "$MINE/mod" --name "$NAME" --app-name "$LABEL" --no-updates \
+  || fail "Could not prepare the test app's name and icons. Tell Claude."
+
+# 5-6. App settings, Android SDK and Java 17.
+build_env
 
 # 7. Build.
 #   bash ~/nuvio-try          quick build (fast to make, the app is a bit laggy)
@@ -164,6 +173,56 @@ END=$(date +%s)
 printf '\n\033[1;32mDone in %dm %02ds. "%s" is open on the TV.\033[0m\n' $(( (END-START)/60 )) $(( (END-START)%60 )) "$LABEL"
 }
 
+# Before saving: the mod's own tests (test files the patches add or change) and the tests of the files changed since
+# the last save (on an Arc update: of the files both Arc and the mod changed). Never Arc's whole suite (thousands of
+# tests, many minutes). A failing test stops the save; nothing is sent.
+run_tests() {
+  local cur="$1" ptree="$2" changed base f n
+  if [ "$ptree" = "updating" ]; then
+    base=$(tr -d '[:space:]' < "$MINE/mod/arc-base")
+    git -C "$ARC" fetch -q --depth 1 origin "refs/tags/$base:refs/tags/$base" 2>/dev/null || true
+    changed=$(comm -12 <(git -C "$ARC" diff-tree -r --name-only "refs/tags/$base" HEAD -- app/src 2>/dev/null | sort) \
+                       <(git -C "$ARC" diff-tree -r --name-only HEAD "$cur" -- app/src | sort))
+  else
+    changed=$(git -C "$ARC" diff-tree -r --name-only "$ptree" "$cur" -- app/src)
+  fi
+  local tests
+  tests=$( {
+    git -C "$ARC" diff-tree -r --name-only --diff-filter=AM HEAD "$cur" -- app/src/test
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      case "$f" in
+        app/src/test/*) [ -f "$ARC/$f" ] && echo "$f" ;;
+        *.kt|*.java) n=$(basename "${f%.*}")
+          (cd "$ARC" && command grep -rlw --include='*.kt' --include='*.java' -e "$n" app/src/test || true) ;;
+      esac
+    done <<< "$changed"
+  } | command grep -E '\.(kt|java)$' | sed -E 's#^app/src/test/(java|kotlin)/##; s#\.(kt|java)$##; s#/#.#g' | sort -u || true )
+  if [ -z "$tests" ]; then echo "No tests concern these edits."; return 0; fi
+  step "Running the tests of the mod and of the changed files ($(wc -l <<< "$tests") test files)"
+  build_env
+  local args=()
+  while IFS= read -r n; do args+=(--tests "$n"); done <<< "$tests"
+  local results="$ARC/app/build/test-results/testFullDebugUnitTest"
+  rm -rf "$results"
+  if ! ( cd "$ARC" && ./gradlew :app:testFullDebugUnitTest "-PnuvioAppIdSuffix=$SUFFIX" --console=plain -q "${args[@]}" ); then
+    local failed t still=""
+    failed=$(command grep -l '<failure' "$results"/*.xml 2>/dev/null | sed 's#.*/TEST-##; s#\.xml$##' || true)
+    [ -n "$failed" ] || fail "The tests did not build (red lines above), so nothing was saved. Tell Claude."
+    # Some of Arc's own Home tests leave work running that breaks whichever test comes next (seen on Arc 1.2.0-arc.6
+    # without the mod, 1 run in 4). A test that fails only next to others is run again on its own.
+    for t in $failed; do
+      echo "Running $t again on its own (it can fail only because of the test before it)."
+      ( cd "$ARC" && ./gradlew :app:testFullDebugUnitTest "-PnuvioAppIdSuffix=$SUFFIX" --console=plain -q --rerun --tests "$t" ) \
+        && echo "  passed on its own." || still="$still
+  $t"
+    done
+    [ -z "$still" ] || fail "Tests failed, so nothing was saved:$still
+Tell Claude."
+  fi
+  echo "All passed."
+}
+
 # Turns the edits in ~/nuvio-mod-dev/arc/app/src into the 9 patch files, checks them, sends them to GitHub.
 save_edits() {
   local msg="${1:-My edits}"
@@ -200,6 +259,8 @@ Tell Claude."
       git -C "$ARC" reset -q
       cur=$(src_tree)
     fi
+
+    run_tests "$cur" "$ptree"
 
     step "Turning your edits into patch files"
     local tmp="$ROOT/.save-new" chk="$ROOT/.save-check" out="$ROOT/.save-patches"
