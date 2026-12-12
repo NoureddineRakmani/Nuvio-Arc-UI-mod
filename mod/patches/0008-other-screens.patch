@@ -83,15 +83,16 @@ index 00000000..96f14e13
 +# not only the parts in Arc's own list (generated/baselineProfiles). Without it about 30% was compiled (35 vs 122 MB).
 +HSPL**->**(**)**
 diff --git a/app/src/main/java/com/nuvio/tv/NuvioApplication.kt b/app/src/main/java/com/nuvio/tv/NuvioApplication.kt
-index 1e51f371..ea94b88c 100644
+index 1e51f371..a7a1efd9 100644
 --- a/app/src/main/java/com/nuvio/tv/NuvioApplication.kt
 +++ b/app/src/main/java/com/nuvio/tv/NuvioApplication.kt
-@@ -137,12 +137,16 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
+@@ -137,12 +137,17 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
          com.nuvio.tv.core.util.StartupLatencyTrace.coldOnce("app_create")
          com.nuvio.tv.core.image.PosterUpdates.started(System.currentTimeMillis(), android.os.SystemClock.elapsedRealtime())
          warmStartPreferences()
 +        com.nuvio.tv.core.metadata.ModMetaRouting.init(this) // Nuvio Mod: titles' languages (loaded off the main thread)
 +        com.nuvio.tv.core.metadata.ModTitleWords.init(this) // Nuvio Mod: titles' words (one owner, kept on the box)
++        com.nuvio.tv.ui.screens.search.ModSearchOnConfirm.on = true // Nuvio Mod: Search runs on OK, not at every letter
 +        com.nuvio.tv.ui.theme.ModSymbolFont.warm() // Nuvio Mod: the symbol font (★) loaded off the screen thread
          com.nuvio.tv.core.network.ArcDns.init(this)
          (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).let { am ->
@@ -552,10 +553,10 @@ index 00000000..3722e381
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/core/metadata/ModTitleWords.kt b/app/src/main/java/com/nuvio/tv/core/metadata/ModTitleWords.kt
 new file mode 100644
-index 00000000..80f758b2
+index 00000000..7ba285eb
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/core/metadata/ModTitleWords.kt
-@@ -0,0 +1,290 @@
+@@ -0,0 +1,357 @@
 +package com.nuvio.tv.core.metadata
 +
 +import android.content.Context
@@ -615,7 +616,11 @@ index 00000000..80f758b2
 +        val name: String?, val description: String?, val genres: List<String>, val runtime: String?, val status: String?,
 +        val ageRating: String?, val country: String?, val language: String?, val episodes: List<Episode>, val savedAtMs: Long,
 +        /** From the title's own language's addon (else its usual addon's words, kept by [record]). */
-+        val own: Boolean = false
++        val own: Boolean = false,
++        /** That addon's poster (the title's poster in its own language), laid on where lists are built ([withOwnPoster]). */
++        val poster: String? = null,
++        /** True once the poster was asked for (even if the addon had none): words kept before posters were are asked again once. */
++        val posterAsked: Boolean = false
 +    ) {
 +        fun episode(id: String?, season: Int?, episode: Int?): Episode? =
 +            episodes.firstOrNull { id != null && it.id == id }
@@ -628,10 +633,25 @@ index 00000000..80f758b2
 +        fun metaRepository(): MetaRepository
 +        fun tmdbService(): TmdbService
 +        fun tmdbMetadataService(): TmdbMetadataService
++        fun tmdbApi(): com.nuvio.tv.data.remote.api.TmdbApi
++        fun tmdbSettingsDataStore(): com.nuvio.tv.data.local.TmdbSettingsDataStore
 +    }
++
++    /** The current source settings (Settings › TMDB), or null before the app is ready. */
++    fun settings(): TmdbSettings? = deps?.tmdbSettingsDataStore()?.settings?.value
 +
 +    private val memory = LruCache<String, Words>(600) // by every id the title is known by
 +    private val inFlight = HashMap<String, Deferred<Words?>>()
++    /** Titles the language addon had nothing for (until when, ms): not asked again meanwhile, so no screen waits on it. */
++    private val missing = java.util.concurrent.ConcurrentHashMap<String, Long>()
++    private const val MISSING_NOT_FOUND_MS = 24 * 60 * 60_000L
++    private const val MISSING_NO_ANSWER_MS = 10 * 60_000L
++
++    /** True when the title's language addon recently had nothing for it (not found, or no answer in time). */
++    fun knownMissing(vararg ids: String?): Boolean {
++        val now = System.currentTimeMillis()
++        return ids.any { id -> id != null && (missing[id] ?: 0L) > now }
++    }
 +    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 +    @Volatile private var dir: File? = null
 +    @Volatile private var appContext: Context? = null
@@ -694,7 +714,8 @@ index 00000000..80f758b2
 +        val arr = all.toTypedArray()
 +        if (ModMetaRouting.languageOf(*arr) != null && !routed(tmdb, *arr)) return null // known, and no addon of its own
 +        // Words in hand are used at once; old ones (a day) are asked again in the background, for the next time.
-+        peek(*arr)?.takeIf { it.own }?.let { kept -> if (stale(kept)) fetchShared(tmdb, type, lookupId, all); return kept }
++        peek(*arr)?.takeIf { it.own && it.posterAsked }?.let { kept -> if (stale(kept)) fetchShared(tmdb, type, lookupId, all); return kept } // kept before posters were: asked again once
++        if (knownMissing(*arr)) return peek(*arr)?.takeIf { it.own } // its addon had nothing for it a moment ago: what is kept, no wait
 +        val job = fetchShared(tmdb, type, lookupId, all)
 +        return try { job.await() } catch (e: kotlinx.coroutines.CancellationException) {
 +            if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw e
@@ -732,14 +753,20 @@ index 00000000..80f758b2
 +        val arr = ids.toTypedArray()
 +        val inMemory = peek(*arr)?.takeIf { it.own }
 +        val kept = inMemory ?: readDisk(ids)?.takeIf { it.own }?.also { remember(ids, it) }
-+        if (kept != null && inMemory == null) return kept // from the box: at once (if old, the next ask refreshes it from memory)
-+        if (kept != null && !stale(kept)) return kept
++        if (kept != null && inMemory == null && kept.posterAsked) return kept // from the box: at once (if old, the next ask refreshes it from memory)
++        if (kept != null && !stale(kept) && kept.posterAsked) return kept
 +        val d = deps ?: return kept
 +        if (ModMetaRouting.languageOf(*arr) == null) learnLanguage(d, tmdb, type, ids)
 +        val url = ModMetaRouting.addonFor(tmdb, *arr) ?: return kept
 +        val start = android.os.SystemClock.elapsedRealtime()
-+        val meta = withTimeoutOrNull(TIMEOUT_MS) {
-+            (d.metaRepository().getMeta(addonBaseUrl = url, type = type, id = lookupId).first { it !is NetworkResult.Loading } as? NetworkResult.Success)?.data
++        val answer = withTimeoutOrNull(TIMEOUT_MS) {
++            d.metaRepository().getMeta(addonBaseUrl = url, type = type, id = lookupId).first { it !is NetworkResult.Loading }
++        }
++        val meta = (answer as? NetworkResult.Success)?.data
++        if (meta == null) {
++            val notFound = (answer as? NetworkResult.Error)?.code == NetworkResult.META_NOT_FOUND_CODE
++            val until = System.currentTimeMillis() + if (notFound) MISSING_NOT_FOUND_MS else MISSING_NO_ANSWER_MS
++            ids.forEach { missing[it] = until }
 +        }
 +        if (android.util.Log.isLoggable("ModTitleWords", android.util.Log.DEBUG)) {
 +            android.util.Log.d("ModTitleWords", "asked ms=${android.os.SystemClock.elapsedRealtime() - start} found=${meta != null}")
@@ -751,8 +778,12 @@ index 00000000..80f758b2
 +        return words
 +    }
 +
-+    /** Learns the title's original language from TMDB's main answer (the one its screens fetch too: same cache). */
++    /**
++     * Learns the title's original language: first from TMDB's short id lookup (IMDb or TVDB id → one small answer that
++     * carries the language), else from TMDB's main answer (the one its screens fetch too: same cache).
++     */
 +    private suspend fun learnLanguage(d: Deps, tmdb: TmdbSettings, type: String, ids: List<String>) {
++        if (learnLanguageQuick(d, type, ids)) return
 +        try {
 +            val tmdbId = d.tmdbService().ensureTmdbId(ids.first(), type) ?: return
 +            val enrichment = d.tmdbMetadataService().fetchEnrichment(tmdbId, ContentType.fromString(type), tmdb.language) ?: return
@@ -762,6 +793,31 @@ index 00000000..80f758b2
 +        } catch (e: Exception) {
 +            Unit // unknown stays unknown: Arc's words
 +        }
++    }
++
++    /** TMDB's find answer for the title's IMDb or TVDB id, which carries its original language. True when learned. */
++    private suspend fun learnLanguageQuick(d: Deps, type: String, ids: List<String>): Boolean {
++        val tv = type.equals("series", true) || type.equals("tv", true)
++        for (id in ids) {
++            val (external, source) = when {
++                id.startsWith("tt") -> id.substringBefore(':') to "imdb_id"
++                id.startsWith("tvdb:") -> id.removePrefix("tvdb:").substringBefore(':') to "tvdb_id"
++                else -> continue
++            }
++            if (external.isBlank()) continue
++            val found = try {
++                d.tmdbApi().findByExternalId(external, d.tmdbService().apiKey(), source).body()
++            } catch (e: kotlinx.coroutines.CancellationException) {
++                throw e
++            } catch (e: Exception) {
++                null
++            } ?: continue
++            val hit = (if (tv) found.tvResults else found.movieResults)?.firstOrNull() ?: continue
++            val language = hit.originalLanguage?.takeIf(String::isNotBlank) ?: continue
++            ModMetaRouting.remember(language, *ids.toTypedArray(), "tmdb:${hit.id}")
++            return true
++        }
++        return false
 +    }
 +
 +    private fun remember(ids: List<String>, w: Words) = ids.forEach { memory.put(it, w) }
@@ -795,6 +851,18 @@ index 00000000..80f758b2
 +        )
 +    }
 +
++    /**
++     * A list item with the poster of its own language's addon ([Words.poster], e.g. PG Dex FR's for a French title), also
++     * as its fallback picture. With a custom poster service on for that screen ([serviceOn], Settings › Layout), that
++     * service's picture stays and the own poster only becomes its fallback. (Addons send their own fallback field too, so
++     * that field says nothing about a service being on.)
++     * Laid on only where a list is built, before it is drawn (Search), never on a card already on screen.
++     */
++    fun MetaPreview.withOwnPoster(w: Words?, serviceOn: Boolean = false): MetaPreview {
++        val own = w?.takeIf { it.own }?.poster?.takeIf(String::isNotBlank) ?: return this
++        return if (serviceOn) copy(rawPosterUrl = own) else copy(poster = own, rawPosterUrl = own)
++    }
++
 +    private fun String?.orIf(fallback: String?): String? = this?.takeIf { it.isNotBlank() } ?: fallback
 +
 +    // ---- Kept on the box: one small file per title -------------------------------------------------------------
@@ -802,7 +870,7 @@ index 00000000..80f758b2
 +    private fun Meta.toWords(own: Boolean) = Words(
 +        name, description, genres, runtime, status, ageRating, country, language,
 +        videos.map { Episode(it.id, it.season, it.episode, it.title.takeIf(String::isNotBlank), it.overview, it.runtime) },
-+        System.currentTimeMillis(), own
++        System.currentTimeMillis(), own, poster.takeIf { own }, posterAsked = own // the own-language poster
 +    )
 +
 +    private fun fileFor(id: String): File? = dir?.let { d ->
@@ -827,7 +895,7 @@ index 00000000..80f758b2
 +    private fun json(w: Words) = JSONObject().apply {
 +        put("name", w.name); put("description", w.description); put("genres", JSONArray(w.genres)); put("runtime", w.runtime)
 +        put("status", w.status); put("ageRating", w.ageRating); put("country", w.country); put("language", w.language)
-+        put("savedAt", w.savedAtMs); put("own", w.own)
++        put("savedAt", w.savedAtMs); put("own", w.own); put("poster", w.poster); put("posterAsked", w.posterAsked)
 +        put("episodes", JSONArray(w.episodes.map { e ->
 +            JSONObject().apply { put("id", e.id); put("s", e.season); put("e", e.episode); put("t", e.title); put("o", e.overview); put("r", e.runtime) }
 +        }))
@@ -842,7 +910,7 @@ index 00000000..80f758b2
 +            o.s("name"), o.s("description"), (0 until (g?.length() ?: 0)).map { g!!.getString(it) }, o.s("runtime"), o.s("status"),
 +            o.s("ageRating"), o.s("country"), o.s("language"),
 +            (0 until (eps?.length() ?: 0)).map { eps!!.getJSONObject(it) }.map { e -> Episode(e.optString("id"), e.i("s"), e.i("e"), e.s("t"), e.s("o"), e.i("r")) },
-+            o.optLong("savedAt"), o.optBoolean("own")
++            o.optLong("savedAt"), o.optBoolean("own"), o.s("poster"), o.optBoolean("posterAsked")
 +        )
 +    }
 +}
@@ -4269,7 +4337,7 @@ index 00000000..93a0ef57
 +</resources>
 diff --git a/app/src/main/res/values-fr/mod_source_strings.xml b/app/src/main/res/values-fr/mod_source_strings.xml
 new file mode 100644
-index 00000000..ade5433e
+index 00000000..97ac40c2
 --- /dev/null
 +++ b/app/src/main/res/values-fr/mod_source_strings.xml
 @@ -0,0 +1,12 @@
@@ -4281,7 +4349,7 @@ index 00000000..ade5433e
 +    <string name="mod_sources_movies_title">Infos des films depuis votre addon de métadonnées</string>
 +    <string name="mod_sources_movies_subtitle">Titre, description, genres et durée viennent d’abord de votre addon de métadonnées ; TMDB complète ce qui manque. Désactivé : TMDB d’abord</string>
 +    <string name="mod_sources_language_title">Titres en version originale %1$s</string>
-+    <string name="mod_sources_language_subtitle">Leurs textes (titre, résumé, genres, noms d’épisodes) viennent de cet addon, réglé dans cette langue ; épisodes, images et lecture restent ceux de votre addon habituel. Placez-le sous votre addon habituel dans Addons</string>
++    <string name="mod_sources_language_subtitle">Leurs textes (titre, résumé, genres, noms d’épisodes) et leur affiche viennent de cet addon, réglé dans cette langue, dans toutes les listes et dans la recherche ; épisodes, autres images et lecture restent ceux de votre addon habituel. Placez-le sous votre addon habituel dans Addons</string>
 +    <string name="mod_sources_language_none">Addon habituel</string>
 +    <string name="mod_sources_language_fr">française</string>
 +</resources>
@@ -4318,7 +4386,7 @@ index 00000000..ef1ff9cd
 +</resources>
 diff --git a/app/src/main/res/values/mod_source_strings.xml b/app/src/main/res/values/mod_source_strings.xml
 new file mode 100644
-index 00000000..edfa21f5
+index 00000000..3b5d9573
 --- /dev/null
 +++ b/app/src/main/res/values/mod_source_strings.xml
 @@ -0,0 +1,12 @@
@@ -4330,7 +4398,7 @@ index 00000000..edfa21f5
 +    <string name="mod_sources_movies_title">Movie info from your metadata addon</string>
 +    <string name="mod_sources_movies_subtitle">Title, description, genres and duration come from your metadata addon first; TMDB fills what it lacks. Off: TMDB first</string>
 +    <string name="mod_sources_language_title">Titles originally in %1$s</string>
-+    <string name="mod_sources_language_subtitle">Their words (title, description, genres, episode names) come from this addon, set up in that language; episodes, pictures and playback stay with your usual addon. Keep it below your usual addon in Addons</string>
++    <string name="mod_sources_language_subtitle">Their words (title, description, genres, episode names) and poster come from this addon, set up in that language, in every list and in Search; episodes, other pictures and playback stay with your usual addon. Keep it below your usual addon in Addons</string>
 +    <string name="mod_sources_language_none">Usual addon</string>
 +    <string name="mod_sources_language_fr">French</string>
 +</resources>
@@ -4489,13 +4557,15 @@ index 00000000..bb17342b
 +}
 diff --git a/app/src/test/java/com/nuvio/tv/core/metadata/ModTitleWordsTest.kt b/app/src/test/java/com/nuvio/tv/core/metadata/ModTitleWordsTest.kt
 new file mode 100644
-index 00000000..063c5a83
+index 00000000..42cae6fc
 --- /dev/null
 +++ b/app/src/test/java/com/nuvio/tv/core/metadata/ModTitleWordsTest.kt
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,109 @@
 +package com.nuvio.tv.core.metadata
 +
++import com.nuvio.tv.core.metadata.ModTitleWords.withOwnPoster
 +import com.nuvio.tv.core.metadata.ModTitleWords.withWords
++import com.nuvio.tv.domain.model.MetaPreview
 +import com.nuvio.tv.domain.model.ContentType
 +import com.nuvio.tv.domain.model.Meta
 +import com.nuvio.tv.domain.model.PosterShape
@@ -4564,6 +4634,40 @@ index 00000000..063c5a83
 +        assertEquals("English words", out.description)
 +        assertEquals("Episode 63", out.videos[1].title)
 +        assertEquals("EN 63", out.videos[1].overview)
++    }
++
++    // ---- Nuvio Mod: the own language's poster -------------------------------------------------------------------
++
++    private fun preview(poster: String?, raw: String? = null) = MetaPreview(
++        id = "tt0078907", type = ContentType.MOVIE, name = "French Fried Vacation", poster = poster,
++        posterShape = PosterShape.POSTER, background = "bg", logo = null, description = null, releaseInfo = "1979",
++        imdbRating = null, genres = emptyList(), rawPosterUrl = raw
++    )
++
++    private fun ownPoster(poster: String?, own: Boolean = true) =
++        ModTitleWords.Words("Les Bronzés font du ski", null, emptyList(), null, null, null, null, null, emptyList(),
++            savedAtMs = 0, own = own, poster = poster, posterAsked = true)
++
++    @Test fun ownPosterReplacesTheListPoster() {
++        // Addons (AIOMetadata) send their own fallback field: it must not stop the swap.
++        val out = preview("en-poster", raw = "en-poster-raw").withOwnPoster(ownPoster("fr-poster"))
++        assertEquals("fr-poster", out.poster)
++        assertEquals("fr-poster", out.rawPosterUrl)
++        assertEquals("bg", out.background) // other pictures stay
++    }
++
++    @Test fun customPosterServiceStaysAndOwnPosterBecomesItsFallback() {
++        val out = preview("service-poster", raw = "en-poster").withOwnPoster(ownPoster("fr-poster"), serviceOn = true)
++        assertEquals("service-poster", out.poster)
++        assertEquals("fr-poster", out.rawPosterUrl)
++    }
++
++    @Test fun noOwnPosterOrNotOwnWordsLeaveThePosterAlone() {
++        val item = preview("en-poster")
++        assertSame(item, item.withOwnPoster(null))
++        assertSame(item, item.withOwnPoster(ownPoster(null)))
++        assertSame(item, item.withOwnPoster(ownPoster(" ")))
++        assertSame(item, item.withOwnPoster(ownPoster("fr-poster", own = false)))
 +    }
 +}
 diff --git a/app/src/test/java/com/nuvio/tv/core/player/ModExitReleaseSlotTest.kt b/app/src/test/java/com/nuvio/tv/core/player/ModExitReleaseSlotTest.kt
@@ -4914,6 +5018,237 @@ index 5685f806..dfe53c8e 100644
 +        assertEquals((470.dp * 0.6f).value, modernRowsViewportHeight(470.dp, 0.9f, 400.dp).value, 0.01f)
      }
  }
+diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/search/ModSearchOnConfirmTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/search/ModSearchOnConfirmTest.kt
+new file mode 100644
+index 00000000..c35a3a33
+--- /dev/null
++++ b/app/src/test/java/com/nuvio/tv/ui/screens/search/ModSearchOnConfirmTest.kt
+@@ -0,0 +1,225 @@
++package com.nuvio.tv.ui.screens.search
++
++import android.content.Context
++import com.nuvio.tv.core.network.NetworkResult
++import com.nuvio.tv.data.local.LayoutPreferenceDataStore
++import com.nuvio.tv.data.local.SearchHistoryDataStore
++import com.nuvio.tv.data.local.WatchedSeriesStateHolder
++import com.nuvio.tv.domain.model.Addon
++import com.nuvio.tv.domain.model.CatalogDescriptor
++import com.nuvio.tv.domain.model.CatalogExtra
++import com.nuvio.tv.domain.model.CatalogRow
++import com.nuvio.tv.domain.model.ContentType
++import com.nuvio.tv.domain.model.MetaPreview
++import com.nuvio.tv.domain.model.PosterShape
++import com.nuvio.tv.domain.repository.AddonRepository
++import com.nuvio.tv.domain.repository.CatalogRepository
++import com.nuvio.tv.domain.repository.WatchProgressRepository
++import com.nuvio.tv.ui.components.posteroptions.PosterOptionsController
++import io.mockk.coVerify
++import io.mockk.every
++import io.mockk.mockk
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.ExperimentalCoroutinesApi
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.flow.Flow
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.flow
++import kotlinx.coroutines.flow.flowOf
++import kotlinx.coroutines.test.StandardTestDispatcher
++import kotlinx.coroutines.test.TestScope
++import kotlinx.coroutines.test.advanceTimeBy
++import kotlinx.coroutines.test.advanceUntilIdle
++import kotlinx.coroutines.test.resetMain
++import kotlinx.coroutines.test.runCurrent
++import kotlinx.coroutines.test.runTest
++import kotlinx.coroutines.test.setMain
++import org.junit.After
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Before
++import org.junit.Test
++import kotlin.time.Duration.Companion.milliseconds
++
++
++/** Nuvio Mod: with [ModSearchOnConfirm] on, typing asks no addon; confirming (OK, voice, a recent search) asks once. */
++private const val BASE = "https://a.example.test"
++
++private data class ModAnswer(val titles: List<String>, val afterMs: Long = 0, val error: Boolean = false)
++
++@OptIn(ExperimentalCoroutinesApi::class)
++class ModSearchOnConfirmTest {
++
++    private val mainDispatcher = StandardTestDispatcher()
++    private val speed = SearchCatalogSpeed(mainDispatcher.scheduler.timeSource)
++
++    @Before
++    fun setUp() {
++        Dispatchers.setMain(mainDispatcher)
++        ModSearchOnConfirm.on = true
++    }
++
++    @After
++    fun tearDown() {
++        ModSearchOnConfirm.on = false
++        Dispatchers.resetMain()
++    }
++
++    @Test
++    fun `typing letter by letter asks no addon`() = runTest {
++        val repo = ScriptedCatalogRepository { _, query -> ModAnswer(listOf("Dix $query")) }
++        val viewModel = newViewModel(listOf(addon(BASE, "movies", "series")), repo)
++
++        for (typed in listOf("di", "dix", "dix p", "dix pou", "dix pour cent")) {
++            viewModel.onEvent(SearchEvent.QueryChanged(typed))
++            advanceTimeBy(1_000)
++            runCurrent()
++        }
++        advanceUntilIdle()
++
++        assertTrue(repo.requests.isEmpty())
++    }
++
++    @Test
++    fun `confirming asks each catalog once for the whole query`() = runTest {
++        val repo = ScriptedCatalogRepository { _, query -> ModAnswer(listOf("Dix $query")) }
++        val viewModel = newViewModel(listOf(addon(BASE, "movies", "series")), repo)
++
++        viewModel.onEvent(SearchEvent.QueryChanged("dix pour cent"))
++        advanceTimeBy(1_000)
++        viewModel.onEvent(SearchEvent.SubmitSearch)
++        advanceUntilIdle()
++
++        assertEquals(listOf("movies" to "dix pour cent", "series" to "dix pour cent"), repo.requests.sortedBy { it.first })
++        assertTrue(viewModel.uiState.value.catalogRows.any { row -> row.items.any { it.name == "Dix dix pour cent" } })
++    }
++
++    private fun newViewModel(
++        addons: List<Addon>,
++        catalogRepository: CatalogRepository,
++        history: SearchHistoryDataStore = mockk(relaxed = true)
++    ): SearchViewModel {
++        val layoutPreferences = mockk<LayoutPreferenceDataStore>()
++        every { layoutPreferences.discoverLocation } returns flowOf(com.nuvio.tv.domain.model.DiscoverLocation.OFF)
++        every { layoutPreferences.posterCardWidthDp } returns flowOf(126)
++        every { layoutPreferences.posterLabelsEnabled } returns flowOf(true)
++        every { layoutPreferences.catalogAddonNameEnabled } returns flowOf(true)
++        every { layoutPreferences.posterCardHeightDp } returns flowOf(189)
++        every { layoutPreferences.posterCardCornerRadiusDp } returns flowOf(12)
++        every { layoutPreferences.catalogTypeSuffixEnabled } returns flowOf(true)
++        every { layoutPreferences.hideUnreleasedContent } returns flowOf(false)
++
++        every { history.recentSearches } returns flowOf(emptyList())
++
++        val watchProgress = mockk<WatchProgressRepository>()
++        every { watchProgress.observeWatchedMovieIds() } returns flowOf(emptySet())
++
++        val watchedSeries = mockk<WatchedSeriesStateHolder>()
++        every { watchedSeries.fullyWatchedSeriesIds } returns MutableStateFlow(emptySet())
++
++        return SearchViewModel(
++            modCollectionsDataStore = io.mockk.mockk(relaxed = true), // Nuvio Mod: the mod's extra dependency
++            addonRepository = FixedAddonRepository(addons),
++            catalogRepository = catalogRepository,
++            metaRepository = mockk(relaxed = true),
++            discoverSelectionDataStore = mockk(relaxed = true),
++            layoutPreferenceDataStore = layoutPreferences,
++            searchHistoryDataStore = history,
++            watchProgressRepository = watchProgress,
++            watchedSeriesStateHolder = watchedSeries,
++            posterOptions = mockk<PosterOptionsController>(relaxed = true),
++            serverCatalog = mockk { every { searchAddons } returns flowOf(emptyList()) },
++            catalogSpeed = speed,
++            context = mockk<Context>(relaxed = true)
++        )
++    }
++
++    private class FixedAddonRepository(private val addons: List<Addon>) : AddonRepository {
++        override fun getInstalledAddons(): Flow<List<Addon>> = flowOf(addons)
++        override suspend fun fetchAddon(baseUrl: String): NetworkResult<Addon> = error("unused")
++        override suspend fun addAddon(url: String) = error("unused")
++        override suspend fun removeAddon(url: String) = error("unused")
++        override suspend fun setAddonOrder(urls: List<String>) = error("unused")
++        override suspend fun setAddonEnabled(url: String, enabled: Boolean) = error("unused")
++    }
++
++    private class ScriptedCatalogRepository(
++        private val script: (catalogId: String, query: String) -> ModAnswer
++    ) : CatalogRepository {
++        /** Catalog id and query of every request, in the order they went out. */
++        val requests = mutableListOf<Pair<String, String>>()
++
++        override fun getCatalog(
++            addonBaseUrl: String,
++            addonId: String,
++            addonName: String,
++            catalogId: String,
++            catalogName: String,
++            type: String,
++            skip: Int,
++            skipStep: Int,
++            extraArgs: Map<String, String>,
++            supportsSkip: Boolean,
++            posterScreen: com.nuvio.tv.core.poster.CustomPosterScreen
++        ): Flow<NetworkResult<CatalogRow>> = flow {
++            val query = extraArgs["search"].orEmpty()
++            requests += catalogId to query
++            emit(NetworkResult.Loading)
++            val answer = script(catalogId, query)
++            delay(answer.afterMs)
++            if (answer.error) {
++                emit(NetworkResult.Error("down"))
++            } else {
++                emit(
++                    NetworkResult.Success(
++                        CatalogRow(
++                            addonId = addonId,
++                            addonName = addonName,
++                            addonBaseUrl = addonBaseUrl,
++                            catalogId = catalogId,
++                            catalogName = catalogName,
++                            type = ContentType.MOVIE,
++                            items = answer.titles.map { title ->
++                                MetaPreview(
++                                    id = "id_${title.hashCode()}",
++                                    type = ContentType.MOVIE,
++                                    name = title,
++                                    poster = null,
++                                    posterShape = PosterShape.POSTER,
++                                    background = null,
++                                    logo = null,
++                                    description = null,
++                                    releaseInfo = null,
++                                    imdbRating = null,
++                                    genres = emptyList()
++                                )
++                            }
++                        )
++                    )
++                )
++            }
++        }
++
++        override suspend fun clearCaches() = Unit
++    }
++
++    private fun addon(baseUrl: String, vararg catalogIds: String): Addon = Addon(
++        id = "addon_$baseUrl",
++        name = baseUrl,
++        version = "1",
++        description = null,
++        logo = null,
++        baseUrl = baseUrl,
++        catalogs = catalogIds.map { id ->
++            CatalogDescriptor(
++                type = ContentType.MOVIE,
++                id = id,
++                name = id,
++                extra = listOf(CatalogExtra(name = "search"))
++            )
++        },
++        types = listOf(ContentType.MOVIE),
++        resources = emptyList()
++    )
++}
 diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/search/SearchViewModelConcurrencyTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/search/SearchViewModelConcurrencyTest.kt
 index 6896b212..ac53c345 100644
 --- a/app/src/test/java/com/nuvio/tv/ui/screens/search/SearchViewModelConcurrencyTest.kt
