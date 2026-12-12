@@ -667,6 +667,139 @@ index f4b93892..060d867f 100644
                  }
                  is HomeRow.PlaceholderCatalog -> {
                      // Keep placeholder rows as-is — they'll be rendered as shimmer skeletons
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/search/ModAnimeSearchFilter.kt b/app/src/main/java/com/nuvio/tv/ui/screens/search/ModAnimeSearchFilter.kt
+new file mode 100644
+index 00000000..c5b4f909
+--- /dev/null
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/search/ModAnimeSearchFilter.kt
+@@ -0,0 +1,127 @@
++package com.nuvio.tv.ui.screens.search
++
++import com.nuvio.tv.domain.model.CatalogRow
++import com.nuvio.tv.domain.model.MetaPreview
++import java.text.Normalizer
++
++/**
++ * Nuvio Mod: anime search lines show only titles that match the search. Anime search engines (Kitsu, MAL) answer any
++ * word ("the bear" → dozens of anime with "the" in them), so an anime result stays only when every meaningful word of
++ * the search is in its name: articles (le, la, the…) don't count, one wrong letter is allowed in words of 5+ letters,
++ * and words written joined or apart both match ("dandadan" = "Dan Da Dan"). Only lines whose type the addon marks as
++ * anime (`anime`, `anime.series`, `anime.movie`) are filtered: film and series lines are never touched.
++ * Pure string work on one page of results (well under a millisecond). Also moves anime out of film/series lines
++ * ([moveAnimeToAnimeLines]).
++ */
++object ModAnimeSearchFilter {
++    private val IGNORED = setOf(
++        "the", "a", "an", "of", "and", "in", "on", "to",
++        "le", "la", "les", "l", "un", "une", "de", "des", "du", "d", "et"
++    )
++
++    fun isAnimeLine(apiType: String): Boolean {
++        val t = apiType.trim().lowercase()
++        return t == "anime" || t.startsWith("anime.")
++    }
++
++    fun apply(row: CatalogRow, query: String): CatalogRow {
++        if (!isAnimeLine(row.apiType) || row.items.isEmpty()) return row
++        val wanted = words(query).filter { it !in IGNORED }
++        if (wanted.isEmpty()) return row
++        val kept = row.items.filter { matches(wanted, it.name) }
++        return if (kept.size == row.items.size) row else row.copy(items = kept)
++    }
++
++    internal fun matches(query: String, name: String): Boolean =
++        matches(words(query).filter { it !in IGNORED }, name)
++
++    private fun matches(wanted: List<String>, name: String): Boolean {
++        val titleWords = words(name)
++        if (titleWords.isEmpty()) return false
++        if (wanted.size > 1 && wanted.joinToString("") in titleWords) return true // "dan da dan" = "Dandadan"
++        return wanted.all { w ->
++            titleWords.any { it == w } || isJoinedIn(w, titleWords) ||
++                (w.length >= 5 && titleWords.any { it.length >= 4 && closeEnough(w, it) })
++        }
++    }
++
++    /** True when [w] is several title words written together ("dandadan" from "dan", "da", "dan"). */
++    private fun isJoinedIn(w: String, titleWords: List<String>): Boolean {
++        for (start in titleWords.indices) {
++            val sb = StringBuilder()
++            for (i in start until titleWords.size) {
++                sb.append(titleWords[i])
++                if (sb.length > w.length) break
++                if (sb.length == w.length) { if (sb.toString() == w && i > start) return true; break }
++                if (!w.startsWith(sb)) break
++            }
++        }
++        return false
++    }
++
++    /** At most one letter added, removed or changed. */
++    private fun closeEnough(a: String, b: String): Boolean {
++        if (a == b) return true
++        if (kotlin.math.abs(a.length - b.length) > 1) return false
++        var i = 0; var j = 0; var edits = 0
++        while (i < a.length && j < b.length) {
++            if (a[i] == b[j]) { i++; j++; continue }
++            if (++edits > 1) return false
++            when {
++                a.length > b.length -> i++
++                a.length < b.length -> j++
++                else -> { i++; j++ }
++            }
++        }
++        return edits + (a.length - i) + (b.length - j) <= 1
++    }
++
++    private val MARKS = Regex("\\p{Mn}+")
++    private val SEPARATORS = Regex("[^\\p{L}\\p{N}]+")
++
++    internal fun words(text: String): List<String> =
++        Normalizer.normalize(text.lowercase().replace("œ", "oe").replace("æ", "ae"), Normalizer.Form.NFD).replace(MARKS, "")
++            .split(SEPARATORS).filter { it.isNotEmpty() }
++
++    /**
++     * Anime found by a film or series line moves to the matching anime line (her ask 2026-12-12). The addon's own
++     * keyword filter misses anime TMDB never tagged (Naruto OVA "The Cross Roads": no keywords at all), so the rule
++     * here is the addon's own anime test: genre Animation (or Anime) and Japanese as original language ([languageOf]).
++     * Nothing is lost: an item already in the anime line isn't added twice; while that line hasn't answered yet the item
++     * waits (it would otherwise jump from one line to the other); with no anime line at all it stays where it was.
++     * [rows] = the lines in order, null for a line that hasn't answered; [types] = each line's catalog type (known
++     * before it answers); [settled] = no line will answer any more.
++     */
++    fun moveAnimeToAnimeLines(rows: List<CatalogRow?>, types: List<String?>, settled: Boolean, languageOf: (MetaPreview) -> String?): List<CatalogRow?> {
++        val movieLine = types.indexOfFirst { it?.trim()?.lowercase() == "anime.movie" }
++        val seriesLine = types.indexOfFirst { val t = it?.trim()?.lowercase(); t == "anime.series" || t == "anime" }
++        if (movieLine < 0 && seriesLine < 0) return rows
++        val moved = mutableMapOf<Int, MutableList<MetaPreview>>()
++        val out = rows.toMutableList()
++        rows.forEachIndexed { index, row ->
++            if (row == null || isAnimeLine(row.apiType)) return@forEachIndexed
++            val target = when (row.apiType.trim().lowercase()) { "movie" -> movieLine; "series", "tv" -> seriesLine; else -> -1 }
++            if (target < 0) return@forEachIndexed
++            val (anime, rest) = row.items.partition { isAnime(it, languageOf(it)) }
++            if (anime.isEmpty()) return@forEachIndexed
++            out[index] = row.copy(items = rest)
++            if (rows[target] != null) moved.getOrPut(target) { mutableListOf() } += anime
++            else if (settled) out[index] = row // the anime line never answered: keep them where they were
++        }
++        moved.forEach { (target, items) ->
++            val line = out[target] ?: return@forEach
++            val have = line.items.flatMap { listOfNotNull(it.id, it.imdbId, nameKey(it)) }.toMutableSet()
++            val add = items.filter { item -> listOfNotNull(item.id, item.imdbId, nameKey(item)).none { it in have }.also { if (it) have += listOfNotNull(item.id, item.imdbId, nameKey(item)) } }
++            if (add.isNotEmpty()) out[target] = line.copy(items = line.items + add)
++        }
++        return out
++    }
++
++    private val ANIMATION = setOf("animation", "anime")
++
++    internal fun isAnime(item: MetaPreview, language: String?): Boolean =
++        (language == "ja" || language == "jpn") && item.genres.any { it.trim().lowercase() in ANIMATION }
++
++    private fun nameKey(item: MetaPreview): String? =
++        words(item.name).joinToString(" ").takeIf { it.isNotEmpty() }?.let { "$it|${item.releaseInfo?.take(4).orEmpty()}" }
++}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/search/ModSearchCollections.kt b/app/src/main/java/com/nuvio/tv/ui/screens/search/ModSearchCollections.kt
 new file mode 100644
 index 00000000..5ea63222
@@ -748,10 +881,10 @@ index 00000000..5ea63222
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/search/ModSearchOnConfirm.kt b/app/src/main/java/com/nuvio/tv/ui/screens/search/ModSearchOnConfirm.kt
 new file mode 100644
-index 00000000..4fcb6147
+index 00000000..3757adbb
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/search/ModSearchOnConfirm.kt
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,18 @@
 +package com.nuvio.tv.ui.screens.search
 +
 +/**
@@ -762,6 +895,13 @@ index 00000000..4fcb6147
 + */
 +object ModSearchOnConfirm {
 +    @Volatile var on: Boolean = false
++
++    /**
++     * Nuvio Mod (her ask 2026-12-12): no grey placeholder rows. Lines keep their order, a line shows only once it has
++     * this search's results (nothing, and no room, before that), and one loading sweep on the search field
++     * ([SearchUiState.modLinesLoading]) says lines are still coming. Same switch-on as [on].
++     */
++    @Volatile var noPlaceholders: Boolean = false
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/search/ModSearchWords.kt b/app/src/main/java/com/nuvio/tv/ui/screens/search/ModSearchWords.kt
 new file mode 100644
@@ -837,17 +977,18 @@ index 00000000..c26ac576
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchScreen.kt
-index 777b0c95..1956095f 100644
+index 777b0c95..8580c351 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchScreen.kt
-@@ -1,5 +1,6 @@
+@@ -1,5 +1,7 @@
  package com.nuvio.tv.ui.screens.search
  
++import com.nuvio.tv.ui.v2.components.modLoadingSweep
 +import com.nuvio.tv.ui.v2.components.modPillHighlight
  import com.nuvio.tv.ui.v2.components.sidebarPageContent
  
  import com.nuvio.tv.ui.v2.appearance.LocalV2Appearance
-@@ -35,6 +36,7 @@ import androidx.compose.foundation.background
+@@ -35,6 +37,7 @@ import androidx.compose.foundation.background
  import androidx.compose.foundation.border
  import androidx.compose.foundation.layout.Arrangement
  import androidx.compose.foundation.layout.Box
@@ -855,7 +996,7 @@ index 777b0c95..1956095f 100644
  import androidx.compose.foundation.layout.Column
  import androidx.compose.foundation.layout.PaddingValues
  import androidx.compose.foundation.layout.Row
-@@ -161,6 +163,7 @@ fun SearchScreen(
+@@ -161,6 +164,7 @@ fun SearchScreen(
      onNavigateToSeeAll: (catalogId: String, addonId: String, type: String) -> Unit = { _, _, _ -> },
      onOpenDiscover: () -> Unit = {},
      onAskScout: (String) -> Unit = {},
@@ -863,7 +1004,7 @@ index 777b0c95..1956095f 100644
      askAccess: com.nuvio.tv.ui.screens.scout.ask.AskAccessViewModel = hiltViewModel()
  ) {
      val askHasKey by askAccess.hasKey.collectAsState()
-@@ -170,6 +173,7 @@ fun SearchScreen(
+@@ -170,6 +174,7 @@ fun SearchScreen(
      val artworkAccent = com.nuvio.tv.ui.v2.appearance.LocalArtworkAccent.current
      var focusedResultsRow by remember { mutableStateOf<String?>(null) }
      val uiState by viewModel.uiState.collectAsState()
@@ -871,7 +1012,15 @@ index 777b0c95..1956095f 100644
      val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
      val watchedSeriesIds by viewModel.watchedSeriesIds.collectAsState()
      val context = LocalContext.current
-@@ -427,8 +431,8 @@ fun SearchScreen(
+@@ -183,6 +188,7 @@ fun SearchScreen(
+     val searchFocusRequester = remember { FocusRequester() }
+     val discoverFirstItemFocusRequester = remember { FocusRequester() }
+     val recentClearHistoryFocusRequester = remember { FocusRequester() }
++    val modFirstPillFocusRequester = remember { FocusRequester() } // Nuvio Mod: Up from the results stops on the pills
+     val discoverButtonFocusRequester = remember { FocusRequester() }
+     var isSearchFieldFocused by remember { mutableStateOf(false) }
+     // Track the whole input row, including voice and Discover.
+@@ -427,8 +433,8 @@ fun SearchScreen(
          searchRowFocusedItemIndex.keys.retainAll(visibleRowKeys)
      }
  
@@ -882,7 +1031,7 @@ index 777b0c95..1956095f 100644
              discoverLocation = uiState.discoverLocation,
              query = trimmedQuery,
              submittedQuery = trimmedSubmittedQuery
-@@ -438,7 +442,7 @@ fun SearchScreen(
+@@ -438,7 +444,7 @@ fun SearchScreen(
          if (isDiscoverMode) viewModel.ensureDiscoverLoaded()
      }
      val hasPendingUnsubmittedQuery = remember(isDiscoverMode, trimmedQuery, trimmedSubmittedQuery) {
@@ -891,7 +1040,7 @@ index 777b0c95..1956095f 100644
              trimmedQuery.length >= MIN_SEARCH_QUERY_LENGTH &&
              trimmedQuery != trimmedSubmittedQuery
      }
-@@ -446,7 +450,7 @@ fun SearchScreen(
+@@ -446,7 +452,7 @@ fun SearchScreen(
          trimmedQuery,
          uiState.recentSearches
      ) {
@@ -900,7 +1049,7 @@ index 777b0c95..1956095f 100644
              uiState.recentSearches.isNotEmpty()
      }
      val canMoveToResults = remember(
-@@ -636,7 +640,7 @@ fun SearchScreen(
+@@ -636,7 +642,7 @@ fun SearchScreen(
              if (listState.layoutInfo.visibleItemsInfo.any { it.key == targetKey }) return@LaunchedEffect
              val rowIndex = visibleCatalogRows.indexOfFirst { it.stableKey() == targetKey }
              // The input field is the first item of the list.
@@ -909,7 +1058,7 @@ index 777b0c95..1956095f 100644
          }
  
          // Step back within Search before falling through to the root handler.
-@@ -742,9 +746,9 @@ fun SearchScreen(
+@@ -742,10 +748,11 @@ fun SearchScreen(
                          onOpenDiscover()
                      },
                      discoverFocusRequester = discoverButtonFocusRequester,
@@ -917,11 +1066,14 @@ index 777b0c95..1956095f 100644
 +                    showDiscoverButton = uiState.discoverLocationLoaded && uiState.discoverLocation == DiscoverLocation.IN_SEARCH,
                      keyboardController = keyboardController,
 -                    clearHistoryFocusRequester = if (showRecentSearches) recentClearHistoryFocusRequester else null,
+-                    isScreenActive = isScreenActive
 +                    clearHistoryFocusRequester = if (showRecentSearches && trimmedQuery.isEmpty() /* Nuvio Mod: the key jump only from an empty field */) recentClearHistoryFocusRequester else null,
-                     isScreenActive = isScreenActive
++                    isScreenActive = isScreenActive,
++                    modLoading = uiState.modLinesLoading // Nuvio Mod
                  )
              }
-@@ -777,52 +781,44 @@ fun SearchScreen(
+ 
+@@ -777,52 +784,46 @@ fun SearchScreen(
                              modifier = Modifier.padding(horizontal = 52.dp)
                          )
                      }
@@ -953,6 +1105,8 @@ index 777b0c95..1956095f 100644
 +                                isRecentSearchSectionFocused = focused
 +                            },
 +                            clearHistoryFocusRequester = recentClearHistoryFocusRequester,
++                            firstPillFocusRequester = modFirstPillFocusRequester,
++                            upFocusRequester = if (isVoiceSearchAvailable) voiceFocusRequester else searchFocusRequester, // Nuvio Mod: Up from the pills goes to the mic
 +                            modifier = Modifier.padding(horizontal = 52.dp)
 +                        )
 +                    }
@@ -1002,7 +1156,45 @@ index 777b0c95..1956095f 100644
                      }
  
                      // Nothing to show yet, either still waiting on the debounce or on the first
-@@ -1403,8 +1399,10 @@ private fun SearchInputField(
+@@ -831,7 +832,8 @@ fun SearchScreen(
+                     // skeletons on every keystroke, which on a remote reads as flicker because each
+                     // letter outlasts the debounce, so existing results are kept instead.
+                     (hasPendingUnsubmittedQuery || uiState.isSearching) && visibleCatalogRows.isEmpty() -> {
+-                        items(SEARCH_SKELETON_ROW_COUNT, key = { "search_skeleton_$it" }) { index ->
++                        // Nuvio Mod: no grey rows while waiting (the field's loading sweep shows it).
++                        if (!ModSearchOnConfirm.noPlaceholders) items(SEARCH_SKELETON_ROW_COUNT, key = { "search_skeleton_$it" }) { index ->
+                             val skeletonRow = remember(index) {
+                                 com.nuvio.tv.domain.model.CatalogRow(
+                                     addonId = "__skeleton",
+@@ -933,7 +935,7 @@ fun SearchScreen(
+                                 rowFocusRequester = rowFocusRequester,
+                                 entryFocusRequester = entryFocusRequester,
+                                 // Anchor Up to the field; geometric focus varies with the card.
+-                                upFocusRequester = if (index == 0) lastInputFocusRequester else null,
++                                upFocusRequester = if (index == 0) (if (showRecentSearches) modFirstPillFocusRequester /* Nuvio Mod: pills first, then the bar */ else lastInputFocusRequester) else null,
+                                 listState = listState,
+                                 restorerFocusedIndex = if (restoringSearchFocus.value && catalogKey == viewModel.savedFocusRowKey) {
+                                     viewModel.savedFocusItemIndex
+@@ -1004,7 +1006,7 @@ fun SearchScreen(
+                         }
+ 
+                         // Results are up but more catalogs are still answering, as on mobile.
+-                        if (uiState.isSearching || hasPendingUnsubmittedQuery) {
++                        if (!ModSearchOnConfirm.noPlaceholders /* Nuvio Mod: no grey row under the results */ && (uiState.isSearching || hasPendingUnsubmittedQuery)) {
+                             item(key = "search_loading_more") {
+                                 val skeletonRow = remember {
+                                     com.nuvio.tv.domain.model.CatalogRow(
+@@ -1297,7 +1299,8 @@ private fun SearchInputField(
+     showDiscoverButton: Boolean,
+     keyboardController: androidx.compose.ui.platform.SoftwareKeyboardController?,
+     clearHistoryFocusRequester: FocusRequester?,
+-    isScreenActive: Boolean = true
++    isScreenActive: Boolean = true,
++    modLoading: Boolean = false // Nuvio Mod: lines still loading (sweep on the field)
+ ) {
+     val isV2 = com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null
+     var fieldFocused by remember { mutableStateOf(false) }
+@@ -1403,8 +1406,10 @@ private fun SearchInputField(
                  }
  
                  // Layer 3: Actual button
@@ -1015,7 +1207,7 @@ index 777b0c95..1956095f 100644
                      modifier = Modifier
                          .then(
                              if (voiceFocusRequester != null) {
-@@ -1417,16 +1415,24 @@ private fun SearchInputField(
+@@ -1417,16 +1422,24 @@ private fun SearchInputField(
                              isVoiceButtonFocused = it.isFocused
                              onVoiceFocusChanged(it.isFocused)
                          }
@@ -1043,7 +1235,7 @@ index 777b0c95..1956095f 100644
                          )
                  ) {
                      Icon(
-@@ -1446,9 +1452,10 @@ private fun SearchInputField(
+@@ -1446,9 +1459,11 @@ private fun SearchInputField(
              readOnly = readOnly,
              modifier = Modifier
                  .weight(1f)
@@ -1052,11 +1244,12 @@ index 777b0c95..1956095f 100644
                  .then(if (isV2) Modifier.nuvioGlass(com.nuvio.tv.ui.v2.components.GlassRole.CONTROL,
 -                    focused = fieldFocused, shape = RoundedCornerShape(NuvioTheme.radii.md)) else Modifier)
 +                    focused = false, shape = RoundedCornerShape(50) /* Nuvio Mod: pill */)
-+                    .modPillHighlight(fieldFocused, RoundedCornerShape(50) /* Nuvio Mod: pill */) else Modifier)
++                    .modPillHighlight(fieldFocused, RoundedCornerShape(50) /* Nuvio Mod: pill */)
++                    .modLoadingSweep(modLoading, RoundedCornerShape(50)) /* Nuvio Mod: lines still loading */ else Modifier)
                  .focusRequester(searchFocusRequester)
                  .focusProperties {
                      canFocus = isScreenActive
-@@ -1524,7 +1531,7 @@ private fun SearchInputField(
+@@ -1524,7 +1539,7 @@ private fun SearchInputField(
                  }
              ),
              singleLine = true,
@@ -1065,7 +1258,7 @@ index 777b0c95..1956095f 100644
              placeholder = {
                  Text(
                      text = stringResource(R.string.search_placeholder),
-@@ -1579,3 +1586,56 @@ private fun SearchInputField(
+@@ -1579,3 +1594,61 @@ private fun SearchInputField(
          }
      }
  }
@@ -1078,6 +1271,8 @@ index 777b0c95..1956095f 100644
 +    onClearHistory: () -> Unit,
 +    onSectionFocusChanged: (Boolean) -> Unit,
 +    clearHistoryFocusRequester: FocusRequester,
++    firstPillFocusRequester: FocusRequester,
++    upFocusRequester: FocusRequester,
 +    modifier: Modifier = Modifier
 +) {
 +    val pillShape = RoundedCornerShape(50)
@@ -1095,12 +1290,14 @@ index 777b0c95..1956095f 100644
 +        horizontalArrangement = Arrangement.spacedBy(12.dp),
 +        verticalAlignment = Alignment.CenterVertically
 +    ) {
-+        recentSearches.take(6).forEach { recentQuery ->
++        recentSearches.take(6).forEachIndexed { index, recentQuery ->
 +            key(recentQuery) {
 +                var pillFocused by remember { mutableStateOf(false) }
 +                Button(
 +                    onClick = { onSearchSelected(recentQuery) },
-+                    modifier = Modifier.onFocusChanged { pillFocused = it.isFocused }
++                    modifier = (if (index == 0) Modifier.focusRequester(firstPillFocusRequester) else Modifier)
++                        .focusProperties { up = upFocusRequester } // Nuvio Mod: Up from any pill goes to the mic (field when there is none)
++                        .onFocusChanged { pillFocused = it.isFocused }
 +                        .modPillHighlight(pillFocused, pillShape),
 +                    shape = ButtonDefaults.shape(pillShape),
 +                    colors = pillColors
@@ -1113,6 +1310,7 @@ index 777b0c95..1956095f 100644
 +        Button(
 +            onClick = onClearHistory,
 +            modifier = Modifier.focusRequester(clearHistoryFocusRequester)
++                .focusProperties { up = upFocusRequester } // Nuvio Mod: Up goes to the mic
 +                .onFocusChanged { clearFocused = it.isFocused }
 +                .modPillHighlight(clearFocused, pillShape),
 +            shape = ButtonDefaults.shape(pillShape),
@@ -1123,10 +1321,18 @@ index 777b0c95..1956095f 100644
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchUiState.kt b/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchUiState.kt
-index 562e2589..08585573 100644
+index 562e2589..30d75027 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchUiState.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchUiState.kt
-@@ -61,6 +61,8 @@ data class SearchUiState(
+@@ -51,6 +51,7 @@ data class SearchUiState(
+     val query: String = "",
+     val submittedQuery: String = "",
+     val isSearching: Boolean = false,
++    val modLinesLoading: Boolean = false, // Nuvio Mod: some lines of this search have not answered yet (loading sweep)
+     /** The submitted query whose rows are ready to move into, before every catalog has answered. */
+     val focusReadyQuery: String = "",
+     /** The first row of [focusReadyQuery] that holds its own results, where focus lands. */
+@@ -61,6 +62,8 @@ data class SearchUiState(
      val catalogRows: List<CatalogRow> = emptyList(),
      val installedAddons: List<Addon> = emptyList(),
      val discoverLocation: DiscoverLocation = DiscoverLocation.IN_SEARCH,
@@ -1136,7 +1342,7 @@ index 562e2589..08585573 100644
      val discoverLoading: Boolean = false,
      val discoverLoadingMore: Boolean = false,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchViewModel.kt
-index 777bf3e1..9561a0db 100644
+index 777bf3e1..fc79382b 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchViewModel.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchViewModel.kt
 @@ -44,6 +44,9 @@ import kotlinx.coroutines.flow.combine
@@ -1179,7 +1385,16 @@ index 777bf3e1..9561a0db 100644
      val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
  
      /** Saved focus state for restoring scroll/focus position after returning from details. */
-@@ -171,7 +192,7 @@ class SearchViewModel @Inject constructor(
+@@ -104,6 +125,8 @@ class SearchViewModel @Inject constructor(
+     private var runQuery: String? = null
+     private val answeredKeys = mutableSetOf<String>()
+     private var searchSettled = false
++    private val modCatalogTypes = mutableMapOf<String, String>() // Nuvio Mod: each line's catalog type, known before it answers
++    private var modRunActive = false // Nuvio Mod: a search run is still waiting on some lines
+     private var focusGraceElapsed = false
+     private var updatingLabelsShown = false
+ 
+@@ -171,7 +194,7 @@ class SearchViewModel @Inject constructor(
          }
          viewModelScope.launch {
              layoutPreferenceDataStore.discoverLocation.distinctUntilChanged().collectLatest { location ->
@@ -1188,7 +1403,7 @@ index 777bf3e1..9561a0db 100644
                  if (location == DiscoverLocation.OFF) {
                      discoverJob?.cancel()
                      discoverJob = null
-@@ -342,6 +363,7 @@ class SearchViewModel @Inject constructor(
+@@ -342,6 +365,7 @@ class SearchViewModel @Inject constructor(
          liveSearchJob?.cancel()
          val trimmed = query.trim()
          if (trimmed.length >= MIN_SEARCH_QUERY_LENGTH) {
@@ -1196,7 +1411,94 @@ index 777bf3e1..9561a0db 100644
              liveSearchJob = viewModelScope.launch {
                  kotlinx.coroutines.delay(LIVE_SEARCH_DEBOUNCE_MS)
                  performSearch(query, keepSuggestions = true)
-@@ -863,14 +885,14 @@ class SearchViewModel @Inject constructor(
+@@ -495,6 +519,7 @@ class SearchViewModel @Inject constructor(
+         runQuery = null
+         answeredKeys.clear()
+         searchSettled = false
++        modRunActive = false // Nuvio Mod: no run, no loading sweep
+         focusGraceElapsed = false
+         updatingLabelsShown = false
+         carriedUpdatingKeys = emptySet()
+@@ -569,7 +594,7 @@ class SearchViewModel @Inject constructor(
+             lastCompletedRequestKey = null
+             _uiState.update {
+                 it.copy(
+-                    isSearching = false,
++                    isSearching = false, modLinesLoading = false, // Nuvio Mod
+                     error = null,
+                     catalogRows = emptyList()
+                 )
+@@ -594,7 +619,7 @@ class SearchViewModel @Inject constructor(
+                 throw e
+             } catch (e: Exception) {
+                 if (generation == searchGeneration && activeSearchQuery == query) {
+-                    _uiState.update { it.copy(isSearching = false, error = e.message ?: context.getString(com.nuvio.tv.R.string.search_error_load_addons_failed)) }
++                    _uiState.update { it.copy(isSearching = false, modLinesLoading = false, error = e.message ?: context.getString(com.nuvio.tv.R.string.search_error_load_addons_failed)) }
+                 }
+                 return@launch
+             }
+@@ -643,6 +668,7 @@ class SearchViewModel @Inject constructor(
+             val previousUpdatingKeys = _uiState.value.updatingRowKeys
+             resetCatalogAccumulator()
+             runQuery = query
++            modRunActive = true // Nuvio Mod
+             carriedUpdatingKeys = previousUpdatingKeys
+             feedSuggestions = !explicit
+             suggestionCatalogCount = searchTargets.size
+@@ -650,13 +676,15 @@ class SearchViewModel @Inject constructor(
+             // Rows are left alone here. Clearing them produced an empty frame between the old
+             // results and the placeholders below, which is the flash this screen used to show.
+             _uiState.update {
+-                it.copy(isSearching = true, error = null, installedAddons = addons, focusReadyQuery = "")
++                it.copy(isSearching = true, error = null, installedAddons = addons, focusReadyQuery = "",
++                    modLinesLoading = ModSearchOnConfirm.noPlaceholders, // Nuvio Mod: the sweep starts at once
++                    catalogRows = if (ModSearchOnConfirm.noPlaceholders) emptyList() else it.catalogRows) // Nuvio Mod: the last search's lines go; each line shows again once it has this search's results
+             }
+ 
+             if (searchTargets.isEmpty()) {
+                 _uiState.update {
+                     it.copy(
+-                        isSearching = false,
++                        isSearching = false, modLinesLoading = false, // Nuvio Mod
+                         error = context.getString(R.string.search_error_no_catalogs),
+                         catalogRows = emptyList()
+                     )
+@@ -675,6 +703,7 @@ class SearchViewModel @Inject constructor(
+                 if (key !in catalogOrder) {
+                     catalogOrder.add(key)
+                 }
++                modCatalogTypes[key] = catalog.apiType // Nuvio Mod
+             }
+ 
+             // Emit placeholder rows with shimmer items so the UI shows
+@@ -726,7 +755,8 @@ class SearchViewModel @Inject constructor(
+                 val showingRealRows = state.catalogRows.any { row ->
+                     row.items.firstOrNull()?.id?.startsWith("__placeholder_") != true
+                 }
+-                if (showingRealRows) state else state.copy(catalogRows = placeholderRows)
++                if (ModSearchOnConfirm.noPlaceholders) state // Nuvio Mod: no grey rows
++                else if (showingRealRows) state else state.copy(catalogRows = placeholderRows)
+             }
+ 
+             // A submit opens the gate at once. While typing, slow catalogs wait for a longer pause.
+@@ -793,6 +823,7 @@ class SearchViewModel @Inject constructor(
+                 updatingLabels.cancel()
+                 focusGrace.cancel()
+                 settleCap.cancel()
++                if (generation == searchGeneration) modRunActive = false // Nuvio Mod: no line left waiting (loading sweep off)
+                 if (
+                     generation == searchGeneration &&
+                     activeSearchQuery == query &&
+@@ -800,7 +831,7 @@ class SearchViewModel @Inject constructor(
+                 ) {
+                     if (lastRequestKey == requestKey) lastCompletedRequestKey = requestKey
+                     searchSettled = true
+-                    _uiState.update { it.copy(isSearching = false) }
++                    _uiState.update { it.copy(isSearching = false, modLinesLoading = false) /* Nuvio Mod */ }
+                     updateCatalogRowsNow()
+                     settleSuggestions(query)
+                     // Only explicit submit (or moving into results from the text input — see
+@@ -863,14 +894,14 @@ class SearchViewModel @Inject constructor(
                          if (!isCurrentSearch(generation, query)) return@collect
                          val ratingLimits = com.nuvio.tv.core.ratinglimit.ratingLimitGateOrNull(context)
                          val limit = ratingLimits?.let { gate -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { gate.activeLimit() } }
@@ -1204,7 +1506,7 @@ index 777bf3e1..9561a0db 100644
 +                        val row = (if (limit == null || ratingLimits == null) result.data else result.data.copy(
                              items = ratingLimits.keepFitting(limit, result.data.items) { it.id to it.apiType }
 -                        )
-+                        )).let { ModSearchWords.inOwnLanguage(context, it) } // Nuvio Mod: each title in its own language
++                        )).let { ModAnimeSearchFilter.apply(ModSearchWords.inOwnLanguage(context, it), query) } // Nuvio Mod: each title in its own language; anime lines only matching titles
                          if (!isCurrentSearch(generation, query)) return@collect
                          catalogsMap[key] = row
                          answeredKeys += key
@@ -1214,12 +1516,12 @@ index 777bf3e1..9561a0db 100644
                          }
                          scheduleCatalogRowsUpdate()
                      }
-@@ -944,9 +966,11 @@ class SearchViewModel @Inject constructor(
+@@ -944,9 +975,11 @@ class SearchViewModel @Inject constructor(
              ).collect { result ->
                  when (result) {
                      is NetworkResult.Success -> {
 +                        if (!isCurrentSearch(generation, query)) return@collect
-+                        val page = ModSearchWords.inOwnLanguage(context, result.data) // Nuvio Mod: each title in its own language
++                        val page = ModAnimeSearchFilter.apply(ModSearchWords.inOwnLanguage(context, result.data), query) // Nuvio Mod: each title in its own language; anime lines only matching titles
                          if (!isCurrentSearch(generation, query)) return@collect
                          val latestRow = catalogsMap[key] ?: return@collect
 -                        catalogsMap[key] = latestRow.mergeCatalogPage(result.data)
@@ -1227,3 +1529,31 @@ index 777bf3e1..9561a0db 100644
                          scheduleCatalogRowsUpdate()
                      }
                      is NetworkResult.Error -> {
+@@ -994,13 +1027,18 @@ class SearchViewModel @Inject constructor(
+             val updatingKeys = mutableSetOf<String>()
+             val orderedRows = catalogOrder.map { key ->
+                 catalogsMap[key]
+-                    ?: state.catalogRows.find {
++                    ?: if (ModSearchOnConfirm.noPlaceholders) null else state.catalogRows.find { // Nuvio Mod: a line without this search's results shows nothing
+                         it.stableKey() == key
+                     }?.takeIf { key !in answeredKeys && !searchSettled }
+                         ?.also { row ->
+                             val isPlaceholder = row.items.firstOrNull()?.id?.startsWith("__placeholder_") == true
+                             if ((updatingLabelsShown || key in carriedUpdatingKeys) && !isPlaceholder) updatingKeys += key
+                         }
++            }.let { lines -> // Nuvio Mod: anime found by film/series lines goes to the anime lines
++                if (!ModSearchOnConfirm.noPlaceholders) lines // Arc's own tests: Arc's lines
++                else ModAnimeSearchFilter.moveAnimeToAnimeLines(lines, catalogOrder.map { modCatalogTypes[it] }, searchSettled) { item ->
++                    com.nuvio.tv.core.metadata.ModMetaRouting.languageOf(item.id, item.imdbId)
++                }
+             }.filterNotNull().filter { row ->
+                 // Keep placeholder rows (shimmer) and rows with real items.
+                 // Drop rows that came back empty from the API.
+@@ -1025,6 +1063,7 @@ class SearchViewModel @Inject constructor(
+                 ?.let { focusTargetKey(filteredRows) }
+             state.copy(
+                 catalogRows = filteredRows,
++                modLinesLoading = modRunActive && catalogOrder.any { it !in answeredKeys }, // Nuvio Mod
+                 focusReadyQuery = if (targetKey != null) runQuery.orEmpty() else "",
+                 focusTargetRowKey = targetKey,
+                 updatingRowKeys = updatingKeys

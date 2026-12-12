@@ -1,16 +1,25 @@
 diff --git a/app/src/main/java/com/nuvio/tv/ui/components/ContentCard.kt b/app/src/main/java/com/nuvio/tv/ui/components/ContentCard.kt
-index 7957b254..c0cece34 100644
+index 7957b254..453296fb 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/components/ContentCard.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/components/ContentCard.kt
-@@ -352,7 +352,6 @@ fun ContentCard(
+@@ -3,6 +3,7 @@ package com.nuvio.tv.ui.components
+ import android.view.KeyEvent as AndroidKeyEvent
+ import androidx.compose.foundation.BorderStroke
+ import androidx.compose.foundation.border
++import com.nuvio.tv.ui.v2.components.modFocusLift
+ import androidx.compose.foundation.background
+ import androidx.compose.ui.draw.drawBehind
+ import androidx.compose.ui.draw.drawWithCache
+@@ -352,7 +353,7 @@ fun ContentCard(
              },
              modifier = Modifier
                  .fillMaxWidth()
 -                .nuvioV2Focus(isFocused, cardShape, stationary = true)
++                .modFocusLift(cardShape) // Nuvio Mod: Apple TV lift (shadow under the focused poster)
                  .onFocusChanged { state ->
                      val focusedNow = state.isFocused
                      if (needsFocusState) {
-@@ -428,7 +427,7 @@ fun ContentCard(
+@@ -428,7 +429,7 @@ fun ContentCard(
                      shape = cardShape
                  )
              ),
@@ -33,10 +42,23 @@ index 191c7f70..dce41f51 100644
                  }
              }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/components/GridContentCard.kt b/app/src/main/java/com/nuvio/tv/ui/components/GridContentCard.kt
-index b0859b3e..a43013aa 100644
+index b0859b3e..6217e02c 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/components/GridContentCard.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/components/GridContentCard.kt
-@@ -139,7 +139,6 @@ fun GridContentCard(
+@@ -1,6 +1,7 @@
+ package com.nuvio.tv.ui.components
+ 
+ import com.nuvio.tv.ui.theme.NuvioTheme
++import com.nuvio.tv.ui.v2.components.modFocusLift
+ import com.nuvio.tv.ui.v2.appearance.LocalV2Appearance
+ import com.nuvio.tv.ui.v2.components.nuvioV2Focus
+ 
+@@ -135,11 +136,11 @@ fun GridContentCard(
+                 }
+             },
+             modifier = Modifier
++                .modFocusLift(cardShape) // Nuvio Mod: Apple TV lift (shadow under the focused poster)
+                 .then(
                      if (globalLandscape) Modifier.fillMaxWidth().aspectRatio(PosterShape.LANDSCAPE.aspectRatio())
                      else Modifier.width(posterCardStyle.width).height(cardHeight)
                  )
@@ -44,7 +66,7 @@ index b0859b3e..a43013aa 100644
                  .then(
                      if (focusRequester != null) Modifier.focusRequester(focusRequester)
                      else Modifier
-@@ -202,7 +201,7 @@ fun GridContentCard(
+@@ -202,7 +203,7 @@ fun GridContentCard(
                      shape = cardShape
                  )
              ),
@@ -54,7 +76,7 @@ index b0859b3e..a43013aa 100644
              Box(
                  modifier = Modifier
 diff --git a/app/src/main/java/com/nuvio/tv/ui/components/NuvioCard.kt b/app/src/main/java/com/nuvio/tv/ui/components/NuvioCard.kt
-index 5a6aac1f..8e2f7744 100644
+index 5a6aac1f..e8a176af 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/components/NuvioCard.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/components/NuvioCard.kt
 @@ -14,6 +14,8 @@ import androidx.compose.ui.draw.clip
@@ -66,7 +88,15 @@ index 5a6aac1f..8e2f7744 100644
  import androidx.compose.ui.input.key.onKeyEvent
  import androidx.compose.ui.layout.layout
  import androidx.compose.ui.semantics.onClick
-@@ -41,14 +43,34 @@ fun NuvioCard(
+@@ -21,6 +23,7 @@ import androidx.compose.ui.semantics.semantics
+ import androidx.tv.material3.Border
+ import androidx.tv.material3.Glow
+ import com.nuvio.tv.ui.v2.components.nuvioV2Focus
++import com.nuvio.tv.ui.v2.components.modFocusLift
+ 
+ /**
+  * A [LightweightCard] with [focusedBorder] and [focusedGlow], or with [light] a plain focusable column with
+@@ -41,14 +44,34 @@ fun NuvioCard(
      ownFocusEdge: OwnFocusEdge? = null,
      content: @Composable ColumnScope.() -> Unit
  ) {
@@ -79,12 +109,12 @@ index 5a6aac1f..8e2f7744 100644
 +        label = "modCardFocusScale"
 +    )
 +    val modFocusModifier = Modifier
++        .modFocusLift(shape, MOD_FOCUSED_CARD_SCALE) // Nuvio Mod: the one card shadow (Android's own elevation shadow was too faint to see)
 +        .onFocusChanged { modFocused.value = it.isFocused }
 +        .graphicsLayer {
 +            val scale = modScale.value
 +            scaleX = scale
 +            scaleY = scale
-+            shadowElevation = ((scale - 1f) / (MOD_FOCUSED_CARD_SCALE - 1f)).coerceIn(0f, 1f) * 24.dp.toPx()
 +            this.shape = shape
 +            clip = true
 +            ambientShadowColor = Color.Black
@@ -104,7 +134,7 @@ index 5a6aac1f..8e2f7744 100644
              focusChromeHidden = focusChromeHidden,
              content = content
          )
-@@ -62,6 +84,7 @@ fun NuvioCard(
+@@ -62,6 +85,7 @@ fun NuvioCard(
      }
      Column(
          modifier = modifier
@@ -112,7 +142,7 @@ index 5a6aac1f..8e2f7744 100644
              .then(edge)
              .semantics { onClick { onClick(); true } }
              .onFocusChanged { if (!it.isFocused) press.keyCode = null }
-@@ -73,6 +96,8 @@ fun NuvioCard(
+@@ -73,6 +97,8 @@ fun NuvioCard(
      )
  }
  
