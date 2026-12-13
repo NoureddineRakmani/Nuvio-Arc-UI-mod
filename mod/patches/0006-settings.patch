@@ -147,10 +147,28 @@ index d18d61df..7da81754 100644
                  subtitle = stringResource(R.string.party_settings_row_subtitle),
                  onClick = onNavigateToWatchParty,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/CustomThemeEditor.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/CustomThemeEditor.kt
-index f40a18a3..4eccd854 100644
+index f40a18a3..ec49be40 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/CustomThemeEditor.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/CustomThemeEditor.kt
-@@ -236,7 +236,7 @@ internal fun CustomThemeEditor(
+@@ -58,6 +58,8 @@ import com.nuvio.tv.ui.theme.ThemeColors
+ import com.nuvio.tv.ui.theme.accentBrush
+ import com.nuvio.tv.ui.theme.createFocusRingStyle
+ import com.nuvio.tv.ui.theme.toColorPalette
++import com.nuvio.tv.ui.v2.components.modButtonScale
++import com.nuvio.tv.ui.v2.components.modFocusHighlight
+ 
+ @Composable
+ internal fun CustomThemeDialog(
+@@ -192,7 +194,7 @@ internal fun CustomThemeEditor(
+ 
+                 Card(
+                     onClick = { restoreHexFocus = true; showHexEditor = true },
+-                    modifier = Modifier.fillMaxWidth().focusRequester(hexFocusRequester),
++                    modifier = Modifier.fillMaxWidth().focusRequester(hexFocusRequester).modFocusHighlight(RoundedCornerShape(10.dp), fill = true) /* Nuvio Mod: the highlight */,
+                     colors = CardDefaults.colors(
+                         containerColor = NuvioTheme.colors.Background,
+                         focusedContainerColor = NuvioTheme.colors.Background
+@@ -236,7 +238,7 @@ internal fun CustomThemeEditor(
                  color = NuvioTheme.colors.TextSecondary,
                  modifier = Modifier.weight(1f)
              )
@@ -159,8 +177,34 @@ index f40a18a3..4eccd854 100644
                  onClick = onDismiss,
                  modifier = Modifier
                      .height(36.dp)
+@@ -247,13 +249,14 @@ internal fun CustomThemeEditor(
+             }
+             Button(
+                 onClick = { onSave(colors) },
+-                modifier = Modifier.height(36.dp).focusProperties { up = hexFocusRequester },
++                modifier = Modifier.height(36.dp).focusProperties { up = hexFocusRequester }.modFocusHighlight(CircleShape, fill = true) /* Nuvio Mod: the highlight */,
+                 colors = ButtonDefaults.colors(
+                     containerColor = Color.White,
+                     contentColor = Color.Black,
+                     focusedContainerColor = Color.White,
+                     focusedContentColor = Color.Black
+-                )
++                ),
++                scale = ButtonDefaults.scale(focusedScale = modButtonScale(1.1f)), // Nuvio Mod: buttons don't grow
+             ) { Text(stringResource(R.string.custom_theme_save)) }
+         }
+     }
+@@ -286,7 +289,7 @@ private fun ThemeColorSlot(
+             role = Role.RadioButton
+             this.selected = selected
+             contentDescription = "$label, ${formatHexColor(color)}"
+-        },
++        }.modFocusHighlight(shape, fill = true) /* Nuvio Mod: the highlight */,
+         shape = CardDefaults.shape(shape),
+         colors = CardDefaults.colors(
+             containerColor = NuvioTheme.colors.Background,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebridSettingsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebridSettingsScreen.kt
-index cd5c6db8..6d03408f 100644
+index cd5c6db8..7041182f 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebridSettingsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebridSettingsScreen.kt
 @@ -2,6 +2,7 @@
@@ -171,6 +215,15 @@ index cd5c6db8..6d03408f 100644
  import com.nuvio.tv.ui.theme.NuvioTheme
  
  import android.content.Context
+@@ -1076,7 +1077,7 @@ private fun DebridTextListDialog(
+     ) {
+         Card(
+             onClick = { inputFocusRequester.requestFocus() },
+-            modifier = Modifier.fillMaxWidth(),
++            modifier = Modifier.fillMaxWidth().modFocusHighlight(RoundedCornerShape(10.dp), fill = true) /* Nuvio Mod: the highlight */,
+             colors = CardDefaults.colors(
+                 containerColor = Color.Black.copy(alpha = 0.85f),
+                 focusedContainerColor = Color.Black.copy(alpha = 0.85f)
 @@ -1671,9 +1672,9 @@ private fun DebridApiKeyDialog(
      ) {
          Card(
@@ -228,7 +281,7 @@ index d7f9f7d0..ede916b8 100644
                      Text(
                          text = label,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebugSettingsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebugSettingsScreen.kt
-index 810de2a5..afe16bb7 100644
+index 810de2a5..7ab8a18b 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebugSettingsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/DebugSettingsScreen.kt
 @@ -2,6 +2,7 @@
@@ -239,7 +292,17 @@ index 810de2a5..afe16bb7 100644
  import com.nuvio.tv.ui.theme.NuvioTheme
  
  import androidx.compose.foundation.layout.Arrangement
-@@ -238,7 +239,7 @@ fun DebugSettingsContent(
+@@ -51,6 +52,9 @@ import androidx.tv.material3.Text
+ import com.nuvio.tv.ui.components.LoadingIndicator
+ import com.nuvio.tv.ui.components.NuvioDialog
+ import com.nuvio.tv.ui.screens.account.InputField
++import androidx.tv.material3.contentColorFor
++import com.nuvio.tv.ui.v2.components.modFocusContent
++import com.nuvio.tv.ui.v2.components.modFocusFill
+ 
+ @Composable
+ fun DebugSettingsContent(
+@@ -238,7 +242,7 @@ fun DebugSettingsContent(
  private fun DebugProgressIndicatorCard() {
      Card(
          onClick = { },
@@ -248,7 +311,7 @@ index 810de2a5..afe16bb7 100644
          colors = CardDefaults.colors(
              containerColor = Color.Black.copy(alpha = 0.85f),
              focusedContainerColor = Color.White.copy(alpha = 0.14f)
-@@ -250,7 +251,7 @@ private fun DebugProgressIndicatorCard() {
+@@ -250,7 +254,7 @@ private fun DebugProgressIndicatorCard() {
              )
          ),
          shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
@@ -257,7 +320,7 @@ index 810de2a5..afe16bb7 100644
      ) {
          Column(
              modifier = Modifier
-@@ -308,12 +309,12 @@ private fun DebugToggleCard(
+@@ -308,12 +312,12 @@ private fun DebugToggleCard(
  ) {
      Card(
          onClick = { onToggle(!checked) },
@@ -272,7 +335,7 @@ index 810de2a5..afe16bb7 100644
          colors = CardDefaults.colors(
              containerColor = Color.Black.copy(alpha = 0.85f),
              focusedContainerColor = Color.White.copy(alpha = 0.14f)
-@@ -325,7 +326,7 @@ private fun DebugToggleCard(
+@@ -325,7 +329,7 @@ private fun DebugToggleCard(
              )
          ),
          shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
@@ -281,7 +344,7 @@ index 810de2a5..afe16bb7 100644
      ) {
          Row(
              modifier = Modifier
-@@ -374,9 +375,9 @@ private fun DebugActionCard(
+@@ -374,9 +378,9 @@ private fun DebugActionCard(
  
      Card(
          onClick = onClick,
@@ -293,7 +356,7 @@ index 810de2a5..afe16bb7 100644
          colors = CardDefaults.colors(
              containerColor = Color.Black.copy(alpha = 0.85f),
              focusedContainerColor = Color.White.copy(alpha = 0.14f)
-@@ -388,7 +389,7 @@ private fun DebugActionCard(
+@@ -388,7 +392,7 @@ private fun DebugActionCard(
              )
          ),
          shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
@@ -302,6 +365,20 @@ index 810de2a5..afe16bb7 100644
      ) {
          Column(
              modifier = Modifier
+@@ -421,10 +425,11 @@ private fun DebugDialogButton(
+         onClick = onClick,
+         modifier = Modifier
+             .fillMaxWidth()
+-            .onFocusChanged { isFocused = it.isFocused },
++            .onFocusChanged { isFocused = it.isFocused }.modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.sm), fill = false) /* Nuvio Mod: the highlight */,
+         colors = CardDefaults.colors(
+             containerColor = Color.Black.copy(alpha = 0.85f),
+-            focusedContainerColor = Color.White
++            focusedContainerColor = modFocusFill(Color.White),
++            focusedContentColor = modFocusContent(contentColorFor(Color.White)) /* Nuvio Mod */
+         ),
+         shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.sm)),
+         scale = CardDefaults.scale(focusedScale = 1.0f)
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/DeviceAssessmentScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/DeviceAssessmentScreen.kt
 index 9ac5543b..8712e312 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/DeviceAssessmentScreen.kt
@@ -372,10 +449,20 @@ index 42e78238..eaaea351 100644
                      onConfirm()
                      onDismiss()
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/HexColorDialog.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/HexColorDialog.kt
-index 625befbd..f82e1dee 100644
+index 625befbd..f7573b1f 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/HexColorDialog.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/HexColorDialog.kt
-@@ -134,7 +134,7 @@ internal fun HexColorEditor(
+@@ -36,6 +36,9 @@ import com.nuvio.tv.domain.model.parseHexColor
+ import com.nuvio.tv.ui.components.NuvioDialog
+ import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
+ import com.nuvio.tv.ui.theme.NuvioTheme
++import com.nuvio.tv.ui.v2.components.modButtonScale
++import com.nuvio.tv.ui.v2.components.modFocusHighlight
++import androidx.compose.foundation.shape.CircleShape
+ 
+ @Composable
+ internal fun HexColorDialog(
+@@ -134,7 +137,7 @@ internal fun HexColorEditor(
              "0123456789ABCDEF".chunked(4).forEachIndexed { rowIndex, row ->
                  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                      row.forEachIndexed { columnIndex, character ->
@@ -384,7 +471,7 @@ index 625befbd..f82e1dee 100644
                              onClick = { enter(character) },
                              modifier = Modifier
                                  .weight(1f)
-@@ -157,11 +157,11 @@ internal fun HexColorEditor(
+@@ -157,11 +160,11 @@ internal fun HexColorEditor(
              modifier = Modifier.settingsOptionRow(clearFocusRequester),
              horizontalArrangement = Arrangement.spacedBy(8.dp)
          ) {
@@ -398,7 +485,7 @@ index 625befbd..f82e1dee 100644
                  Text(stringResource(R.string.custom_theme_hex_delete))
              }
          }
-@@ -169,7 +169,7 @@ internal fun HexColorEditor(
+@@ -169,7 +172,7 @@ internal fun HexColorEditor(
              modifier = Modifier.settingsOptionRow(cancelFocusRequester),
              horizontalArrangement = Arrangement.spacedBy(8.dp)
          ) {
@@ -407,6 +494,23 @@ index 625befbd..f82e1dee 100644
                  onClick = onDismiss,
                  modifier = Modifier.weight(1f).height(36.dp).focusRequester(cancelFocusRequester)
              ) {
+@@ -178,13 +181,14 @@ internal fun HexColorEditor(
+             Button(
+                 onClick = { color?.let(onConfirm) },
+                 enabled = color != null,
+-                modifier = Modifier.weight(1f).height(36.dp),
++                modifier = Modifier.weight(1f).height(36.dp).modFocusHighlight(CircleShape, fill = true) /* Nuvio Mod: the highlight */,
+                 colors = ButtonDefaults.colors(
+                     containerColor = Color.White,
+                     contentColor = Color.Black,
+                     focusedContainerColor = Color.White,
+                     focusedContentColor = Color.Black
+-                )
++                ),
++                scale = ButtonDefaults.scale(focusedScale = modButtonScale(1.1f)), // Nuvio Mod: buttons don't grow
+             ) { Text(stringResource(R.string.custom_theme_use_color)) }
+         }
+     }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/LayoutCardSettings.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/LayoutCardSettings.kt
 index e82790c8..7287802e 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/LayoutCardSettings.kt
@@ -514,7 +618,7 @@ index e55e1633..ed95d982 100644
              containerColor = NuvioTheme.colors.Background,
              focusedContainerColor = NuvioTheme.colors.Background
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/MDBListSettingsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/MDBListSettingsScreen.kt
-index b6acd6f2..fd8593c2 100644
+index b6acd6f2..150f7eaf 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/MDBListSettingsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/MDBListSettingsScreen.kt
 @@ -2,6 +2,7 @@
@@ -590,7 +694,7 @@ index b6acd6f2..fd8593c2 100644
                          .focusRequester(moveFocusRequester)
                          .focusProperties { canFocus = enabled }
 -                        .semantics { role = Role.Button },
-+                        .semantics { role = Role.Button }).modFocusHighlight(moveButtonShape, fill = false), // Nuvio Mod: the highlight
++                        .semantics { role = Role.Button }).modFocusHighlight(moveButtonShape, fill = false, enabled = moveButtonEnabled), // Nuvio Mod: the highlight
                      colors = if (isMoving) {
                          ButtonDefaults.colors(
                              containerColor = NuvioTheme.colors.Secondary,
@@ -1060,6 +1164,22 @@ index 9f160b9f..b9e9b16f 100644
      }
  
  internal val PlayerSettings.usesExoPlayerEngine: Boolean
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlayerControlLayoutEditor.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlayerControlLayoutEditor.kt
+index 1865a398..8748022a 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlayerControlLayoutEditor.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlayerControlLayoutEditor.kt
+@@ -151,10 +151,7 @@ internal fun PlayerControlLayoutEditor(
+                                     Box(Modifier.fillMaxWidth(.35f).height(4.dp).background(Color.White))
+                                 }
+                             }, time = {
+-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+-                                    Text("00:35:00", color = Color.White, style = MaterialTheme.typography.bodySmall)
+-                                    Text("-01:05:00", color = Color.White, style = MaterialTheme.typography.bodySmall)
+-                                }
++                                com.nuvio.tv.ui.screens.player.ModPlayerTimes("00:35:00", "01:05:00") // Nuvio Mod: as in the player
+                             }, deck = {
+                                 PlayerControlDeck(editor.draft.preview, previewAvailable, targets::getValue,
+                                     preview = true, enabled = !saving && !editor.draft.rejected,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsCatalog.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsCatalog.kt
 index e964b64a..522519bb 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsCatalog.kt
@@ -1073,10 +1193,21 @@ index e964b64a..522519bb 100644
          SettingsCategory.DEBUG -> isDebugBuild && !isEssentialMode
          SettingsCategory.EXPERIENCE -> false
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsDesignSystem.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsDesignSystem.kt
-index 5a07ae55..a50ef0e5 100644
+index 5a07ae55..4ebe59f4 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsDesignSystem.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsDesignSystem.kt
-@@ -112,7 +112,7 @@ internal val SettingsSecondaryCardRadius = NuvioComponents.tokens.settings.secon
+@@ -105,6 +105,10 @@ import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
+ import com.nuvio.tv.ui.theme.NuvioComponents
+ import com.nuvio.tv.ui.theme.NuvioRadii
+ import com.nuvio.tv.ui.util.rememberRawSvgPainter
++import com.nuvio.tv.ui.v2.components.modButtonScale
++import com.nuvio.tv.ui.v2.components.modFocusContent
++import com.nuvio.tv.ui.v2.components.modFocusFill
++import com.nuvio.tv.ui.v2.components.modFocusHighlight
+ 
+ internal val SettingsContainerRadius = NuvioComponents.tokens.settings.containerRadius
+ internal val SettingsPillRadius = NuvioRadii.tokens.full
+@@ -112,7 +116,7 @@ internal val SettingsSecondaryCardRadius = NuvioComponents.tokens.settings.secon
  internal val SettingsRailItemHeight = NuvioComponents.tokens.settings.railItemHeight
  
  internal val SettingsZenRowShape = RoundedCornerShape(12.dp)
@@ -1085,7 +1216,7 @@ index 5a07ae55..a50ef0e5 100644
  internal val SettingsHorizonGroupShape = RoundedCornerShape(16.dp)
  
  @Composable
-@@ -143,7 +143,8 @@ internal fun isFlatSettingsStyle(): Boolean = isV2Settings() || NuvioTheme.setti
+@@ -143,7 +147,8 @@ internal fun isFlatSettingsStyle(): Boolean = isV2Settings() || NuvioTheme.setti
  
  @Composable
  @androidx.compose.runtime.ReadOnlyComposable
@@ -1095,7 +1226,7 @@ index 5a07ae55..a50ef0e5 100644
  else if (isV2Settings()) NuvioTheme.colors.Secondary.copy(alpha = .20f) else NuvioTheme.colors.TextPrimary.copy(alpha = 0.1f)
  
  @Composable
-@@ -394,7 +395,7 @@ internal fun SettingsRailButton(
+@@ -394,7 +399,7 @@ internal fun SettingsRailButton(
              .padding(top = NuvioTheme.spacing.xxs, bottom = NuvioTheme.spacing.xxs)
              .fillMaxWidth()
              .heightIn(min = if (LocalV2Appearance.current != null) 54.dp else SettingsRailItemHeight)
@@ -1104,8 +1235,12 @@ index 5a07ae55..a50ef0e5 100644
              .settingsCutRing({ isFocused }, RoundedCornerShape(SettingsPillRadius))
              .onFocusChanged { state ->
                  val nowFocused = state.isFocused
-@@ -566,7 +567,7 @@ internal fun SettingsTopBarTab(
-             },
+@@ -563,10 +568,10 @@ internal fun SettingsTopBarTab(
+                         tabCoordinates?.let { onFocusedTabPositioned?.invoke(it) }
+                     }
+                 }
+-            },
++            } /* Nuvio Mod: own focus look (gliding tab indicator) */,
          colors = CardDefaults.colors(
              containerColor = if (isSelected) {
 -                NuvioTheme.colors.Secondary.copy(alpha = 0.18f)
@@ -1113,7 +1248,7 @@ index 5a07ae55..a50ef0e5 100644
              } else {
                  Color.Transparent
              },
-@@ -1054,26 +1055,29 @@ internal fun <T> SettingsSingleChoiceDialog(
+@@ -1054,26 +1059,29 @@ internal fun <T> SettingsSingleChoiceDialog(
                      key = { index, option -> "$index-${option.value}" }
                  ) { index, option ->
                      val isSelected = option.value == selectedValue
@@ -1148,7 +1283,7 @@ index 5a07ae55..a50ef0e5 100644
                          scale = CardDefaults.scale(focusedScale = 1f)
                      ) {
                          Row(
-@@ -1193,6 +1197,7 @@ internal fun <T> SettingsMultiChoiceDialog(
+@@ -1193,6 +1201,7 @@ internal fun <T> SettingsMultiChoiceDialog(
                          key = { index, option -> "$index-${option.value}" }
                      ) { index, option ->
                          val isSelected = selected.contains(option.value)
@@ -1156,7 +1291,7 @@ index 5a07ae55..a50ef0e5 100644
                          Card(
                              onClick = {
                                  if (isSelected) {
-@@ -1204,21 +1209,23 @@ internal fun <T> SettingsMultiChoiceDialog(
+@@ -1204,21 +1213,23 @@ internal fun <T> SettingsMultiChoiceDialog(
                              modifier = Modifier
                                  .fillMaxWidth()
                                  .then(if (index == firstSelectedIndex) Modifier.focusRequester(focusRequester) else Modifier)
@@ -1185,7 +1320,27 @@ index 5a07ae55..a50ef0e5 100644
                              scale = CardDefaults.scale(focusedScale = 1f)
                          ) {
                              Row(
-@@ -1338,9 +1345,8 @@ internal fun SettingsChoiceChip(
+@@ -1306,14 +1317,15 @@ internal fun SettingsDialogActionButton(
+     }
+     Button(
+         onClick = onClick,
+-        modifier = modifier,
++        modifier = modifier.modFocusHighlight(CircleShape, fill = false) /* Nuvio Mod: the highlight */,
+         enabled = enabled,
+         colors = ButtonDefaults.colors(
+             containerColor = if (primary) NuvioTheme.colors.Secondary.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.06f),
+             contentColor = NuvioTheme.colors.TextPrimary,
+-            focusedContainerColor = if (primary) NuvioTheme.colors.Secondary.copy(alpha = 0.28f) else NuvioTheme.colors.FocusBackground,
+-            focusedContentColor = NuvioTheme.colors.TextPrimary
+-        )
++            focusedContainerColor = modFocusFill(if (primary) NuvioTheme.colors.Secondary.copy(alpha = 0.28f) else NuvioTheme.colors.FocusBackground),
++            focusedContentColor = modFocusContent(NuvioTheme.colors.TextPrimary)
++        ),
++        scale = ButtonDefaults.scale(focusedScale = modButtonScale(1.1f)), // Nuvio Mod: buttons don't grow
+     ) {
+         Text(
+             text = text,
+@@ -1338,9 +1350,8 @@ internal fun SettingsChoiceChip(
      Card(
          onClick = onClick,
          modifier = modifier.then(
@@ -1197,7 +1352,7 @@ index 5a07ae55..a50ef0e5 100644
          ).semantics { this.selected = selected }.onFocusChanged { state ->
              val nowFocused = state.isFocused
              if (isFocused != nowFocused) {
-@@ -1358,7 +1364,7 @@ internal fun SettingsChoiceChip(
+@@ -1358,7 +1369,7 @@ internal fun SettingsChoiceChip(
          },
          colors = CardDefaults.colors(
              containerColor = when {
@@ -1206,7 +1361,7 @@ index 5a07ae55..a50ef0e5 100644
                  zen -> Color.Transparent
                  selected -> NuvioTheme.colors.Secondary.copy(alpha = 0.12f)
                  else -> NuvioTheme.colors.Background
-@@ -1371,7 +1377,7 @@ internal fun SettingsChoiceChip(
+@@ -1371,7 +1382,7 @@ internal fun SettingsChoiceChip(
          ),
          border = if (zen) {
              CardDefaults.border(
@@ -1216,7 +1371,7 @@ index 5a07ae55..a50ef0e5 100644
                      shape = RoundedCornerShape(SettingsPillRadius)
                  ) else Border.None,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsPickerDialogs.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsPickerDialogs.kt
-index ae70ffa2..634c860e 100644
+index ae70ffa2..4ea8934c 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsPickerDialogs.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsPickerDialogs.kt
 @@ -2,6 +2,7 @@
@@ -1315,6 +1470,15 @@ index ae70ffa2..634c860e 100644
                  ) {
                      Text(
                          text = stringResource(R.string.action_apply),
+@@ -364,7 +365,7 @@ private fun ColorOption(
+                 contentDescription = swatchDescription
+                 role = Role.RadioButton
+                 this.selected = isSelected
+-            },
++            }.modFocusHighlight(CircleShape, fill = true) /* Nuvio Mod: the highlight */,
+         colors = CardDefaults.colors(
+             containerColor = Color.Transparent
+         ),
 @@ -379,7 +380,7 @@ private fun ColorOption(
              ) else Border.None
          ),
@@ -1467,7 +1631,7 @@ index 1ece8d46..f3516350 100644
              .onFocusChanged { state ->
                  val nowFocused = state.isFocused
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SubtitleFontPicker.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SubtitleFontPicker.kt
-index 57eeadeb..fdcf2ec2 100644
+index 57eeadeb..ef07922d 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/SubtitleFontPicker.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/SubtitleFontPicker.kt
 @@ -1,6 +1,8 @@
@@ -1479,7 +1643,19 @@ index 57eeadeb..fdcf2ec2 100644
  import androidx.compose.foundation.BorderStroke
  import androidx.compose.foundation.Image
  import androidx.compose.foundation.background
-@@ -226,14 +228,15 @@ private fun FontOptionCard(
+@@ -61,6 +63,11 @@ import com.nuvio.tv.domain.model.SubtitleFont
+ import com.nuvio.tv.ui.components.NuvioDialog
+ import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
+ import com.nuvio.tv.ui.theme.NuvioTheme
++import com.nuvio.tv.ui.v2.components.modButtonScale
++import com.nuvio.tv.ui.v2.components.modFocusContent
++import com.nuvio.tv.ui.v2.components.modFocusFill
++import com.nuvio.tv.ui.v2.components.modFocusHighlight
++import androidx.compose.foundation.shape.CircleShape
+ 
+ /** The Font row's value: the imported font's name, or the bundled choice. */
+ @Composable
+@@ -226,14 +233,15 @@ private fun FontOptionCard(
                  role = Role.RadioButton
                  this.selected = selected
              }
@@ -1497,11 +1673,82 @@ index 57eeadeb..fdcf2ec2 100644
                  shape = RoundedCornerShape(10.dp)
              )
          ),
+@@ -293,11 +301,14 @@ private fun RemoveImportedFontDialog(font: ImportedSubtitleFont, onConfirm: () -
+                 onClick = onDismiss,
+                 modifier = Modifier
+                     .weight(1f)
+-                    .focusRequester(cancelFocus),
++                    .focusRequester(cancelFocus).modFocusHighlight(CircleShape, fill = false) /* Nuvio Mod: the highlight */,
+                 colors = ButtonDefaults.colors(
+                     containerColor = Color.Black.copy(alpha = 0.85f),
+-                    contentColor = NuvioTheme.colors.TextPrimary
+-                )
++                    contentColor = NuvioTheme.colors.TextPrimary,
++                    focusedContainerColor = modFocusFill(MaterialTheme.colorScheme.onSurface) /* Nuvio Mod */,
++                    focusedContentColor = modFocusContent(MaterialTheme.colorScheme.inverseOnSurface) /* Nuvio Mod */
++                ),
++                scale = ButtonDefaults.scale(focusedScale = modButtonScale(1.1f)), // Nuvio Mod: buttons don't grow
+             ) {
+                 Text(stringResource(R.string.action_cancel))
+             }
+@@ -306,11 +317,14 @@ private fun RemoveImportedFontDialog(font: ImportedSubtitleFont, onConfirm: () -
+                     onConfirm()
+                     onDismiss()
+                 },
+-                modifier = Modifier.weight(1f),
++                modifier = Modifier.weight(1f).modFocusHighlight(CircleShape, fill = false) /* Nuvio Mod: the highlight */,
+                 colors = ButtonDefaults.colors(
+                     containerColor = Color.Black.copy(alpha = 0.85f),
+-                    contentColor = NuvioTheme.colors.TextPrimary
+-                )
++                    contentColor = NuvioTheme.colors.TextPrimary,
++                    focusedContainerColor = modFocusFill(MaterialTheme.colorScheme.onSurface) /* Nuvio Mod */,
++                    focusedContentColor = modFocusContent(MaterialTheme.colorScheme.inverseOnSurface) /* Nuvio Mod */
++                ),
++                scale = ButtonDefaults.scale(focusedScale = modButtonScale(1.1f)), // Nuvio Mod: buttons don't grow
+             ) {
+                 Text(stringResource(R.string.subtitle_font_remove_action))
+             }
+@@ -364,11 +378,14 @@ private fun SubtitleFontImportDialog(state: SubtitleFontImportState, onClose: ()
+         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+             Button(
+                 onClick = onClose,
+-                modifier = Modifier.focusRequester(closeFocus),
++                modifier = Modifier.focusRequester(closeFocus).modFocusHighlight(CircleShape, fill = false) /* Nuvio Mod: the highlight */,
+                 colors = ButtonDefaults.colors(
+                     containerColor = Color.Black.copy(alpha = 0.85f),
+-                    contentColor = NuvioTheme.colors.TextPrimary
+-                )
++                    contentColor = NuvioTheme.colors.TextPrimary,
++                    focusedContainerColor = modFocusFill(MaterialTheme.colorScheme.onSurface) /* Nuvio Mod */,
++                    focusedContentColor = modFocusContent(MaterialTheme.colorScheme.inverseOnSurface) /* Nuvio Mod */
++                ),
++                scale = ButtonDefaults.scale(focusedScale = modButtonScale(1.1f)), // Nuvio Mod: buttons don't grow
+             ) {
+                 Text(stringResource(R.string.action_close))
+             }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/ThemeColorPicker.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/ThemeColorPicker.kt
-index 7b1150aa..a77c6be9 100644
+index 7b1150aa..93e0f465 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/ThemeColorPicker.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/ThemeColorPicker.kt
-@@ -106,7 +106,7 @@ internal fun ThemeColorPicker(
+@@ -51,6 +51,7 @@ import com.nuvio.tv.R
+ import com.nuvio.tv.domain.model.formatHexColor
+ import com.nuvio.tv.ui.theme.NuvioTheme
+ import kotlin.math.roundToInt
++import com.nuvio.tv.ui.v2.components.modFocusHighlight
+ 
+ private val colorSwatches = listOf(
+     0xFF6B6B, 0xFFB37A, 0xFFD45C, 0x22D37C, 0x4DE3FF,
+@@ -97,7 +98,7 @@ internal fun ThemeColorPicker(
+                             role = Role.RadioButton
+                             this.selected = color == swatch
+                             contentDescription = swatchDescription
+-                        },
++                        }.modFocusHighlight(CircleShape, fill = true) /* Nuvio Mod: the highlight */,
+                     shape = CardDefaults.shape(CircleShape),
+                     colors = CardDefaults.colors(
+                         containerColor = Color(swatch or 0xFF000000.toInt()),
+@@ -106,7 +107,7 @@ internal fun ThemeColorPicker(
                      border = CardDefaults.border(
                          focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = CircleShape)
                      ),
@@ -1510,6 +1757,15 @@ index 7b1150aa..a77c6be9 100644
                  ) { Box(Modifier.fillMaxSize()) }
              }
          }
+@@ -176,7 +177,7 @@ private fun ColorChannelSlider(
+                     onValueChange(target.roundToInt().coerceIn(0, maximum))
+                     true
+                 }
+-            },
++            }.modFocusHighlight(shape, fill = true) /* Nuvio Mod: the highlight */,
+         colors = CardDefaults.colors(
+             containerColor = NuvioTheme.colors.Background,
+             focusedContainerColor = NuvioTheme.colors.Background
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/ThemeSettingsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/ThemeSettingsScreen.kt
 index e8aaa2f8..febc173c 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/ThemeSettingsScreen.kt

@@ -147,24 +147,50 @@ index 71945fc8..50cdf2e0 100644
              val entries = withContext(Dispatchers.IO) { store.load(profileId, context, nowMs) }
              var added = 0
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/GridHomeContent.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/GridHomeContent.kt
-index e5366e18..e7166244 100644
+index e5366e18..e53dcd88 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/home/GridHomeContent.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/GridHomeContent.kt
-@@ -1044,7 +1044,7 @@ private fun SeeAllGridCard(
+@@ -101,6 +101,7 @@ import com.nuvio.tv.ui.components.wideFolderCoverNeedsCrop
+ import com.nuvio.tv.ui.components.nuvioCardDepth
+ import com.nuvio.tv.ui.components.rememberArtworkBackedCardGlow
+ import com.nuvio.tv.ui.components.rememberCollectionFolderCover
++import com.nuvio.tv.ui.v2.components.modFocusLift
+ 
+ @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
+ @Composable
+@@ -1029,7 +1030,7 @@ private fun SeeAllGridCard(
+                     else Modifier.width(posterCardStyle.width).height(effectiveCardHeight)
+                 )
+                 .onFocusChanged { if (it.isFocused) onFocused() }
+-                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
++                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier).modFocusLift(seeAllCardShape) /* Nuvio Mod: the posters' lift */,
+             shape = CardDefaults.shape(
+                 shape = seeAllCardShape
+             ),
+@@ -1044,7 +1045,7 @@ private fun SeeAllGridCard(
                  )
              ),
              scale = CardDefaults.scale(
 -                focusedScale = posterCardStyle.focusedScale
-+                focusedScale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) com.nuvio.tv.ui.v2.components.ModLook.GROW else posterCardStyle.focusedScale
++                focusedScale = com.nuvio.tv.ui.v2.components.modPictureScale(posterCardStyle.focusedScale)
              )
          ) {
              Box(
-@@ -1138,7 +1138,7 @@ private fun GridCollectionFolderCard(
+@@ -1126,7 +1127,7 @@ private fun GridCollectionFolderCard(
+             .onFocusChanged {
+                 isFocused = it.isFocused
+                 if (it.isFocused) onFocused()
+-            },
++            }.modFocusLift(cardShape) /* Nuvio Mod: the posters' lift */,
+         shape = CardDefaults.shape(shape = cardShape),
+         colors = CardDefaults.colors(
+             containerColor = NuvioTheme.colors.BackgroundCard,
+@@ -1138,7 +1139,7 @@ private fun GridCollectionFolderCard(
                  shape = cardShape
              )
          ),
 -        scale = CardDefaults.scale(focusedScale = posterCardStyle.focusedScale),
-+        scale = CardDefaults.scale(focusedScale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) com.nuvio.tv.ui.v2.components.ModLook.GROW else posterCardStyle.focusedScale),
++        scale = CardDefaults.scale(focusedScale = com.nuvio.tv.ui.v2.components.modPictureScale(posterCardStyle.focusedScale)),
          glow = cardGlow
      ) {
          Box(

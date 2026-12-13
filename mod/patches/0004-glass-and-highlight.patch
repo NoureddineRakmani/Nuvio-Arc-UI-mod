@@ -75,10 +75,10 @@ index 86333e89..528e2d85 100644
  @ReadOnlyComposable
 diff --git a/app/src/main/java/com/nuvio/tv/ui/v2/components/ModLook.kt b/app/src/main/java/com/nuvio/tv/ui/v2/components/ModLook.kt
 new file mode 100644
-index 00000000..60a8c322
+index 00000000..43296bf7
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/ui/v2/components/ModLook.kt
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,371 @@
 +package com.nuvio.tv.ui.v2.components
 +
 +import androidx.compose.foundation.BorderStroke
@@ -106,6 +106,7 @@ index 00000000..60a8c322
 +import androidx.compose.ui.geometry.Offset
 +import androidx.compose.ui.graphics.Brush
 +import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.graphicsLayer
 +import androidx.compose.ui.graphics.Outline
 +import androidx.compose.ui.graphics.Shape
 +import androidx.compose.ui.graphics.drawOutline
@@ -136,6 +137,18 @@ index 00000000..60a8c322
 +    const val ARC_FILL = 0.06f
 +    /** How much posters, photos and other picture cards grow on focus. */
 +    const val GROW = 1.10f // her ask 2026-12-12: selected posters easier to spot (was 1.06)
++    /** Most a focused card grows on each side: wide cards (episodes, landscape) grow less than [GROW], so they stay clear
++     *  of the next card (her ask 2026-12-12: at 10% the episode cards ran into each other). */
++    val GROW_MAX_SIDE = androidx.compose.ui.unit.Dp(10f)
++    /** The one grow animation of every moving card (posters, episodes, cast, logos...): in, out, curve. Arc's library grew in
++     *  300 ms and shrank in 500 ms (her: "slow… heavy", a tiny bit faster). */
++    const val GROW_IN_MS = 240
++    const val GROW_OUT_MS = 320
++    val GrowEasing = androidx.compose.animation.core.CubicBezierEasing(0f, 0f, 0.2f, 1f) // the library's own curve
++
++    /** How much a card [widthPx] wide grows: at most [cap], and at most [GROW_MAX_SIDE] on each side. */
++    fun growFor(widthPx: Float, density: Float, cap: Float = GROW): Float =
++        if (widthPx <= 0f || cap <= 1f) cap else minOf(cap, 1f + 2f * GROW_MAX_SIDE.value * density / widthPx)
 +    /** Apple TV "lift": the shadow under a focused card ([modFocusLift]), how far it falls, how soft and how dark. */
 +    val LIFT_OFFSET = androidx.compose.ui.unit.Dp(8f)
 +    val LIFT_BLUR = androidx.compose.ui.unit.Dp(14f)
@@ -196,10 +209,17 @@ index 00000000..60a8c322
 +    /** Nuvio Mod: Arc's spacing inside the bar block, used twice between the times and the buttons (her ask: a bit closer; 2×8 → 2×6). */
 +    val PLAYER_BAR_BLOCK_SPACING = androidx.compose.ui.unit.Dp(6f) // Arc: 8 dp
 +    /** Nuvio Mod: space over the player's progress bar block (under the title and badges), without Arc's panel (her ask: less). */
++    /** Strength of the highlight on a focused button that is disabled (a move arrow at the end of its list). */
++    const val DISABLED_HIGHLIGHT = 0.4f
++    /** Player times (elapsed / remaining, right of the title): text strengths of each part, and the space around the slash. */
++    val PLAYER_TIME_SPACING = androidx.compose.ui.unit.Dp(5f)
++    const val PLAYER_TIME_ELAPSED = 0.92f
++    const val PLAYER_TIME_SEPARATOR = 0.45f
++    const val PLAYER_TIME_REMAINING = 0.62f
 +    val PLAYER_OVER_BAR = androidx.compose.ui.unit.Dp(0f) // Arc: 8 dp (plus the 8 dp between the two blocks, kept)
 +    /** Nuvio Mod: the player's progress bar in the app's dark glass (her ask), with light chapter marks. */
 +    val PlayerTrack: Color = GlassTint.copy(alpha = 0.35f) // the player buttons' glass (playerGlass CONTROL); Arc: white at 18% (24% selected)
-+    val PlayerChapterNotch: Color = Color.White.copy(alpha = 0.6f) // on the dark part; Arc: black at 55%
++    val PlayerChapterNotch: Color = Color.White.copy(alpha = 0.28f) // on the dark part, soft like the glass track (her ask; was 0.6); Arc: black at 55%
 +    val PlayerChapterNotchPlayed: Color = PlayerTrack // in the coloured (played) part: the same glass
 +    /** Nuvio Mod: subtitle languages listed straight in the menu (their subtitles, no sub-menu); others keep theirs. */
 +    val SUBTITLE_INLINE_LANGUAGES = setOf("en")
@@ -286,17 +306,19 @@ index 00000000..60a8c322
 +@Composable
 +fun modFocusContent(arc: Color): Color = if (LocalV2Appearance.current != null) com.nuvio.tv.ui.theme.NuvioTheme.colors.TextPrimary else arc
 +
-+/** Nuvio Mod: a picture card (poster, trailer, more like this) grows like the posters in v2 ([ModLook.GROW]); Arc's [arc] elsewhere. */
++/** Nuvio Mod: a picture card's library grow: none in v2, where [modFocusLift] grows it (one rule, one timing); Arc's [arc] elsewhere. */
 +@Composable
-+fun modPictureScale(arc: Float): Float = if (LocalV2Appearance.current != null) ModLook.GROW else arc
++fun modPictureScale(arc: Float): Float = if (LocalV2Appearance.current != null) 1f else arc
 +
 +/** Nuvio Mod: buttons don't grow in v2 (the highlight shows focus); Arc's own [arc] scale elsewhere. */
 +@Composable
 +fun modButtonScale(arc: Float): Float = if (LocalV2Appearance.current != null) 1f else arc
 +
-+/** Highlight behind the content, for items that already know whether they are focused. */
++/** Highlight behind the content, for items that already know whether they are focused. Nothing outside the v2 interface
++ *  (the classic theme keeps Arc's own ring and fill). */
++@Composable
 +fun Modifier.modPillHighlight(focused: Boolean, shape: Shape, fill: Boolean = true): Modifier =
-+    if (!focused) this else drawBehind {
++    if (!focused || LocalV2Appearance.current == null) this else drawBehind {
 +        drawModSoftHighlight(shape.createOutline(size, layoutDirection, this), fill = fill)
 +    }
 +
@@ -305,12 +327,13 @@ index 00000000..60a8c322
 + * and draws the highlight over the item. Does nothing outside the Nuvio v2 interface.
 + */
 +@Composable
-+fun Modifier.modFocusHighlight(shape: Shape = ModLook.Corner, fill: Boolean = true): Modifier {
++fun Modifier.modFocusHighlight(shape: Shape = ModLook.Corner, fill: Boolean = true, enabled: Boolean = true): Modifier {
 +    if (LocalV2Appearance.current == null) return this
 +    var focused by remember { mutableStateOf(false) }
++    val amount = if (enabled) 1f else ModLook.DISABLED_HIGHLIGHT // a focused button that can't act now (Arc: a faint ring)
 +    return onFocusChanged { focused = it.isFocused }.drawWithContent {
 +        drawContent()
-+        if (focused) drawModSoftHighlight(shape.createOutline(size, layoutDirection, this), fill = fill)
++        if (focused) drawModSoftHighlight(shape.createOutline(size, layoutDirection, this), amount, fill)
 +    }
 +}
 +
@@ -338,9 +361,9 @@ index 00000000..60a8c322
 +    if (LocalV2Appearance.current != null) {
 +        NuvioActionPill(onClick = onClick, modifier = modifier, enabled = enabled, stationary = true, content = content)
 +    } else if (colors != null) {
-+        Button(onClick = onClick, modifier = modifier, enabled = enabled, colors = colors, content = content)
++        Button(onClick = onClick, modifier = modifier /* Nuvio Mod: own focus look (classic branch) */, enabled = enabled, colors = colors, content = content)
 +    } else {
-+        Button(onClick = onClick, modifier = modifier, enabled = enabled, content = content)
++        Button(onClick = onClick, modifier = modifier /* Nuvio Mod: own focus look (classic branch) */, enabled = enabled, content = content)
 +    }
 +}
 +
@@ -374,25 +397,28 @@ index 00000000..60a8c322
 +    var focused by remember { mutableStateOf(false) }
 +    val lift = androidx.compose.animation.core.animateFloatAsState(
 +        if (focused) 1f else 0f,
-+        androidx.compose.animation.core.tween(if (focused) V2Motion.FocusResponseMs else V2Motion.FocusSettleMs),
++        androidx.compose.animation.core.tween(if (focused) ModLook.GROW_IN_MS else ModLook.GROW_OUT_MS, easing = ModLook.GrowEasing),
 +        label = "modFocusLift"
 +    )
-+    return onFocusChanged { focused = it.hasFocus }.drawWithCache {
-+        val path = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
-+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.BLACK }
-+        onDrawBehind {
-+            val v = lift.value
-+            if (v <= 0f) return@onDrawBehind
-+            val s = 1f + (grow - 1f) * v
-+            paint.setShadowLayer(ModLook.LIFT_BLUR.toPx(), 0f, ModLook.LIFT_OFFSET.toPx() * v,
-+                Color.Black.copy(alpha = ModLook.LIFT_STRENGTH * v).toArgb())
-+            scale(s, s) {
++    return onFocusChanged { focused = it.hasFocus }
++        .graphicsLayer {
++            // The card's grow (the library's own grow is off in v2, see modPictureScale): read while drawing, no recomposition.
++            val s = 1f + (ModLook.growFor(size.width, density, grow) - 1f) * lift.value
++            scaleX = s; scaleY = s
++        }
++        .drawWithCache {
++            val path = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
++            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.BLACK }
++            onDrawBehind {
++                val v = lift.value
++                if (v <= 0f) return@onDrawBehind
++                paint.setShadowLayer(ModLook.LIFT_BLUR.toPx(), 0f, ModLook.LIFT_OFFSET.toPx() * v,
++                    Color.Black.copy(alpha = ModLook.LIFT_STRENGTH * v).toArgb())
 +                clipPath(path, ClipOp.Difference) {
 +                    drawContext.canvas.nativeCanvas.drawPath(path.asAndroidPath(), paint)
 +                }
 +            }
 +        }
-+    }
 +}
 +
 +/**
@@ -530,7 +556,7 @@ index b935344f..996c8e75 100644
              .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick)
              .semantics { this.selected = selected }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/v2/components/NuvioFocusSurface.kt b/app/src/main/java/com/nuvio/tv/ui/v2/components/NuvioFocusSurface.kt
-index f8f26a32..77239638 100644
+index f8f26a32..c4d2f532 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/v2/components/NuvioFocusSurface.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/v2/components/NuvioFocusSurface.kt
 @@ -3,17 +3,13 @@ package com.nuvio.tv.ui.v2.components
@@ -585,9 +611,11 @@ index f8f26a32..77239638 100644
 -    val glint = if (cutRing) ObsidianPrismRing.rememberGlint(slide = ObsidianPrismRing.sweeps(richRing)) else null
      val progress = animateFloatAsState(
          targetValue = if (focused) 1f else 0f,
-         animationSpec = if (stationary) androidx.compose.animation.core.snap()
-             else tween(if (focused) V2Motion.FocusResponseMs else V2Motion.FocusSettleMs),
+-        animationSpec = if (stationary) androidx.compose.animation.core.snap()
+-            else tween(if (focused) V2Motion.FocusResponseMs else V2Motion.FocusSettleMs),
 -        label = "v2Focus"
++        animationSpec = if (stationary) androidx.compose.animation.core.snap() // Nuvio Mod: the one grow timing (ModLook)
++            else tween(if (focused) ModLook.GROW_IN_MS else ModLook.GROW_OUT_MS, easing = ModLook.GrowEasing),
 +        label = "modV2Focus"
      )
 -    val visible = remember(progress) { derivedStateOf { progress.value > 0f } }
@@ -608,7 +636,7 @@ index f8f26a32..77239638 100644
 +    val transformLayer = if (stationary) Modifier else Modifier.graphicsLayer {
          val p = progress.value
 -        scaleX = if (stationary) 1f else 1f + (transform.scale - 1f) * p
-+        scaleX = 1f + (transform.scale - 1f) * p
++        scaleX = 1f + (ModLook.growFor(size.width, this.density, transform.scale) - 1f) * p // Nuvio Mod: wide items grow less (ModLook)
          scaleY = scaleX
 -        translationY = if (stationary) 0f else -transform.liftDp * density.density * p
 -        shadowElevation = if (hardwareShadow && !stationary && !clearGlass) tokens.shadowDp * density.density * p else 0f

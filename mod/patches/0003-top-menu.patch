@@ -1,5 +1,5 @@
 diff --git a/app/src/main/java/com/nuvio/tv/MainActivity.kt b/app/src/main/java/com/nuvio/tv/MainActivity.kt
-index 99fa1ec5..711f7b48 100644
+index 99fa1ec5..eed1fddb 100644
 --- a/app/src/main/java/com/nuvio/tv/MainActivity.kt
 +++ b/app/src/main/java/com/nuvio/tv/MainActivity.kt
 @@ -830,6 +830,7 @@ open class MainActivity : ComponentActivity() {
@@ -68,8 +68,17 @@ index 99fa1ec5..711f7b48 100644
          return super.dispatchKeyEvent(event)
      }
  
+@@ -2372,7 +2380,7 @@ private fun LegacySidebarButton(
+                 transformOrigin = TransformOrigin.Center
+             }
+             .focusProperties { canFocus = expanded }
+-            .onFocusChanged { isFocused = it.hasFocus },
++            .onFocusChanged { isFocused = it.hasFocus } /* Nuvio Mod: own focus look (classic side menu) */,
+         colors = CardDefaults.colors(
+             containerColor = backgroundColor,
+             focusedContainerColor = backgroundColor,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/v2/navigation/V2TopNavigation.kt b/app/src/main/java/com/nuvio/tv/ui/v2/navigation/V2TopNavigation.kt
-index b7712372..d0a70adc 100644
+index b7712372..01e7234b 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/v2/navigation/V2TopNavigation.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/v2/navigation/V2TopNavigation.kt
 @@ -1,6 +1,12 @@
@@ -141,7 +150,7 @@ index b7712372..d0a70adc 100644
  
  /** Alternative chrome around the same navigation controller and destination graph. */
  @Composable
-@@ -71,18 +103,76 @@ fun V2TopNavigation(
+@@ -71,18 +103,77 @@ fun V2TopNavigation(
      onExit: () -> Unit
  ) {
      val visible = currentRoute in rootRoutes
@@ -164,6 +173,7 @@ index b7712372..d0a70adc 100644
 +    // Nuvio Mod: plain holders, not snapshot state: they are written here while composing and only read later by
 +    // focus callbacks; as state, the write made the bar (and the whole page inside it) compose again next frame.
 +    val modBackFromPage = remember { longArrayOf(0L) }
++    val modBarBuilt = remember { booleanArrayOf(false) } // Nuvio Mod: the bar was shown once (kept built from then on)
 +    val modPrevRoute = remember { arrayOf(currentRoute) }
 +    if (currentRoute != modPrevRoute[0]) {
 +        if (modPrevRoute[0]?.startsWith("detail/") == true && currentRoute in rootRoutes) modBackFromPage[0] = android.os.SystemClock.uptimeMillis()
@@ -218,7 +228,7 @@ index b7712372..d0a70adc 100644
      LaunchedEffect(returnToContent, currentRoute) {
          if (returnToContent) {
              repeat(2) { withFrameNanos { } }
-@@ -91,46 +181,90 @@ fun V2TopNavigation(
+@@ -91,46 +182,95 @@ fun V2TopNavigation(
          }
      }
      Box(Modifier.fillMaxSize()) {
@@ -267,10 +277,14 @@ index b7712372..d0a70adc 100644
 -                shape = RoundedCornerShape(12.dp)) {
 -                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp)
 -                    .onFocusChanged { navFocused = it.hasFocus }.focusGroup(),
-+        if (barShown) {
++        // Nuvio Mod: once built, the bar stays built on pages without it (player, streams…), hidden and closed to focus:
++        // coming back only shows it again (rebuilding it cost 80-130 ms in the first frame after Back, traced 2026-12-10).
++        // A plain holder, not state: written while composing (see modBackFromPage).
++        if (barShown) modBarBuilt[0] = true
++        if (barShown || modBarBuilt[0]) {
 +            // Nuvio Mod: a centered pill that is only as wide as its content.
 +            Box(Modifier.align(Alignment.TopCenter).padding(horizontal = 36.dp, vertical = 12.dp)
-+                .graphicsLayer { alpha = navBarAlpha.value }
++                .graphicsLayer { alpha = if (barShown) navBarAlpha.value else 0f }
 +                .nuvioGlass(GlassRole.NAVIGATION, shape = ModLook.Pill, hazeState = navHazeState)) { // Nuvio Mod: the app's one glass
 +                // Nuvio Mod: same 3dp gap on every side, so the item pills sit evenly inside the bar.
 +                Row(Modifier.padding(3.dp)
@@ -293,6 +307,7 @@ index b7712372..d0a70adc 100644
 +                            true
 +                        } else false
 +                    }
++                    .focusProperties { onEnter = { if (!barShown) cancelFocusChange() } } // Nuvio Mod: hidden bar takes no focus
 +                    .focusGroup(),
                      verticalAlignment = Alignment.CenterVertically) {
 -                    com.nuvio.tv.ui.v2.components.V2Wordmark(modifier = Modifier.width(116.dp).height(30.dp))
@@ -330,7 +345,7 @@ index b7712372..d0a70adc 100644
                                      contentColor = if (isSelected) Color.White else NuvioTheme.colors.TextSecondary,
                                      focusedContentColor = Color.White)) {
                                  when {
-@@ -143,21 +277,24 @@ fun V2TopNavigation(
+@@ -143,21 +283,24 @@ fun V2TopNavigation(
                          }
                      }
                      if (profile != null) {
