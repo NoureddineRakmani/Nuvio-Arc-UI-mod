@@ -4157,7 +4157,7 @@ index 6c085415..42fa83cf 100644
              containerColor = if (enabled) Color.Transparent else Color.White.copy(alpha = 0.06f),
              focusedContainerColor = if (enabled) Color.Transparent else Color.White.copy(alpha = 0.06f)
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/ChaptersSidePanel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/ChaptersSidePanel.kt
-index ff453d28..bfd1af2b 100644
+index ff453d28..ea1a0f44 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/player/ChaptersSidePanel.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/ChaptersSidePanel.kt
 @@ -94,14 +94,14 @@ internal fun rememberCurrentChapter(viewModel: PlayerViewModel, chapters: List<P
@@ -4177,6 +4177,28 @@ index ff453d28..bfd1af2b 100644
              }
          }
      }
+@@ -200,7 +200,7 @@ private fun ChapterItem(
+         modifier = modifier
+             .fillMaxWidth()
+             .onFocusChanged { isFocused = it.isFocused }
+-            .nuvioControlSurface(shape),
++            .nuvioControlSurface(shape, modPicture = true), // Nuvio Mod: no highlight on the picture
+         colors = CardDefaults.colors(
+             containerColor = if (v2) {
+                 if (isCurrent) NuvioTheme.colors.Secondary.copy(alpha = .12f) else Color.Transparent
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/EpisodesSidePanel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/EpisodesSidePanel.kt
+index 4bbbb023..ec46bc22 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/player/EpisodesSidePanel.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/EpisodesSidePanel.kt
+@@ -816,7 +816,7 @@ private fun EpisodeItem(
+         onLongClick = onLongClick,
+         modifier = Modifier
+             .fillMaxWidth()
+-            .nuvioControlSurface(RoundedCornerShape(NuvioTheme.radii.xl))
++            .nuvioControlSurface(RoundedCornerShape(NuvioTheme.radii.xl), modPicture = true) // Nuvio Mod: no highlight on the picture
+             .then(if (requestInitialFocus) Modifier.focusRequester(focusRequester) else Modifier)
+             .onFocusChanged { isFocused = it.isFocused }
+             .onPreviewKeyEvent { keyEvent ->
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/LoadingOverlay.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/LoadingOverlay.kt
 index 0e4a57c7..af191734 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/player/LoadingOverlay.kt
@@ -4349,6 +4371,54 @@ index 00000000..f79d9bf2
 +        Text(elapsed, style = style, color = Color.White.copy(alpha = ModLook.PLAYER_TIME_ELAPSED), maxLines = 1)
 +        Text("/", style = style, color = Color.White.copy(alpha = ModLook.PLAYER_TIME_SEPARATOR), maxLines = 1)
 +        Text("−$remaining", style = style, color = Color.White.copy(alpha = ModLook.PLAYER_TIME_REMAINING), maxLines = 1)
++    }
++}
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/ModSubtitleFocus.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/ModSubtitleFocus.kt
+new file mode 100644
+index 00000000..70cd2b1c
+--- /dev/null
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/ModSubtitleFocus.kt
+@@ -0,0 +1,42 @@
++package com.nuvio.tv.ui.screens.player
++
++import androidx.compose.foundation.lazy.LazyItemScope
++import androidx.compose.foundation.lazy.LazyListScope
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.withFrameNanos
++import androidx.compose.ui.focus.FocusRequester
++
++/**
++ * Nuvio Mod: where the row with [key] is in a list's [rows] (the same block the list draws), or -1. Counting rows by hand
++ * goes wrong as soon as one is added; this follows whatever the list holds. No row is drawn here.
++ */
++internal fun modRowIndex(key: Any?, rows: LazyListScope.() -> Unit): Int = RowKeys().apply(rows).keys.indexOf(key)
++
++private class RowKeys : LazyListScope {
++    val keys = mutableListOf<Any?>()
++
++    override fun item(key: Any?, contentType: Any?, content: @Composable LazyItemScope.() -> Unit) {
++        keys += key
++    }
++
++    override fun items(
++        count: Int,
++        key: ((index: Int) -> Any)?,
++        contentType: (index: Int) -> Any?,
++        itemContent: @Composable LazyItemScope.(index: Int) -> Unit
++    ) {
++        repeat(count) { keys += key?.invoke(it) }
++    }
++
++    override fun stickyHeader(key: Any?, contentType: Any?, content: @Composable LazyItemScope.(Int) -> Unit) {
++        keys += key
++    }
++}
++
++/** Nuvio Mod: asks for focus each frame until it is taken (the row may be built a few frames later); gives up after [frames]. */
++internal suspend fun FocusRequester.modRequestUntilTaken(frames: Int = 30) {
++    repeat(frames) {
++        if (runCatching { requestFocus() }.getOrDefault(false)) return
++        withFrameNanos { }
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/PauseOverlay.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/PauseOverlay.kt
@@ -4640,7 +4710,7 @@ index 602a02e9..105660ca 100644
          screensaverController.setPlaybackActive(false)
          postPlayRecommendationController.stop()
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/PostPlayOverlay.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/PostPlayOverlay.kt
-index 56591983..97a58247 100644
+index 56591983..f73bf810 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/player/PostPlayOverlay.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/PostPlayOverlay.kt
 @@ -73,6 +73,10 @@ import coil3.request.crossfade
@@ -4654,16 +4724,35 @@ index 56591983..97a58247 100644
  
  @Composable
  fun PostPlayOverlay(
-@@ -144,7 +148,7 @@ fun PostPlayOverlay(
+@@ -108,12 +112,15 @@ fun PostPlayOverlay(
+             mode is PostPlayMode.StillWatching -> onContinueStillWatching
+             else -> ({})
+         }
++        // Nuvio Mod: in v2 the card's background is drawn under the highlight, so the highlight stays off the picture.
++        val modV2 = com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null
++        val modCardColor = com.nuvio.tv.ui.v2.components.ObsidianGlass.plainColor(Color(0xE3191919))
+         Card(
+             onClick = onCardClick,
+             shape = CardDefaults.shape(shape = RoundedCornerShape(14.dp)),
+             colors = CardDefaults.colors(
+-                containerColor = com.nuvio.tv.ui.v2.components.ObsidianGlass.plainColor(Color(0xE3191919)),
+-                focusedContainerColor = com.nuvio.tv.ui.v2.components.ObsidianGlass.plainColor(Color(0xE3191919)),
++                containerColor = if (modV2) Color.Transparent else modCardColor, // Nuvio Mod
++                focusedContainerColor = if (modV2) Color.Transparent else modCardColor, // Nuvio Mod
+             ),
+             border = CardDefaults.border(
+                 border = Border(
+@@ -144,7 +151,8 @@ fun PostPlayOverlay(
                      } else {
                          Modifier
                      }
 -                ),
-+                ).modFocusHighlight(RoundedCornerShape(14.dp), fill = true) /* Nuvio Mod: the highlight */,
++                ).then(if (modV2) Modifier.background(modCardColor, RoundedCornerShape(14.dp)) else Modifier)
++                .modFocusHighlight(RoundedCornerShape(14.dp), fill = true, behind = true) /* Nuvio Mod: the highlight, under the picture */,
          ) {
              transition.AnimatedContent(
                  transitionSpec = {
-@@ -362,7 +366,8 @@ private fun PostPlayPillButton(
+@@ -362,7 +370,8 @@ private fun PostPlayPillButton(
          shape = CardDefaults.shape(shape = CircleShape),
          colors = CardDefaults.colors(
              containerColor = Color.Transparent,
@@ -4673,7 +4762,7 @@ index 56591983..97a58247 100644
          ),
          border = CardDefaults.border(
              border = Border(
-@@ -375,7 +380,7 @@ private fun PostPlayPillButton(
+@@ -375,7 +384,7 @@ private fun PostPlayPillButton(
              ),
          ),
          scale = CardDefaults.scale(focusedScale = 1f),
@@ -4911,7 +5000,7 @@ index 9b93e5cf..82f22a4e 100644
              style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
      }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/SubtitleSelectionOverlay.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/SubtitleSelectionOverlay.kt
-index e793baa2..ea710bb5 100644
+index e793baa2..7f016210 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/player/SubtitleSelectionOverlay.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/SubtitleSelectionOverlay.kt
 @@ -91,6 +91,9 @@ import com.nuvio.tv.domain.model.Subtitle
@@ -4933,18 +5022,79 @@ index e793baa2..ea710bb5 100644
      }
      // The language row that takes focus when the language list comes up.
      var languageFocusKey by remember(visible) { mutableStateOf(shownLanguageKey) }
-@@ -382,6 +385,10 @@ internal fun SubtitleSelectionOverlay(
+@@ -258,28 +261,24 @@ internal fun SubtitleSelectionOverlay(
+     // Row 0 is "None" on the language list and "Languages" on a language's list.
+     val focusOptionId = shownOptions.firstOrNull { it.id == currentSelectedOptionId }?.id
+         ?: shownOptions.firstOrNull()?.id
+-    val listState = remember(visible, shownLanguage?.key) {
+-        val index = if (shownLanguage == null) {
+-            languageItems.indexOfFirst { it.key == languageFocusKey } + 1
+-        } else {
+-            shownOptions.indexOfFirst { it.id == focusOptionId } + 1
+-        }
+-        LazyListState(firstVisibleItemIndex = (index - 1).coerceAtLeast(0))
+-    }
++    // Nuvio Mod: English's subtitles straight in the list, under None (her ask); other languages keep their sub-menu.
++    val modInlineKeys = com.nuvio.tv.ui.v2.components.ModLook.SUBTITLE_INLINE_LANGUAGES
++    val modInline = languageItems.filter { it.key in modInlineKeys }.flatMap { language -> optionsByLanguage[language.key].orEmpty().map { language to it } }
++    val modListReady = !(flatOptions.isEmpty() && sessionIsLoadingAddons)
+     val styleListState = remember(visible) { LazyListState() }
+     val styleRequesters = rememberStyleFocusRequesters()
+ 
+-    LaunchedEffect(shownLanguage?.key, secondPickerOpen) {
++    LaunchedEffect(shownLanguage?.key, secondPickerOpen, modListReady) { // Nuvio Mod: modListReady, the list replacing the loading card takes focus
+         if (!visible || editorOpen) return@LaunchedEffect
+         kotlinx.coroutines.delay(80)
+-        runCatching { listFocusRequester.requestFocus() }
++        listFocusRequester.modRequestUntilTaken() // Nuvio Mod: was one try
+     }
+ 
+     LaunchedEffect(visible, editorOpen) {
+         if (!visible) return@LaunchedEffect
+         kotlinx.coroutines.delay(120)
+         if (!editorOpen) {
+-            runCatching { listFocusRequester.requestFocus() }
++            listFocusRequester.modRequestUntilTaken() // Nuvio Mod: was one try
+         } else {
+             runCatching { styleRequesters[StyleFocusKey.DelaySet]?.requestFocus() }
+         }
+@@ -308,7 +307,8 @@ internal fun SubtitleSelectionOverlay(
+                 } else {
+                     stringResource(R.string.subtitle_style_title)
+                 },
+-                onClick = { editorOpen = !editorOpen }
++                onClick = { editorOpen = !editorOpen },
++                focusRequester = if (!editorOpen && !modListReady) listFocusRequester else null // Nuvio Mod: focus while the list loads
+             )
+ 
+             Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm))
+@@ -350,14 +350,9 @@ internal fun SubtitleSelectionOverlay(
+             } else if (flatOptions.isEmpty() && sessionIsLoadingAddons) {
+                 OverlayLoadingCard(text = stringResource(R.string.subtitle_loading_addon))
+             } else {
+-                LazyColumn(
+-                    state = listState,
+-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+-                    contentPadding = PaddingValues(top = NuvioTheme.spacing.sm, bottom = NuvioTheme.spacing.sm),
+-                    modifier = Modifier
+-                        .heightIn(max = 500.dp)
+-                        .fillMaxWidth()
+-                ) {
++                // Nuvio Mod: the rows first, then the list: it opens on the row that takes focus, found in the very rows it
++                // draws (a row not on screen can't take focus, and the panel was then dead to the remote).
++                val modRows: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
+                     if (secondPickerOpen) {
+                         item(key = "second_back") {
+                             PlayerPanelRow(
+@@ -382,6 +377,7 @@ internal fun SubtitleSelectionOverlay(
                          }
                      } else if (shownLanguage == null) {
                          val focusLanguage = languageItems.firstOrNull { it.key == languageFocusKey }?.key
-+                        // Nuvio Mod: English's subtitles straight in the list, under None (her ask); other languages keep their sub-menu.
-+                        val modInlineKeys = com.nuvio.tv.ui.v2.components.ModLook.SUBTITLE_INLINE_LANGUAGES
-+                        val modInline = languageItems.filter { it.key in modInlineKeys }.flatMap { language -> optionsByLanguage[language.key].orEmpty().map { language to it } }
 +                        val modInlineFocusId = if (focusLanguage == null) modInline.firstOrNull { it.second.id == currentSelectedOptionId }?.second?.id else null
                          if (secondAvailable) {
                              item(key = "second_subtitle") {
                                  PlayerPanelRow(
-@@ -404,7 +411,7 @@ internal fun SubtitleSelectionOverlay(
+@@ -404,7 +400,7 @@ internal fun SubtitleSelectionOverlay(
                                      currentSelectedOptionId = null
                                      onDisableSubtitles()
                                  },
@@ -4953,7 +5103,7 @@ index e793baa2..ea710bb5 100644
                                  modifier = Modifier.panelRadioSemantics(currentSelectedOptionId == null)
                              )
                          }
-@@ -419,7 +426,31 @@ internal fun SubtitleSelectionOverlay(
+@@ -419,7 +415,31 @@ internal fun SubtitleSelectionOverlay(
                                  )
                              }
                          }
@@ -4986,7 +5136,32 @@ index e793baa2..ea710bb5 100644
                              val options = optionsByLanguage[language.key].orEmpty()
                              PlayerPanelRow(
                                  title = language.label,
-@@ -567,7 +598,7 @@ private fun SubtitleStyleRail(
+@@ -482,6 +502,24 @@ internal fun SubtitleSelectionOverlay(
+                         }
+                     }
+                 }
++                val listState = remember(visible, shownLanguage?.key) {
++                    val inlineKey = modInline.firstOrNull { it.second.id == currentSelectedOptionId }?.let { "inline:${it.second.id}" }
++                    val focusKey: Any? = when {
++                        shownLanguage != null -> focusOptionId
++                        languageItems.any { it.key == languageFocusKey } -> "language:$languageFocusKey"
++                        else -> inlineKey ?: "subtitle_off"
++                    }
++                    LazyListState(firstVisibleItemIndex = (modRowIndex(focusKey, modRows) - 1).coerceAtLeast(0))
++                }
++                LazyColumn(
++                    state = listState,
++                    verticalArrangement = Arrangement.spacedBy(6.dp),
++                    contentPadding = PaddingValues(top = NuvioTheme.spacing.sm, bottom = NuvioTheme.spacing.sm),
++                    modifier = Modifier
++                        .heightIn(max = 500.dp)
++                        .fillMaxWidth(),
++                    content = modRows
++                )
+             }
+         }
+     }
+@@ -567,7 +605,7 @@ private fun SubtitleStyleRail(
                                  else -> false
                              }
                          }
@@ -4995,7 +5170,7 @@ index e793baa2..ea710bb5 100644
                      scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
                  ) {
                      Row(
-@@ -868,7 +899,7 @@ private fun SubtitleStyleRail(
+@@ -868,7 +906,7 @@ private fun SubtitleStyleRail(
                                  else -> false
                              }
                          }
@@ -5004,7 +5179,7 @@ index e793baa2..ea710bb5 100644
                      scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
                  ) {
                      Text(
-@@ -1009,7 +1040,7 @@ private fun StepperButton(
+@@ -1009,7 +1047,7 @@ private fun StepperButton(
  
      IconButton(
          onClick = onClick,
@@ -5013,7 +5188,7 @@ index e793baa2..ea710bb5 100644
              .size(32.dp)
              .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
              .onPreviewKeyEvent { event ->
-@@ -1042,12 +1073,12 @@ private fun StepperButton(
+@@ -1042,12 +1080,12 @@ private fun StepperButton(
                  if (it.isFocused && focusKey != null) {
                      onFocused?.invoke(focusKey)
                  }
@@ -5029,7 +5204,7 @@ index e793baa2..ea710bb5 100644
          ),
          shape = IconButtonDefaults.shape(shape = RoundedCornerShape(NuvioTheme.radii.md)),
          scale = IconButtonDefaults.scale(focusedScale = 1f, pressedScale = 1f)
-@@ -1074,7 +1105,7 @@ private fun ToggleChip(
+@@ -1074,7 +1112,7 @@ private fun ToggleChip(
      }
      Card(
          onClick = onClick,
@@ -5038,7 +5213,7 @@ index e793baa2..ea710bb5 100644
              Modifier
                  .focusRequester(focusRequester)
                  .onPreviewKeyEvent { event ->
-@@ -1123,7 +1154,7 @@ private fun ToggleChip(
+@@ -1123,7 +1161,7 @@ private fun ToggleChip(
                      if (it.isFocused && focusKey != null) onFocused?.invoke(focusKey)
                  }
                  .then(switchSemantics)
@@ -5047,7 +5222,7 @@ index e793baa2..ea710bb5 100644
          colors = overlayCardColors(selected = isEnabled),
          shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
          scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
-@@ -1187,7 +1218,7 @@ private fun ColorChip(
+@@ -1187,7 +1225,7 @@ private fun ColorChip(
              containerColor = color,
              focusedContainerColor = color
          ),
@@ -5056,7 +5231,7 @@ index e793baa2..ea710bb5 100644
              .size(NuvioTheme.spacing.xl)
              .clearAndSetSemantics {
                  contentDescription = swatchLabel
-@@ -1225,7 +1256,7 @@ private fun ColorChip(
+@@ -1225,7 +1263,7 @@ private fun ColorChip(
                  if (it.isFocused && focusKey != null) {
                      onFocused?.invoke(focusKey)
                  }
@@ -6641,6 +6816,33 @@ index 5685f806..dfe53c8e 100644
 +        assertEquals((470.dp * 0.6f).value, modernRowsViewportHeight(470.dp, 0.9f, 400.dp).value, 0.01f)
      }
  }
+diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/player/ModSubtitleFocusTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/player/ModSubtitleFocusTest.kt
+new file mode 100644
+index 00000000..060e1d7c
+--- /dev/null
++++ b/app/src/test/java/com/nuvio/tv/ui/screens/player/ModSubtitleFocusTest.kt
+@@ -0,0 +1,21 @@
++package com.nuvio.tv.ui.screens.player
++
++import androidx.compose.foundation.lazy.LazyListScope
++import androidx.compose.foundation.lazy.items
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++/** Nuvio Mod: the subtitle panel finds its focus row in the rows it draws, whatever rows are above it. */
++class ModSubtitleFocusTest {
++    private fun rows(extra: Int = 0): LazyListScope.() -> Unit = {
++        repeat(extra) { item(key = "extra$it") {} }
++        item(key = "subtitle_off") {}
++        items(items = List(12) { "en$it" }, key = { "inline:$it" }) {}
++        items(items = listOf("fr", "es"), key = { "language:$it" }) {}
++    }
++
++    @Test fun findsASubtitleFarDown() = assertEquals(10, modRowIndex("inline:en9", rows()))
++    @Test fun followsRowsAddedAbove() = assertEquals(13, modRowIndex("inline:en9", rows(extra = 3)))
++    @Test fun findsALanguageAfterThem() = assertEquals(14, modRowIndex("language:es", rows()))
++    @Test fun unknownRowIsMinusOne() = assertEquals(-1, modRowIndex("inline:gone", rows()))
++}
 diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/search/ModAnimeSearchFilterTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/search/ModAnimeSearchFilterTest.kt
 new file mode 100644
 index 00000000..541a2aff
