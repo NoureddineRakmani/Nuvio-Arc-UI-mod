@@ -75,10 +75,10 @@ index 86333e89..528e2d85 100644
  @ReadOnlyComposable
 diff --git a/app/src/main/java/com/nuvio/tv/ui/v2/components/ModLook.kt b/app/src/main/java/com/nuvio/tv/ui/v2/components/ModLook.kt
 new file mode 100644
-index 00000000..43296bf7
+index 00000000..81e790bc
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/tv/ui/v2/components/ModLook.kt
-@@ -0,0 +1,371 @@
+@@ -0,0 +1,374 @@
 +package com.nuvio.tv.ui.v2.components
 +
 +import androidx.compose.foundation.BorderStroke
@@ -325,15 +325,18 @@ index 00000000..43296bf7
 +/**
 + * Highlight for an existing card or button that draws its own background: it tracks focus by itself
 + * and draws the highlight over the item. Does nothing outside the Nuvio v2 interface.
++ * [behind]: for a card with a picture in it: the highlight lies under the content, so the picture keeps its colours (the
++ * card's own focused background must then be see-through).
 + */
 +@Composable
-+fun Modifier.modFocusHighlight(shape: Shape = ModLook.Corner, fill: Boolean = true, enabled: Boolean = true): Modifier {
++fun Modifier.modFocusHighlight(shape: Shape = ModLook.Corner, fill: Boolean = true, enabled: Boolean = true, behind: Boolean = false): Modifier {
 +    if (LocalV2Appearance.current == null) return this
 +    var focused by remember { mutableStateOf(false) }
 +    val amount = if (enabled) 1f else ModLook.DISABLED_HIGHLIGHT // a focused button that can't act now (Arc: a faint ring)
 +    return onFocusChanged { focused = it.isFocused }.drawWithContent {
-+        drawContent()
++        if (!behind) drawContent()
 +        if (focused) drawModSoftHighlight(shape.createOutline(size, layoutDirection, this), amount, fill)
++        if (behind) drawContent()
 +    }
 +}
 +
@@ -527,6 +530,28 @@ index 2d1d0d04..d71a3389 100644
              .background(if (portraitPlaceholder) Color(0xFF0C1A29) else color, CircleShape)
              .border(if (selected) 2.dp else 1.dp,
                  if (selected) NuvioTheme.colors.Secondary else Color.White.copy(alpha = 0.18f), CircleShape)
+diff --git a/app/src/main/java/com/nuvio/tv/ui/v2/components/NuvioControlSurface.kt b/app/src/main/java/com/nuvio/tv/ui/v2/components/NuvioControlSurface.kt
+index 308ed1ac..36ebbaca 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/v2/components/NuvioControlSurface.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/v2/components/NuvioControlSurface.kt
+@@ -10,11 +10,15 @@ import androidx.compose.ui.focus.onFocusChanged
+ import androidx.compose.ui.graphics.Shape
+ import com.nuvio.tv.ui.v2.appearance.LocalV2Appearance
+ 
+-/** Adds shared V2 decoration to an existing control without replacing its key/click handling. */
++/**
++ * Adds shared V2 decoration to an existing control without replacing its key/click handling.
++ * Nuvio Mod: [modPicture] = the control shows a picture: the highlight lies on its glass, under the picture.
++ */
+ @Composable
+-fun Modifier.nuvioControlSurface(shape: Shape): Modifier {
++fun Modifier.nuvioControlSurface(shape: Shape, modPicture: Boolean = false): Modifier {
+     if (LocalV2Appearance.current == null) return this
+     var focused by remember { mutableStateOf(false) }
++    if (modPicture) return nuvioGlass(GlassRole.CONTROL, focused, shape).modFocusHighlight(shape, behind = true).onFocusChanged { focused = it.isFocused } // Nuvio Mod
+     return onFocusChanged { focused = it.isFocused }
+         .nuvioV2Focus(focused, shape, stationary = true)
+         .nuvioGlass(GlassRole.CONTROL, focused, shape)
 diff --git a/app/src/main/java/com/nuvio/tv/ui/v2/components/NuvioFilterPill.kt b/app/src/main/java/com/nuvio/tv/ui/v2/components/NuvioFilterPill.kt
 index b935344f..996c8e75 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/v2/components/NuvioFilterPill.kt

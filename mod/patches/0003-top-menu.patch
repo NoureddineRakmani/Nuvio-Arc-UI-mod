@@ -78,7 +78,7 @@ index 99fa1ec5..eed1fddb 100644
              containerColor = backgroundColor,
              focusedContainerColor = backgroundColor,
 diff --git a/app/src/main/java/com/nuvio/tv/ui/v2/navigation/V2TopNavigation.kt b/app/src/main/java/com/nuvio/tv/ui/v2/navigation/V2TopNavigation.kt
-index b7712372..01e7234b 100644
+index b7712372..cdb3f13a 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/v2/navigation/V2TopNavigation.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/v2/navigation/V2TopNavigation.kt
 @@ -1,6 +1,12 @@
@@ -150,7 +150,7 @@ index b7712372..01e7234b 100644
  
  /** Alternative chrome around the same navigation controller and destination graph. */
  @Composable
-@@ -71,18 +103,77 @@ fun V2TopNavigation(
+@@ -71,18 +103,78 @@ fun V2TopNavigation(
      onExit: () -> Unit
  ) {
      val visible = currentRoute in rootRoutes
@@ -165,7 +165,8 @@ index b7712372..01e7234b 100644
 +    // Nuvio Mod: on the details page the menu can't take focus by itself (page opening, coming back from the
 +    // player); only Up from the top of the page enters it. "Entered with Up" = Up was pressed just before.
 +    val modUpJustPressed = { android.os.SystemClock.uptimeMillis() - modLastUpMs < MOD_MENU_UP_WINDOW_MS }
-+    val modMenuCanFocus = { !modOnDetail || modBarEnterable || modUpJustPressed() }
++    // Where the menu is not shown (player, streams…) none of its buttons can take focus, so a lost focus goes to the page.
++    val modMenuCanFocus = { barShown && (!modOnDetail || modBarEnterable || modUpJustPressed()) }
      val contentFocus = remember { FocusRequester() }
 +    // Nuvio Mod: just back from a page (Back while it was still opening): the focused button left with the page and
 +    // focus fell on the first thing there, the bar (traced). Focus landing here by itself then goes back to Home's
@@ -228,7 +229,7 @@ index b7712372..01e7234b 100644
      LaunchedEffect(returnToContent, currentRoute) {
          if (returnToContent) {
              repeat(2) { withFrameNanos { } }
-@@ -91,46 +182,95 @@ fun V2TopNavigation(
+@@ -91,46 +183,96 @@ fun V2TopNavigation(
          }
      }
      Box(Modifier.fillMaxSize()) {
@@ -307,7 +308,8 @@ index b7712372..01e7234b 100644
 +                            true
 +                        } else false
 +                    }
-+                    .focusProperties { onEnter = { if (!barShown) cancelFocusChange() } } // Nuvio Mod: hidden bar takes no focus
++                    // Nuvio Mod: never refuse focus here (onEnter + cancel): focus lost in the player is offered to the first
++                    // thing on screen, this bar; its refusal ended the search and left the player without any focus.
 +                    .focusGroup(),
                      verticalAlignment = Alignment.CenterVertically) {
 -                    com.nuvio.tv.ui.v2.components.V2Wordmark(modifier = Modifier.width(116.dp).height(30.dp))
@@ -345,7 +347,7 @@ index b7712372..01e7234b 100644
                                      contentColor = if (isSelected) Color.White else NuvioTheme.colors.TextSecondary,
                                      focusedContentColor = Color.White)) {
                                  when {
-@@ -143,21 +283,24 @@ fun V2TopNavigation(
+@@ -143,21 +285,24 @@ fun V2TopNavigation(
                          }
                      }
                      if (profile != null) {
