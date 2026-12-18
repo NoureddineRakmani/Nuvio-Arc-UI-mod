@@ -259,6 +259,10 @@ your edits are still in ~/nuvio-mod-dev/v3/mod. Tell Claude."
     step "Saving"
     rsync -a --delete --exclude __pycache__ --exclude heads --exclude .opened "$ED/" "$SAVED/"
     git -C "$MINE" add -A mod/v3
+    # Every file of my changes must reach GitHub: a .gitignore rule once hid one (a folder of Arc's named "build").
+    local lost; lost=$(git -C "$MINE" ls-files -o -i --exclude-standard -- mod/v3 | grep -v __pycache__ || true)
+    [ -z "$lost" ] || fail "Git would leave out these files of my changes (a .gitignore rule): $lost
+Nothing was sent. Tell Claude."
     if git -C "$MINE" diff --cached --quiet; then echo "No change to save."; else
       git -C "$MINE" diff --cached --stat | tail -1
       git -C "$MINE" commit -q -m "$msg"
