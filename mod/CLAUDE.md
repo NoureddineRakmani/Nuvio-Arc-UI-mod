@@ -120,23 +120,10 @@ would make the edit clash with Arc's next edit of them.
 regression: cold start, Home scroll, details glide, player controls — `v3/apks/bench.sh`). `main` not published yet:
 the release build switches to v3 when `dev` goes to `main` (her OK). Newest notes: `notes/addendum.md`.
 
-## Older notes (2026-11-15; may be outdated: they speak of the patch system, replaced by mod/v3)
-Future-proofing pass done (see the top of `notes/addendum.md`): name and icons out of the patches, real merges on
-Arc updates, patches moved onto Arc 1.2.0-arc.1, code cleanup. **She has not tried that build yet**: things to
-look at on the TV are the app name/icons/banner, Home → details (no black), Coming up cards, Search (voice
-button + field focus), top menu on Home and on the details page. `main` not published.
-
-**Open bug — Home "Coming up" (Calendar) row:** a card showing S11 E62 (La Villa des cœurs brisés, airs daily)
-opens the show page on **S1 E1**; she says "it does flash something briefly and then S1E1". Official NuvioTV has no
-such row. Fixes so far (see addendum): 8a9e0df (aired card → look up episode id → streams), 1f2619d (every card →
-`onContinueWatchingClick` → NavHost intercept → streams if out, else details with `returnFocusSeason/Episode`
-through `ui/navigation/ModHomeNavigation.kt`; trace marks `mod_comingup_*`). Still S1 E1 on her build. Two candidate paths, neither
-confirmed: (a) streams screen opens then something returns to details; (b) details opens on S11 then Arc's
-next-to-watch/return-focus logic (`MetaDetailsViewModel.updateNextToWatch`, `resolveReturnFocusStep` in
-`MetaDetailsScreen.kt`) moves back to S1 because she has no watch history for the show.
-**Next step:** confirm her installed build contains 1f2619d, capture the log above while she presses the card,
-and find the path from `mod_comingup_*` marks + the ViewModel logs before changing code.
-
-Other open items: startup speed vs Arc (5b566f1 — blur only while the top bar shows, folder covers 10 s after
-start; not measured; if still slower, measure `adb shell am start -W -S` on both apps). La Villa episode pictures
-(app-side season-poster option offered; she hasn't chosen the fit). Unverified by her: see addendum's last line.
+## Settled — do not propose again (checked 2026-12-18)
+- "Coming up" card opening S1 E1: **dropped by her** (2026-12-11).
+- Automatic updates: done (`UpdatePreferences` default on, in `mod/v3/edits`).
+- La Villa episode pictures: sorted by a setting (TMDB Episodes off).
+- Unused features running at startup: switched off 2026-11-28 (party, media-server sync, server state); profile skip at start done 2026-11-22.
+- Glide/scroll: traced 2026-12-10; ideas tried failed. Only open lead: repeated picture decodes (131/388 in 2 min, cause unknown).
+Before proposing anything, check the newest notes (`notes/addendum.md`) and Claude's memory, not only this file.
