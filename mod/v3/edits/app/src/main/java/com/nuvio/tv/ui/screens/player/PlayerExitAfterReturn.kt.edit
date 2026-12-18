@@ -1,0 +1,13 @@
+<<<< Arc
+                TeardownStep.STOP -> { player.stop() }
+==== ours
+                TeardownStep.STOP -> if (true) exitState.stopWhenOffScreen { // Nuvio Mod: when the screen is gone (PlayerExitState)
+                    runCatching { player.stop() }
+                    trim?.trimInBackground()
+                } else { player.stop() }
+>>>>
+<<<< Arc
+    trim?.trimInBackground()
+==== ours
+    if (false) trim?.trimInBackground() // Nuvio Mod: with the stop (above)
+>>>>

@@ -1,0 +1,74 @@
+<<<< Arc
+    badgeHeight: androidx.compose.ui.unit.Dp = 22.dp
+) {
+    if (signal == null || signal.phase == SourcePrefetchPhase.EMPTY) return
+==== ours
+    badgeHeight: androidx.compose.ui.unit.Dp = 22.dp,
+    modMatch: Color? = null, // Nuvio Mod: outlined badges drawn in this colour…
+    modMatchAlpha: Float = 1f // Nuvio Mod: …at this strength (the genre line's)
+) {
+
+    // (each was swapped in one frame).
+    if (modMatch != null && signal != null) {
+        val latest = androidx.compose.runtime.rememberUpdatedState(signal)
+        val lastBadges = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<SourcePrefetchSignal?>(null) }
+        if (signal.phase == SourcePrefetchPhase.RANKED || signal.phase == SourcePrefetchPhase.READY) lastBadges.value = signal
+        val step = when (signal.phase) { SourcePrefetchPhase.SEARCHING -> 0; SourcePrefetchPhase.EMPTY -> 2; else -> 1 }
+        androidx.compose.animation.Crossfade(targetState = step, animationSpec = androidx.compose.animation.core.tween(380), label = "modSourceLine") { s ->
+            val now = latest.value
+            when (s) {
+                0 -> SourceBadgeRowContent(now.copy(phase = SourcePrefetchPhase.SEARCHING), modifier, badgeHeight, modMatch, modMatchAlpha)
+                1 -> lastBadges.value?.let { SourceBadgeRowContent(it, modifier, badgeHeight, modMatch, modMatchAlpha) } // still drawn while it fades out
+                else -> Unit
+            }
+        }
+        return
+    }
+    if (signal == null || signal.phase == SourcePrefetchPhase.EMPTY) return
+    SourceBadgeRowContent(signal, modifier, badgeHeight, modMatch, modMatchAlpha)
+}
+
+@Composable
+private fun SourceBadgeRowContent( // Nuvio Mod: Arc's row, split out for the cross-fade
+    signal: SourcePrefetchSignal,
+    modifier: Modifier,
+    badgeHeight: androidx.compose.ui.unit.Dp,
+    modMatch: Color?,
+    modMatchAlpha: Float
+) {
+>>>>
+<<<< Arc
+        horizontalArrangement = Arrangement.spacedBy(9.dp)
+==== ours
+        horizontalArrangement = Arrangement.spacedBy(6.dp) // Nuvio Mod: closer (was 9)
+>>>>
+<<<< Arc
+        when (signal.phase) {
+==== ours
+        when (signal.phase) {
+            SourcePrefetchPhase.EMPTY -> Unit // Nuvio Mod: (the split-out row can't know the caller skipped it)
+>>>>
+<<<< Arc
+                SourceBadges(signal.facts, signal.badges, badgeHeight, signal.fileSizeBytes, signal.decimalFileSize)
+==== ours
+                SourceBadges(signal.facts, signal.badges, badgeHeight, signal.fileSizeBytes, signal.decimalFileSize, modMatch, modMatchAlpha) // Nuvio Mod
+>>>>
+<<<< Arc
+    decimalFileSize: Boolean
+==== ours
+    decimalFileSize: Boolean,
+    modMatch: Color? = null, // Nuvio Mod
+    modMatchAlpha: Float = 1f // Nuvio Mod
+>>>>
+<<<< Arc
+                    StreamImportedBadgeChip(badge = badge)
+==== ours
+                    if (modMatch != null && !badge.name.replace(" ", "").contains("pgprime", ignoreCase = true)) { // Nuvio Mod: (her PG Prime badge keeps its own picture) Apple style: the badge's name as plain text in a thin outline, genre line's grey
+                        Box(if (modMatchAlpha < 1f) Modifier.graphicsLayer { alpha = modMatchAlpha } else Modifier) { ModTextBadge(badge.name, modMatch) }
+                    } else StreamImportedBadgeChip(badge = badge)
+>>>>
+<<<< Arc
+        val spacingPx = 9.dp.roundToPx()
+==== ours
+        val spacingPx = 6.dp.roundToPx() // Nuvio Mod: closer (was 9)
+>>>>

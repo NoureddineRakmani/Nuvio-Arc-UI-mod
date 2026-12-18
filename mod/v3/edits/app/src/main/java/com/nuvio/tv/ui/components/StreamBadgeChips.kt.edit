@@ -1,0 +1,20 @@
+<<<< Arc
+    }
+    val chipModifier = Modifier
+==== ours
+    }
+    // Nuvio Mod: when a badge set asks for a background, draw the app's own glass (same recipe as its buttons and menus).
+    val modGlass = backgroundColor != null && backgroundColor.alpha > 0f && LocalV2Appearance.current != null
+    val chipModifier = Modifier
+>>>>
+<<<< Arc
+        .then(if (backgroundColor != null) Modifier.background(backgroundColor, BadgeChipShape) else Modifier)
+==== ours
+        .then(if (modGlass) Modifier.nuvioGlass(GlassRole.CONTROL, shape = BadgeChipShape)
+            else if (backgroundColor != null) Modifier.background(backgroundColor, BadgeChipShape) else Modifier)
+>>>>
+<<<< Arc
+                .widthIn(min = 34.dp, max = 92.dp),
+==== ours
+                .widthIn(max = 92.dp), // Nuvio Mod: no 34 dp minimum, so narrow logos (4K, 7.1) get the same side space as the others
+>>>>

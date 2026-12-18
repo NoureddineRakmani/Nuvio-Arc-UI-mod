@@ -1,0 +1,10 @@
+# optional: if Arc changes these lines, the build goes on with Arc's own and says so
+<<<< Arc
+        generation++
+==== ours
+        generation++
+        // Nuvio Mod: ranking the same title again (reopened page, cached sources) keeps its shown result
+        // instead of flashing back to "searching" for a moment.
+        val shown = state.value
+        if (shown?.uiKey == key && (shown.phase == SourcePrefetchPhase.RANKED || shown.phase == SourcePrefetchPhase.READY)) return generation
+>>>>

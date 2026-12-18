@@ -1,0 +1,5 @@
+<<<< Arc
+        .map(DeviceUiPreferenceCodec::decode)
+==== ours
+        .map { DeviceUiPreferenceCodec.decode(it).modFixed() } // Nuvio Mod: PG Prime's interface only, quality fixed on Enhanced (storage keeps Arc's codec)
+>>>>

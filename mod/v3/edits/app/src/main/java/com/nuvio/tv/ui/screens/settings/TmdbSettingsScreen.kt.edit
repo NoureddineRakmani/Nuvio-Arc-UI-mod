@@ -1,0 +1,13 @@
+<<<< Arc
+                    )
+                }
+
+                item(key = "tmdb_artwork") {
+==== ours
+                    )
+                }
+
+                modMetaSourceItems(uiState.enabled) // Nuvio Mod: where series'/films' information comes first from
+
+                item(key = "tmdb_artwork") {
+>>>>

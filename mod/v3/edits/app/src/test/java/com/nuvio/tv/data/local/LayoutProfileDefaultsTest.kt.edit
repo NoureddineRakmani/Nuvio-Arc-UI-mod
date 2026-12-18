@@ -1,0 +1,6 @@
+# optional: if Arc changes these lines, the build goes on with Arc's own and says so
+<<<< Arc
+        assertFalse(layout.modernHeroFullScreenBackdropEnabled.first())
+==== ours
+        assertTrue(layout.modernHeroFullScreenBackdropEnabled.first()) // Nuvio Mod: always the full-screen picture (setting removed)
+>>>>

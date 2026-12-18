@@ -1,0 +1,204 @@
+<<<< Arc
+    viewModel: MetaDetailsViewModel = hiltViewModel(),
+==== ours
+    viewModel: MetaDetailsViewModel = hiltViewModel(),
+    modSeedImage: coil3.Image? = null,
+>>>>
+<<<< Arc
+    var scrolledPastHero by remember(viewModel) { mutableStateOf(false) }
+==== ours
+    // Nuvio Mod: saved like the scroll, so Back from sources comes back dimmed (no full-picture frame); a page opened on an
+    // episode by Back from the player starts on the episodes row, so dimmed too.
+    var scrolledPastHero by rememberSaveable(viewModel) {
+        mutableStateOf(returnFocusSeason != null && returnFocusEpisode != null && !com.nuvio.tv.ui.screens.home.ModHeroFlight.glideRunning)
+    }
+    // Nuvio Mod: a page that stayed under the player comes back with its saved value (the top): dimmed too, as it opens
+    // on the episodes row.
+    remember(returnFocusSeason, returnFocusEpisode) {
+        if (returnFocusSeason != null && returnFocusEpisode != null && !com.nuvio.tv.ui.screens.home.ModHeroFlight.glideRunning) scrolledPastHero = true
+        0
+    }
+>>>>
+<<<< Arc
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+==== ours
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val modPageOwner = LocalLifecycleOwner.current // Nuvio Mod: this page's back stack entry
+    androidx.compose.runtime.SideEffect { com.nuvio.tv.ui.navigation.ModBackOnPress.page(modPageOwner, !childOverlayVisible && selectedComment == null && !uiState.isSharedTrailerOverlayVisible && !uiState.isTrailerPlaying) } // Nuvio Mod: Back on press
+>>>>
+<<<< Arc
+            .background(NuvioTheme.colors.Background)
+==== ours
+            .then(with(com.nuvio.tv.ui.screens.home.ModHeroFlight) { Modifier.modFlightPageBackground(NuvioTheme.colors.Background) }) // Nuvio Mod: see-through while Home's block glides in (was .background)
+>>>>
+<<<< Arc
+    ) {
+        PersistentDetailBackdrop(
+==== ours
+    ) {
+        // Nuvio Mod: a player release held after Back waits while this page still waits for its content (ModExitRelease).
+        val modPageLoading = uiState.isLoading
+        val modPageToken = remember { Any() }
+        SideEffect { com.nuvio.tv.core.player.ModExitRelease.pageWaiting(modPageToken, modPageLoading) }
+        DisposableEffect(Unit) { onDispose { com.nuvio.tv.core.player.ModExitRelease.pageWaiting(modPageToken, false) } }
+        // Nuvio Mod: Home's picture of this title, from the first frame until the page's own backdrop is in.
+        if (modSeedImage != null && settledBackdropUrl == null) {
+            val seedContext = LocalContext.current
+            val seedPainter = remember(modSeedImage) { modSeedImage.asPainter(seedContext) }
+            androidx.compose.foundation.Image(
+                painter = seedPainter, contentDescription = null,
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = com.nuvio.tv.ui.screens.home.ModHeroFlight.pageAlpha() },
+                contentScale = ContentScale.Crop, alignment = Alignment.TopEnd
+            )
+        }
+        PersistentDetailBackdrop(
+>>>>
+<<<< Arc
+            contentAlpha = { if (suppressInitialPlayOnLoadContent) 0f else playOnLoadReturnContentAlpha },
+==== ours
+            contentAlpha = { (if (suppressInitialPlayOnLoadContent) 0f else playOnLoadReturnContentAlpha) * com.nuvio.tv.ui.screens.home.ModHeroFlight.pageAlpha() }, // Nuvio Mod
+>>>>
+<<<< Arc
+                    LoadingIndicator(modifier = Modifier.fillMaxSize())
+                } else {
+==== ours
+                    LoadingIndicator(modifier = Modifier.fillMaxSize())
+                } else if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) {
+                    // Nuvio Mod: no placeholder page. The picture (if any) stays as it is; only the page content arrives.
+                } else {
+>>>>
+<<<< Arc
+    val secondaryReady = detailSecondaryContentShown(secondaryContentReady, returnEpisodeFocusPending, secondaryShownForReturn)
+==== ours
+    // Nuvio Mod: once shown, the rows stay for this title (saved, so also after Back from the player).
+    var modSecondaryShown by rememberSaveable(meta.id) { mutableStateOf(false) }
+    val secondaryReady = modSecondaryShown || detailSecondaryContentShown(secondaryContentReady, returnEpisodeFocusPending, secondaryShownForReturn)
+    if (secondaryReady && !modSecondaryShown) {
+        androidx.compose.runtime.SideEffect { modSecondaryShown = true }
+    }
+>>>>
+<<<< Arc
+    val listState = rememberLazyListState(cacheWindow = detailCacheWindow)
+==== ours
+    // Nuvio Mod: a page opened to return to an episode (Back from the player; not an opening glide from Home, which aims at
+    // the top) starts on the episodes row Arc's return scrolls to, instead of showing its top first and then jumping down.
+    val modStartOnEpisodes = returnEpisodeFocusPending && isSeries && !com.nuvio.tv.ui.screens.home.ModHeroFlight.glideRunning
+    val listState = rememberLazyListState(cacheWindow = detailCacheWindow,
+        initialFirstVisibleItemIndex = if (modStartOnEpisodes) MOD_EPISODES_SECTION_INDEX else 0)
+    // Nuvio Mod: a page that stayed under the player gets back the scroll it had (the top, where Play was pressed) and
+    // ignores the start above: moved to the episodes row before it draws (it showed its top ~0.5 s, then jumped, 2026-12-11).
+    remember(detailReturnEpisodeFocusRequest) {
+        if (modStartOnEpisodes && listState.firstVisibleItemIndex == 0) listState.requestScrollToItem(MOD_EPISODES_SECTION_INDEX)
+        0
+    }
+>>>>
+<<<< Arc
+        ) {
+            repeat(3) {
+                if (initialHeroFocusRequested) return@repeat
+                heroPlayButtonFocusRequester.requestFocusAfterFrames()
+==== ours
+        ) {
+            // Nuvio Mod: only while this page is open (a closed page's lifecycle drops below STARTED at once,
+            // navigation-compose popEntryAndUpdateBackStack): a Back during these tries left focus on the closing page.
+            val modOpen = { lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
+            repeat(3) {
+                if (initialHeroFocusRequested || !modOpen()) return@repeat
+                heroPlayButtonFocusRequester.requestFocusAfterFrames(stillOpen = modOpen)
+>>>>
+<<<< Arc
+}
+
+@Composable
+private fun PersistentDetailBackdrop(
+==== ours
+}
+
+/**
+ * Nuvio Mod: the page list's first section after the hero ("hero" item, then "season_tabs", or the episodes row when
+ * there are no tabs), where a page returning to an episode starts. Should Arc ever put another section first, Arc's own
+ * return focus still scrolls to the episode: the page would only show that section for a moment first.
+ */
+private const val MOD_EPISODES_SECTION_INDEX = 1
+
+@Composable
+private fun PersistentDetailBackdrop(
+>>>>
+<<<< Arc
+    val request = remember(context, url) {
+        ImageRequest.Builder(context).data(url).crossfade(false)
+            .apply { url?.let(com.nuvio.tv.ui.screens.home.HeroImageRequests::backdropKey)?.let { placeholderMemoryCacheKey(it) } }
+            .size(context.resources.displayMetrics.widthPixels.coerceAtLeast(1),
+                context.resources.displayMetrics.heightPixels.coerceAtLeast(1)).build()
+    }
+==== ours
+    val request = remember(context, url) { com.nuvio.tv.ui.screens.home.ModPagePicture.request(context, url) } // Nuvio Mod: Home's picture itself (one decode, no swap)
+>>>>
+<<<< Arc
+    }
+    AsyncImage(model = request, contentDescription = null,
+==== ours
+    }
+    // Nuvio Mod: the picture already in memory, drawn on the first frame under the normal load (no black first frame)
+    val now = remember(context, url) { com.nuvio.tv.ui.screens.home.ModPagePicture.cached(context, url) }
+    if (now != null) androidx.compose.foundation.Image(painter = remember(now) { now.asPainter(context) }, contentDescription = null,
+        contentScale = ContentScale.Crop, alignment = Alignment.TopEnd,
+        modifier = Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha.value * contentAlpha() })
+    AsyncImage(model = request, contentDescription = null,
+>>>>
+<<<< Arc
+    )
+    Box(modifier = Modifier.fillMaxSize()) {
+==== ours
+    )
+    // Nuvio Mod: no shade over the details picture in Nuvio v2.
+    val modNoShade = com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(with(com.nuvio.tv.ui.v2.components.ModTrailerGlass) { Modifier.fillMaxSize().modTrailerGlassSource(isAnyTrailerPlaying && !isBackgroundTrailerPaused) }) { // Nuvio Mod: glass stays frosted over the trailer
+>>>>
+<<<< Arc
+        )
+        Box(
+==== ours
+        )
+        } // Nuvio Mod
+        Box(
+>>>>
+<<<< Arc
+                    onDrawBehind {
+==== ours
+                    onDrawBehind {
+                        if (modNoShade) return@onDrawBehind // Nuvio Mod
+>>>>
+<<<< Arc
+                this.selected = selected
+            },
+==== ours
+                this.selected = selected
+            }
+            // Nuvio Mod: same tab look as the season tabs: soft highlight on focus, faint pane when selected.
+            .then(if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) Modifier.modPillHighlight(isFocused, RoundedCornerShape(12.dp)) else Modifier),
+>>>>
+<<<< Arc
+            containerColor = Color.Transparent,
+            focusedContainerColor = Color.Transparent
+        ),
+        border = CardDefaults.border(
+==== ours
+            containerColor = if ((com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) && selected) com.nuvio.tv.ui.v2.components.ModLook.Selected else Color.Transparent,
+            focusedContainerColor = if ((com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) && selected) com.nuvio.tv.ui.v2.components.ModLook.Selected else Color.Transparent
+        ),
+        shape = CardDefaults.shape(RoundedCornerShape(12.dp)),
+        border = CardDefaults.border(
+>>>>
+<<<< Arc
+        scale = CardDefaults.scale(focusedScale = 1.03f)
+==== ours
+        scale = CardDefaults.scale(focusedScale = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) 1f else 1.03f)
+>>>>
+<<<< Arc
+            modifier = Modifier.padding(horizontal = NuvioTheme.spacing.xxs, vertical = NuvioTheme.spacing.xxs)
+==== ours
+            modifier = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                else Modifier.padding(horizontal = NuvioTheme.spacing.xxs, vertical = NuvioTheme.spacing.xxs)
+>>>>

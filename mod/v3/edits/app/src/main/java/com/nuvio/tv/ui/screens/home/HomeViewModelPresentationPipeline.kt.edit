@@ -1,0 +1,261 @@
+<<<< Arc
+private fun HomeViewModel.externalEnrichmentOutstanding(itemId: String): Boolean =
+    externalMetaPrefetchEnabled && itemId !in prefetchedExternalMetaIds
+==== ours
+private fun HomeViewModel.externalEnrichmentOutstanding(itemId: String, item: MetaPreview? = null): Boolean =
+    (if (item != null) wantsAddonMeta(item) else externalMetaPrefetchEnabled) && itemId !in prefetchedExternalMetaIds
+
+// ---- Nuvio Mod: where a title's words come from (core/metadata) ---------------------------------------------------
+
+/** The addon a title takes its words from because of its original language (PG Dex FR for French titles), if any. */
+private fun HomeViewModel.modRouted(item: MetaPreview): String? = com.nuvio.tv.core.metadata.ModMetaRouting.addonFor(currentTmdbSettings, item.id, item.imdbId)
+
+/** The addon's full info is asked for at focus when its words come first for this title, else per Arc's
+ *  "prefer external addon" setting. */
+private fun HomeViewModel.wantsAddonMeta(item: MetaPreview): Boolean =
+    externalMetaPrefetchEnabled || currentTmdbSettings.modSources.needsAddonInfoEarly(com.nuvio.tv.core.metadata.MetaKind.of(item.apiType), modRouted(item) != null)
+
+/** Some language has its own addon and this title's language isn't known yet: TMDB's answer tells it first. */
+private fun HomeViewModel.modLanguagePending(item: MetaPreview): Boolean =
+    com.nuvio.tv.core.metadata.ModMetaRouting.routingOn(currentTmdbSettings) && com.nuvio.tv.core.metadata.ModMetaRouting.languageOf(item.id, item.imdbId) == null
+
+/** Titles whose stored words are on screen this session: a fresh answer only updates the stored copy. */
+private val modStoredShown: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+/** After a change of sources: titles take their (new) words again. */
+internal fun modForgetStoredShown() = modStoredShown.clear()
+
+/** Shows a title's stored words at once (no network), before any fetch: the same words every time it appears. */
+private suspend fun HomeViewModel.modApplyStoredText(item: MetaPreview) {
+    if (item.id in modStoredShown || item.id in prefetchedExternalMetaIds) return
+    val t = (if (modRouted(item) != null) com.nuvio.tv.core.metadata.ModTitleWords.peekOwn(item.id, item.imdbId)
+        else com.nuvio.tv.core.metadata.ModTitleWords.peek(item.id, item.imdbId)) ?: return
+    modStoredShown += item.id
+    fun mergeItem(currentItem: MetaPreview): MetaPreview = with(com.nuvio.tv.core.metadata.ModTitleWords) { currentItem.withWords(t) }
+    updateIndexedCatalogItem(item.id, ::mergeItem)
+    applyEnrichmentToDisplayedRows(item.id, ::mergeItem)
+    findCatalogItemById(item.id)?.let { enriched ->
+        if (_enrichedPreviews.value.containsKey(item.id)) addEnrichedPreview(item.id, enriched)
+    }
+}
+
+/** Learns a title's original language from TMDB's answer (routes it from then on, on every screen). */
+private fun modLearnLanguage(item: MetaPreview, e: TmdbEnrichment?) {
+    if (e != null) com.nuvio.tv.core.metadata.ModMetaRouting.remember(e.language, item.id, item.imdbId)
+}
+>>>>
+<<<< Arc
+            metaRepository.getMetaFromAllAddons(item.apiType, lookupId, item.sourceAddonBaseUrl)
+                .first { it is NetworkResult.Success || it is NetworkResult.Error }
+==== ours
+            // Nuvio Mod: asked the way the title page asks ([prefetchDetailsMeta]: the catalog's addon first), so both share
+            // one cached answer; that answer's words are kept on the box. The title's language addon (PG Dex FR for French
+            // titles) is asked alongside and gives its words only (core/metadata/ModTitleWords).
+            val words = com.nuvio.tv.core.metadata.ModTitleWords.ensureAsync(this, currentTmdbSettings, item.apiType, lookupId, item.id, item.imdbId)
+            val source = item.sourceAddonBaseUrl?.takeIf(String::isNotBlank)
+            val preferred = if (!externalMetaPrefetchEnabled && source != null) {
+                metaRepository.getMeta(source, item.apiType, lookupId).first { it is NetworkResult.Success || it is NetworkResult.Error }
+                    .also { if (it is NetworkResult.Success) com.nuvio.tv.core.metadata.ModTitleWords.record(currentTmdbSettings, it.data, item.id, item.imdbId) }
+            } else null
+            val arc = if (preferred is NetworkResult.Success) preferred
+            else metaRepository.getMetaFromAllAddons(item.apiType, lookupId, item.sourceAddonBaseUrl)
+                .first { it is NetworkResult.Success || it is NetworkResult.Error }
+            if (arc is NetworkResult.Success) NetworkResult.Success(with(com.nuvio.tv.core.metadata.ModTitleWords) {
+                arc.data.withWords(await(words)) }) else arc
+>>>>
+<<<< Arc
+    val focusSettledAtMs = android.os.SystemClock.elapsedRealtime()
+==== ours
+    val focusSettledAtMs = android.os.SystemClock.elapsedRealtime()
+    HeroSceneTrace.event("mod-focus", item.id, "stored=${item.id in modStoredShown} tmdbDone=${item.id in prefetchedTmdbIds} addonDone=${item.id in prefetchedExternalMetaIds} wantsAddon=${wantsAddonMeta(item)}") // Nuvio Mod
+>>>>
+<<<< Arc
+        if (!externalEnrichmentOutstanding(item.id)) {
+==== ours
+        if (!externalEnrichmentOutstanding(item.id, item)) {
+>>>>
+<<<< Arc
+    val willEnrich = tmdbEnabledForCurrentLayout || externalMetaPrefetchEnabled
+==== ours
+    val willEnrich = tmdbEnabledForCurrentLayout || wantsAddonMeta(item) // Nuvio Mod
+>>>>
+<<<< Arc
+    tmdbEnrichFocusJob = viewModelScope.launch(Dispatchers.IO) {
+==== ours
+    tmdbEnrichFocusJob = viewModelScope.launch(Dispatchers.IO) {
+        modApplyStoredText(findCatalogItemById(item.id) ?: item) // Nuvio Mod: its stored words at once, before any fetch
+>>>>
+<<<< Arc
+            if (!externalEnrichmentOutstanding(item.id)) {
+==== ours
+            if (!externalEnrichmentOutstanding(item.id, item)) {
+>>>>
+<<<< Arc
+                    }.getOrNull()?.also { core ->
+==== ours
+                    }.getOrNull()?.also { core ->
+                        modLearnLanguage(item, core) // Nuvio Mod
+>>>>
+<<<< Arc
+                            updateCatalogItemWithTmdb(item.id, core)
+==== ours
+                            updateCatalogItemWithTmdb(item.id, core, withText = item.id in prefetchedExternalMetaIds) // Nuvio Mod: words wait for the addon when they come from it first
+                            HeroSceneTrace.event("mod-tmdb-applied", item.id, "withText=${item.id in prefetchedExternalMetaIds}") // Nuvio Mod
+>>>>
+<<<< Arc
+            val externalMetaDeferred = if (externalMetaPrefetchEnabled &&
+==== ours
+            val externalMetaDeferred = if ((wantsAddonMeta(item) || modLanguagePending(item)) && // Nuvio Mod (was externalMetaPrefetchEnabled)
+>>>>
+<<<< Arc
+                    fetchExternalMetaOutcome(item).also { outcome ->
+==== ours
+                    // Nuvio Mod: a title of unknown language waits for TMDB to tell it, then asks the right addon (if any).
+                    if (modLanguagePending(item)) modLearnLanguage(item, tmdbDeferred?.await())
+                    (if (wantsAddonMeta(item)) fetchExternalMetaOutcome(item) else ExternalMetaOutcome.Final).also { outcome ->
+>>>>
+<<<< Arc
+    if (startupGracePeriodActive) return
+    if (pendingTmdbEnrichItemId == item.id) return
+    val launchedAtMs = android.os.SystemClock.elapsedRealtime()
+    jobs.launch(viewModelScope, item.id, Dispatchers.IO) {
+==== ours
+    // Nuvio Mod: neighbours wait for the startup grace instead of being skipped (the first moves after opening the app
+    // found nothing ready: the first cards' pictures came from disk, 0.7-3.5 s, trace 2026-12-09).
+    if (false && startupGracePeriodActive) return
+    if (pendingTmdbEnrichItemId == item.id) return
+    prefetchHeroArtwork(_enrichedPreviews.value[item.id] ?: item, warmDecode) // Nuvio Mod: the picture queued now, outside the job below (moving on cancels that job)
+    val launchedAtMs = android.os.SystemClock.elapsedRealtime()
+    jobs.launch(viewModelScope, item.id, Dispatchers.IO) {
+        modApplyStoredText(findCatalogItemById(item.id) ?: item) // Nuvio Mod: its stored words at once, before any fetch
+        delay(remainingStartupGraceMs()) // Nuvio Mod
+>>>>
+<<<< Arc
+                }.getOrNull()
+==== ours
+                }.getOrNull()?.also { modLearnLanguage(item, it) } // Nuvio Mod
+>>>>
+<<<< Arc
+        val externalMetaDeferred = if (externalMetaPrefetchEnabled &&
+==== ours
+        val externalMetaDeferred = if ((wantsAddonMeta(item) || modLanguagePending(item)) && // Nuvio Mod (was externalMetaPrefetchEnabled)
+>>>>
+<<<< Arc
+            async { fetchExternalMetaOutcome(item) }
+==== ours
+            async { // Nuvio Mod: as on focus, the right addon once the language is known
+                if (modLanguagePending(item)) modLearnLanguage(item, tmdbDeferred?.await())
+                if (wantsAddonMeta(item)) fetchExternalMetaOutcome(item) else ExternalMetaOutcome.Final
+            }
+>>>>
+<<<< Arc
+    val lookupId = addonLookupId(item) ?: return@withContext
+==== ours
+    val lookupId = addonLookupId(item) ?: return@withContext
+    // Nuvio Mod: the title's words (core/metadata/ModTitleWords) made ready too, alongside Arc's answer.
+    val modWords = com.nuvio.tv.core.metadata.ModTitleWords.ensureAsync(this, currentTmdbSettings, item.apiType, lookupId, item.id, item.imdbId)
+>>>>
+<<<< Arc
+        metaRepository.getMeta(source, item.apiType, lookupId).first { it !is NetworkResult.Loading }
+==== ours
+        metaRepository.getMeta(source, item.apiType, lookupId).first { it !is NetworkResult.Loading }
+            .also { if (it is NetworkResult.Success) com.nuvio.tv.core.metadata.ModTitleWords.record(currentTmdbSettings, it.data, item.id, item.imdbId) } // Nuvio Mod
+>>>>
+<<<< Arc
+    }
+    if (result is NetworkResult.Success) backgroundMetaPrefetchedIds.add(item.id)
+==== ours
+    }
+    com.nuvio.tv.core.metadata.ModTitleWords.await(modWords) // Nuvio Mod
+    if (result is NetworkResult.Success) backgroundMetaPrefetchedIds.add(item.id)
+>>>>
+<<<< Arc
+private suspend fun HomeViewModel.prefetchHeroArtwork(preview: MetaPreview, warmDecode: Boolean = true) {
+==== ours
+private fun HomeViewModel.prefetchHeroArtwork(preview: MetaPreview, warmDecode: Boolean = true) = // Nuvio Mod: queued, not waited for (was suspend)
+    modQueueHeroPicture(appContext, preview, warmDecode)
+
+/**
+ * Nuvio Mod: a card's big picture put in Home's picture queue (ModHomePrepare.picture). Also called by the rows the moment
+ * a card takes focus, for its neighbours: after the settle wait, a card every ~0.6 s left no time (trace 2026-12-09).
+ */
+internal fun modQueueHeroPicture(appContext: android.content.Context, preview: MetaPreview, warmDecode: Boolean = true) {
+>>>>
+<<<< Arc
+    val width = HeroImageRequests.width
+    val height = HeroImageRequests.height
+    if (width <= 0 || height <= 0) return
+    val manager = appContext.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+    val info = android.app.ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
+    val cache = appContext.imageLoader.memoryCache
+    val decode = warmDecode && !info.lowMemory && canWarmDecodedHero(manager.isLowRamDevice, info.totalMem, cache?.maxSize ?: 0, width, height)
+    val request = HeroImageRequests.backdrop(appContext, url, width, height)
+    if (!decode) request.memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
+        .decoderFactory(coil3.decode.BlackholeDecoder.Factory())
+    appContext.imageLoader.execute(request.build())
+    preview.logo?.takeIf(String::isNotBlank)?.let { logo ->
+        val logoRequest = HeroImageRequests.logo(appContext, logo)
+        if (!decode) logoRequest.memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
+            .decoderFactory(coil3.decode.BlackholeDecoder.Factory())
+        appContext.imageLoader.execute(logoRequest.build())
+    }
+==== ours
+    ModHomePrepare.heroPicture(appContext, url, preview.logo, warmDecode)
+>>>>
+<<<< Arc
+private fun HomeViewModel.updateCatalogItemWithTmdb(itemId: String, enrichment: TmdbEnrichment) {
+==== ours
+// Nuvio Mod: [withText] false = the addon's words for this title come first and aren't in yet (TMDB's would show,
+// then be replaced); TMDB's pictures still apply.
+private fun HomeViewModel.updateCatalogItemWithTmdb(itemId: String, enrichment: TmdbEnrichment, withText: Boolean = true) {
+>>>>
+<<<< Arc
+    fun mergeItem(currentItem: MetaPreview): MetaPreview {
+        var merged = currentItem
+==== ours
+    fun mergeItem(currentItem: MetaPreview): MetaPreview {
+        // Nuvio Mod: the one merge every screen uses (core/metadata: sources in the policy's order); Arc's below is off.
+        if (true) return with(com.nuvio.tv.core.metadata.ModMetaMerge) {
+            currentItem.withTmdb(enrichment, currentTmdbSettings, com.nuvio.tv.core.metadata.ModMetaMerge.Parts(title = isModernLayout,
+                text = withText || !currentTmdbSettings.modSources.needsAddonInfoEarly(com.nuvio.tv.core.metadata.MetaKind.of(currentItem.apiType), modRouted(currentItem) != null)))
+        }
+        var merged = currentItem
+>>>>
+<<<< Arc
+private fun HomeViewModel.updateCatalogItemWithMeta(itemId: String, meta: Meta) {
+==== ours
+// Nuvio Mod: [textOnly] when fetched only for a series' text (Arc's "prefer external addon" off): the pictures stay
+// TMDB's/the catalog's, as before (the addon's logo could show, then TMDB's replace it).
+private fun HomeViewModel.updateCatalogItemWithMeta(itemId: String, meta: Meta, textOnly: Boolean = !externalMetaPrefetchEnabled) {
+>>>>
+<<<< Arc
+
+    fun mergeItem(currentItem: MetaPreview): MetaPreview = currentItem.copy(
+==== ours
+
+    // Nuvio Mod: the shared merge (core/metadata); Arc's below is off.
+    fun mergeItem(currentItem: MetaPreview): MetaPreview = if (true) with(com.nuvio.tv.core.metadata.ModMetaMerge) {
+        if (textOnly && itemId in modStoredShown) currentItem.copy(seasonCount = seasonCount ?: currentItem.seasonCount, imdbId = currentItem.imdbId ?: meta.imdbId) // its stored words are on screen
+        else currentItem.withAddonInfo(meta, seasonCount, pictures = !textOnly)
+    } else currentItem.copy(
+>>>>
+<<<< Arc
+        if ((incomingTrailerYtIds.isNotEmpty() || incomingTrailerUrls.isNotEmpty() || gainsImdbId) &&
+==== ours
+        if (!textOnly && (incomingTrailerYtIds.isNotEmpty() || incomingTrailerUrls.isNotEmpty() || gainsImdbId) &&
+>>>>
+<<<< Arc
+
+                        if (settings.useArtwork) {
+==== ours
+
+                        if (true) return@withPermit with(com.nuvio.tv.core.metadata.ModMetaMerge) { enriched.withTmdb(enrichment, settings, com.nuvio.tv.core.metadata.ModMetaMerge.Parts(poster = true, countryAndLanguage = true)) } // Nuvio Mod: the shared merge (core/metadata); Arc's below is off
+                        if (settings.useArtwork) {
+>>>>
+<<<< Arc
+        append(settings.useDetails)
+==== ours
+        append(settings.useDetails)
+        append(':')
+        append(settings.modSources) // Nuvio Mod: where titles' words come from
+>>>>

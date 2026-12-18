@@ -1,0 +1,6 @@
+# optional: if Arc changes these lines, the build goes on with Arc's own and says so
+<<<< Arc
+        assertEquals(132L * mib, ArtworkMemoryCache(176L * mib).posterMaxSize)
+==== ours
+        assertEquals(176L * mib - 10L * 1920 * 1080 * 4, ArtworkMemoryCache(176L * mib).posterMaxSize) // Nuvio Mod: ten Home pictures (was 132 MiB)
+>>>>

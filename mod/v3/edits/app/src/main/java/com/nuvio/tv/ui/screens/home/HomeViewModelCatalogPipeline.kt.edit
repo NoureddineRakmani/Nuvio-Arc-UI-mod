@@ -1,0 +1,32 @@
+<<<< Arc
+internal fun HomeViewModel.observeCollectionsPipeline() {
+==== ours
+internal fun HomeViewModel.observeCollectionsPipeline() {
+    // Nuvio Mod: read the search history now, so the search page shows it on its first frame.
+>>>>
+<<<< Arc
+        combine(collectionsDataStore.collections, builtInCatalogs.collections) { saved, builtIn -> saved + builtIn }
+==== ours
+        modSearchHistoryDataStore.recentSearches.collect { recent ->
+            com.nuvio.tv.ui.screens.search.ModSearchCollections.recentSearches = recent
+        }
+    }
+    viewModelScope.launch {
+        combine(collectionsDataStore.collections, builtInCatalogs.collections) { saved, builtIn ->
+            // Nuvio Mod: hand the saved collections to the search page and preload their folder covers.
+            com.nuvio.tv.ui.screens.search.ModSearchCollections.keep(saved, appContext)
+            saved + builtIn
+        }
+>>>>
+<<<< Arc
+                val languageChanged = currentTmdbSettings.language != settings.language
+==== ours
+                val languageChanged = currentTmdbSettings.language != settings.language ||
+                    currentTmdbSettings.modSources != settings.modSources // Nuvio Mod: where titles' words come from changed: redo them too
+>>>>
+<<<< Arc
+                    prefetchedExternalMetaIds.clear()
+==== ours
+                    prefetchedExternalMetaIds.clear()
+                    modForgetStoredShown() // Nuvio Mod
+>>>>

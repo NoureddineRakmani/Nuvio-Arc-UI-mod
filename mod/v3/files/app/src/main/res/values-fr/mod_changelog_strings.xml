@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nuvio Mod: Paramètres > À propos > Nouveautés (ModChangelog.kt) -->
+<resources>
+    <string name="mod_changelog_title">Nouveautés</string>
+    <string name="mod_changelog_subtitle">Ce qui a changé dans la version installée sur cette TV</string>
+    <string name="mod_changelog_loading">Chargement…</string>
+    <string name="mod_changelog_failed">Impossible de charger les nouveautés. Vérifiez la connexion Internet.</string>
+    <string name="mod_changelog_no_release">Cette version (%1$s) n\'a pas de publication propre : la plus récente est affichée.</string>
+</resources>

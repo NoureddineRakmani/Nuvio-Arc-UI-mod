@@ -1,0 +1,14 @@
+# optional: if Arc changes these lines, the build goes on with Arc's own and says so
+<<<< Arc
+        private fun largeBudget(total: Long) = maxOf(total / 4, minOf(8L * 1024 * 1024, total / 2))
+==== ours
+        // Nuvio Mod: with the big boxes' cache, room for ten 1920x1080 Home pictures, at most half (a quarter held ~5,
+        // fewer than Home keeps ready: the one shown, the one leaving, the cards beside it and above/below; they pushed
+        // each other out and a card landed on was read from disk again, 0.25-3.5 s, trace 2026-12-09). Smaller caches
+        // keep Arc's share.
+        private fun largeBudget(total: Long) = maxOf(total / 4, minOf(8L * 1024 * 1024, total / 2)).let { arc ->
+            if (total >= MOD_BIG_CACHE) maxOf(arc, minOf(total / 2, MOD_HOME_PICTURES * 1920L * 1080 * 4)) else arc
+        }
+        private const val MOD_BIG_CACHE = 160L * 1024 * 1024
+        private const val MOD_HOME_PICTURES = 10L
+>>>>

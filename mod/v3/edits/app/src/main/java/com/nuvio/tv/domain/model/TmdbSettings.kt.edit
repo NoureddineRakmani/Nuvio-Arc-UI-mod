@@ -1,0 +1,7 @@
+<<<< Arc
+    val useCollections: Boolean = true
+==== ours
+    val useCollections: Boolean = true,
+    // Nuvio Mod: where series'/films' words come from, and the addon per original language (core/metadata)
+    val modSources: com.nuvio.tv.core.metadata.ModSourceSettings = com.nuvio.tv.core.metadata.ModSourceSettings()
+>>>>

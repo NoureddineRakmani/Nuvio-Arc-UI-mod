@@ -2,6 +2,26 @@
 
 Read after `ui-changes.md`. Where the two differ, this file wins.
 
+## 2026-12-18 — v3: Arc never edited (her decision), one look only
+Why: patches spread over ~218 Arc files made every Arc update a hand merge (arc.6 → 6.1). Her words: "i don't wanna
+leave edits in arc if they are gonna conflict again". Now `mod/v3` (see CLAUDE.md "How the mod is kept"):
+- `make.py` builds the app's code from Arc's release tag + `files/` (61 whole files of ours, 3 of them Arc screens
+  redesigned whole: ModernHomeHero, NuvioGlassSurface, V2TopNavigation) + `edits/` (151 small `.edit` files) + `look.py`
+  (every TV-library button is ours, `ui/v3/Controls.kt`) + `imports.py` (edits never touch Arc's import lines).
+- Slimming (her ask: minimal impact, nothing lost): SearchScreen and the details HeroSection back to small edits on
+  Arc's latest file (they were frozen whole copies); our parts moved to `ModRecentSearchPills.kt`,
+  `ModDetailsHeroLines.kt`; `ModHeroMemory.kt`, `ModLoadingCarry.kt`, `ModComingUp.kt`, `ModTextBadge.kt` moved out of
+  Arc's files. Arc's deleted blocks are `if (false)` again.
+- **Original Nuvio interface removed** (her choice): `ModFixedAppearance` forces NUVIO_V2, Experience row hidden;
+  the "v2 ? ours : Arc's" branches in edits stay (smallest diff; tests and previews draw without the v2 look).
+- Checks: compiles; Arc's whole suite (14,707) twice, one different load-dependent Arc test failing each run, both
+  pass alone; fast build on her TV ("seems to be working"); measured vs the 6.1 patch build with `v3/apks/bench.sh`:
+  cold start median 1374 vs 1400 ms, Home scroll janky 22-24% vs 23-27%, details/player equal or better. The
+  slowness she feels on scroll/glide/player is the older glide cost, in both builds.
+- `try.sh`: `edit` / `open <path>` / `check` / `keep` / `save` / `discard` / `update` on `v3/mod`; CI builds from
+  `mod/v3` and refuses to release when an edit doesn't fit Arc (kept/arc/off in `mod-report.txt`).
+- Known: brand.py notes Arc renamed `app_logo_wordmark` to .webp, so her wordmark picture no longer replaces Arc's.
+
 ## 2026-11-15 — future-proofing pass (after an audit she asked for: "no janky patches, future proof")
 Measured before: on Arc 1.2.0-arc.1 patches 05, 07, 08 failed in CI. Causes and what changed:
 - **Name + icons were inside patch 08** (20 MB: 451 text files × ~38 languages, 259 images; 76 conflicts on 1.2.0). Now `mod/dev/brand.py` builds a resource overlay (`arc/mod-brand/res`, added to the `fullDebug`/`fullRelease` source sets by a line it appends to `app/build.gradle.kts`) at every build, locally and in CI; icons are plain files in `mod/brand/res`. `arc/app/src/main/res` is Arc's, untouched. Checked on a debug APK with aapt2: label, texts, icons.

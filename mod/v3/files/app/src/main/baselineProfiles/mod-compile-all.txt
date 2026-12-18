@@ -1,0 +1,3 @@
+# Nuvio Mod: Android pre-compiles ALL of the app's code when it installs or updates (like `cmd package compile -m speed`),
+# not only the parts in Arc's own list (generated/baselineProfiles). Without it about 30% was compiled (35 vs 122 MB).
+HSPL**->**(**)**

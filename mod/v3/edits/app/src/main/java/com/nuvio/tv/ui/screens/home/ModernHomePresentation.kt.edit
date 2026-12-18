@@ -1,0 +1,6 @@
+<<<< Arc
+                    homeRow.collection.takeIf(Collection::hasVisibleFolders)?.let(HomeRow::CollectionRow)
+==== ours
+                    // Nuvio Mod: collections live on the search page, not on the home screen.
+                    null
+>>>>

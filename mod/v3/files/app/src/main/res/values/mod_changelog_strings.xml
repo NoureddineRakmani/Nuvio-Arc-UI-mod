@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nuvio Mod: Settings > About > Changelog (ModChangelog.kt) -->
+<resources>
+    <string name="mod_changelog_title">Changelog</string>
+    <string name="mod_changelog_subtitle">What\'s new in the version installed on this TV</string>
+    <string name="mod_changelog_loading">Loading…</string>
+    <string name="mod_changelog_failed">Couldn\'t load the changelog. Check the internet connection.</string>
+    <string name="mod_changelog_no_release">This build (%1$s) has no release of its own: the newest release is shown.</string>
+</resources>

@@ -7,7 +7,7 @@ Used by both builds (mod/dev/try.sh on the PC, .github/workflows/build-my-nuvio.
 It writes <arc>/mod-brand/res, a small extra resource folder that the build puts on top of Arc's:
   - every text that names the app, in every language, with the name replaced (rules below);
   - the icons and banners kept in <mod>/brand/res.
-Nothing under <arc>/app/src changes, so the name and icons are not part of mod/patches and an Arc
+Nothing under <arc>/app/src changes, so the name and icons are not part of mod/v3 and an Arc
 update that edits its texts cannot clash with them.
 """
 import argparse

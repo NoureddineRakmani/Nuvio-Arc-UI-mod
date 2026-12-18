@@ -1,0 +1,15 @@
+<<<< Arc
+internal fun Modifier.chapterGaps(fractions: List<Float>): Modifier =
+==== ours
+internal fun Modifier.chapterGaps(fractions: List<Float>, played: () -> Float = { 0f }): Modifier = // Nuvio Mod: played
+>>>>
+<<<< Arc
+                drawRect(Color.Black.copy(alpha = 0.55f), topLeft = Offset(x, 0f), size = Size(gap, size.height))
+==== ours
+                drawRect(if (fraction <= played()) com.nuvio.tv.ui.v2.components.ModLook.PlayerChapterNotchPlayed else com.nuvio.tv.ui.v2.components.ModLook.PlayerChapterNotch, topLeft = Offset(x, 0f), size = Size(gap, size.height)) // Nuvio Mod: light marks on the dark track (was black 55%)
+>>>>
+<<<< Arc
+            .nuvioControlSurface(shape)
+==== ours
+            .nuvioControlSurface(shape, modPicture = true) // Nuvio Mod: no highlight on the picture
+>>>>

@@ -1,0 +1,58 @@
+<<<< Arc
+                ) {
+                val transparentPlayerBackdrop = PlayerWindowBackdrop.isTransparentRequested
+==== ours
+                ) {
+                com.nuvio.tv.ui.v2.components.ModHighlightAccent() // Nuvio Mod: highlight takes the Accent colour
+                val transparentPlayerBackdrop = PlayerWindowBackdrop.isTransparentRequested
+>>>>
+<<<< Arc
+
+                    if (shouldShowProfileSelection) {
+==== ours
+
+                    if (shouldShowProfileSelection && com.nuvio.tv.ui.screens.profile.modHoldsProfilePicker(profileManager, hasSelectedProfileThisSession, v2ProfilePickerRequested, signedOut, profilePinStates, pinAsks) { if (!hasSelectedProfileThisSession) { hasSelectedProfileThisSession = true; if (authManager.authState.value is AuthState.FullAccount) startupSyncService.requestSyncNow() } }) { Box(modifier = Modifier.fillMaxSize().startPictureOr(startPicture, NuvioTheme.colors.Background)); return@Surface } // Nuvio Mod: no "Who's watching" while the remembered profile opens
+                    if (shouldShowProfileSelection) {
+>>>>
+<<<< Arc
+                        searchKeyOpensSearch = searchButtonOpensSearch(actualRoute, playbackUiActive)
+==== ours
+                        searchKeyOpensSearch = searchButtonOpensSearch(actualRoute, playbackUiActive)
+                        com.nuvio.tv.ui.navigation.ModBackOnPress.nav = navController // Nuvio Mod
+>>>>
+<<<< Arc
+
+                    LaunchedEffect(navController, followsLaunchTargets, pendingDeepLink) {
+==== ours
+
+                    com.nuvio.tv.ui.navigation.ModFollowVoice(navController, followsLaunchTargets) { navigateToDrawerRoute(navController, currentRoute, Screen.Search.route) } // Nuvio Mod: searches from PG Voice
+                    LaunchedEffect(navController, followsLaunchTargets, pendingDeepLink) {
+>>>>
+<<<< Arc
+                            if (v2Appearance?.navigationStyle == com.nuvio.tv.domain.model.NavigationStyle.TOP_NAVIGATION) {
+==== ours
+                            // Nuvio Mod: the top menu is also used with the original Nuvio interface.
+                            if (v2Appearance == null || v2Appearance.navigationStyle == com.nuvio.tv.domain.model.NavigationStyle.TOP_NAVIGATION) {
+>>>>
+<<<< Arc
+    private fun captureDeepLinkIntent(intent: Intent?) {
+==== ours
+    private fun captureDeepLinkIntent(intent: Intent?) {
+        com.nuvio.tv.ui.voice.ModVoiceInbox.fromIntent(intent) // Nuvio Mod: a search from PG Voice
+>>>>
+<<<< Arc
+        }
+        screensaverController.notifyInteraction()
+==== ours
+        }
+        if (com.nuvio.tv.ui.navigation.ModOpenOnPress.swallow(event)) return true // Nuvio Mod: rest of the OK press that opened a page
+        screensaverController.notifyInteraction()
+>>>>
+<<<< Arc
+        }
+        return super.dispatchKeyEvent(event)
+==== ours
+        }
+        if (com.nuvio.tv.ui.navigation.ModBackOnPress.handle(event)) return true // Nuvio Mod: details Back on press
+        return super.dispatchKeyEvent(event)
+>>>>

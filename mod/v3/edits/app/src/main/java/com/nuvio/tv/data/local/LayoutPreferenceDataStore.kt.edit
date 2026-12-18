@@ -1,0 +1,34 @@
+<<<< Arc
+        prefs[modernHeroFullScreenBackdropKey] ?: false
+==== ours
+        true || (prefs[modernHeroFullScreenBackdropKey] ?: false) // Nuvio Mod: Home always has the full-screen picture (setting removed)
+>>>>
+<<<< Arc
+    val discoverLocation: Flow<DiscoverLocation> = profileFlow { prefs ->
+==== ours
+    val discoverLocation: Flow<DiscoverLocation> = profileFlow { prefs ->
+        if (true) return@profileFlow DiscoverLocation.OFF // Nuvio Mod: Discover removed (not used)
+>>>>
+<<<< Arc
+        )
+    }
+}
+==== ours
+        )
+    }
+
+    // Nuvio Mod: the details page's display settings, kept in memory from app start (Arc keeps two settings this way:
+    // stateIn above), so the page is built with the saved values on its first frame. Read from disk when the page
+    // opened, they arrived ~0.3 s after it (log 2026-12-10: season tabs drawn as chips, then posters). The live flows
+    // above still follow every change; these only give a page its starting values.
+    private val modKept: Map<Flow<*>, StateFlow<Any?>> = listOf<Flow<*>>(
+        detailSeasonPostersEnabled, blurUnwatchedEpisodes, episodeOptionsOverlayStyle, episodeSynopsisUnderRow,
+        detailImdbRatingsVisibility, homeImdbRatingsVisibility, showFullReleaseDate, detailPageTrailerButtonEnabled,
+        posterCardCornerRadiusDp, hideUnreleasedContent
+    ).associateWith { it.stateIn(scope, SharingStarted.Eagerly, null) }
+
+    /** Nuvio Mod: [flow]'s saved value if it is kept in memory (above) and already read, else null. */
+    @Suppress("UNCHECKED_CAST")
+    internal fun <T> savedNow(flow: Flow<T>): T? = modKept[flow]?.value as T?
+}
+>>>>

@@ -1,0 +1,13 @@
+# optional: if Arc changes these lines, the build goes on with Arc's own and says so
+<<<< Arc
+    val autoInstallEnabled: Boolean = false,
+==== ours
+    val autoInstallEnabled: Boolean = true, // Nuvio Mod: as UpdatePreferences
+>>>>
+<<<< Arc
+                } else {
+==== ours
+                } else {
+                    // Nuvio Mod: the "updated" banner also after an install she started (was: idle installs only).
+                    _uiState.value.update?.let { updatePreferences.setAutoInstalledTag(it.tag, it.versionCode) }
+>>>>

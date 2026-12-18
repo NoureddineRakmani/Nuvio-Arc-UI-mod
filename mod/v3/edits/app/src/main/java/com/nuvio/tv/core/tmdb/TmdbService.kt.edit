@@ -1,0 +1,17 @@
+<<<< Arc
+    
+    /** The IMDB ID if it is already known, with no request. */
+==== ours
+    
+    /** Nuvio Mod: the TMDB ID if it is already known, with no request (a page's first frame never waits for the network). */
+    fun cachedTmdbId(videoId: String, mediaType: String, fallbackImdbId: String? = null): Int? {
+        val idPart = videoId.removePrefix("tmdb:").removePrefix("movie:").removePrefix("series:")
+            .substringBefore(':').substringBefore('/').trim()
+        if (idPart.isNotEmpty() && idPart.all { it.isDigit() }) return idPart.toIntOrNull()
+        val type = normalizeMediaType(mediaType)
+        return listOfNotNull(idPart.takeIf { it.startsWith("tt") }, fallbackImdbId?.trim()?.substringBefore(':')?.takeIf { it.startsWith("tt", ignoreCase = true) })
+            .firstNotNullOfOrNull { imdbToTmdbCache["$it:$type"] }
+    }
+
+    /** The IMDB ID if it is already known, with no request. */
+>>>>

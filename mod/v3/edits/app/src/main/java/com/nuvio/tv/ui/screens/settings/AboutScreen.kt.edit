@@ -1,0 +1,23 @@
+<<<< Arc
+                                UpdateChannelSettings(initialFocusRequester, modifier = firstRowModifier)
+                            }
+
+                            SettingsActionRow(
+                                title = stringResource(R.string.about_privacy_policy),
+==== ours
+                                UpdateChannelSettings(initialFocusRequester, modifier = firstRowModifier)
+                            }
+                            ModChangelogRow() // Nuvio Mod: changelog of the installed version
+
+                            if (ModHiddenSettings.shown(R.string.about_privacy_policy)) SettingsActionRow( // Nuvio Mod: section not needed
+                                title = stringResource(R.string.about_privacy_policy),
+>>>>
+<<<< Arc
+
+                            SettingsActionRow(
+                                title = stringResource(R.string.about_licenses_attributions),
+==== ours
+
+                            if (ModHiddenSettings.shown(R.string.about_licenses_attributions)) SettingsActionRow( // Nuvio Mod: section not needed
+                                title = stringResource(R.string.about_licenses_attributions),
+>>>>

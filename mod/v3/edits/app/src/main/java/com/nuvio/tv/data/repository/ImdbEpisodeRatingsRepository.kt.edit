@@ -1,0 +1,16 @@
+<<<< Arc
+    private val cacheTtlMs = 30L * 60L * 1000L
+==== ours
+    private val cacheTtlMs = 6L * 60L * 60L * 1000L // Nuvio Mod: 6 h (was 30 min): an evening of watching never waits for them again
+>>>>
+<<<< Arc
+        return alignEpisodeRatings(addonEpisodes, getExternalEpisodes(tmdbId))
+==== ours
+        return alignEpisodeRatings(addonEpisodes, getExternalEpisodes(tmdbId))
+    }
+
+    /** Nuvio Mod: the same answer as [getEpisodeRatings] from memory only (null when not kept), for a page's first frame. */
+    internal fun cachedEpisodeRatings(tmdbId: Int?, addonEpisodes: List<AddonEpisodeAirDate>): Map<Pair<Int, Int>, Double>? {
+        val kept = cache["tmdb:${tmdbId?.takeIf { it > 0 } ?: return null}"]?.takeIf { it.expiresAtMs > System.currentTimeMillis() } ?: return null
+        return alignEpisodeRatings(addonEpisodes, kept.episodes)
+>>>>

@@ -1,0 +1,6 @@
+<<<< Arc
+        return SearchViewModel(
+==== ours
+        return SearchViewModel(
+            modCollectionsDataStore = io.mockk.mockk(relaxed = true), // Nuvio Mod: the mod's extra dependency
+>>>>

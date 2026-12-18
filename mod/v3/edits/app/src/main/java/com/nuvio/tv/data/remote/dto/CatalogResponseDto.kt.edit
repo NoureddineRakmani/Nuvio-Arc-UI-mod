@@ -1,0 +1,18 @@
+<<<< Arc
+    @Json(name = "trailerStreams") val trailerStreams: List<TrailerStreamDto>? = null
+)
+
+==== ours
+    @Json(name = "trailerStreams") val trailerStreams: List<TrailerStreamDto>? = null,
+    // Nuvio Mod: age rating that addons such as AIOMetadata already send with each catalog title
+    @Json(name = "app_extras") val appExtras: CatalogAppExtrasDto? = null
+)
+
+/** Nuvio Mod: only the age-rating part of `app_extras`; everything else in it is skipped. */
+@JsonClass(generateAdapter = true)
+data class CatalogAppExtrasDto(
+    @Json(name = "certificationLocal") val certificationLocal: String? = null,
+    @Json(name = "certification") val certification: String? = null
+)
+
+>>>>

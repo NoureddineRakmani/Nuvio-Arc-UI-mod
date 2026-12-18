@@ -1,0 +1,30 @@
+<<<< Arc
+    private val gradientColors: List<Color>
+==== ours
+    private val gradientColors: List<Color>,
+    // Nuvio Mod: the v2 interface shows focus with the highlight (ModLook): Arc's rings are invisible there. Where Arc
+    // used this style to mark a selection, the mod's modSelectionRing (ModLook) draws it instead.
+    private val modFocusRingsOff: Boolean = false
+>>>>
+<<<< Arc
+
+    fun border(width: Dp, alpha: Float = 1f): BorderStroke {
+==== ours
+
+    /** Nuvio Mod: the ring colour for rings Arc draws from a colour (invisible in v2, like [border]). */
+    val modRingColor: Color get() = if (modFocusRingsOff) Color.Transparent else solidColor
+
+    fun border(width: Dp, alpha: Float = 1f): BorderStroke {
+        if (modFocusRingsOff) return BorderStroke(width, Color.Transparent) // Nuvio Mod: same width, nothing moves
+>>>>
+<<<< Arc
+internal fun createFocusRingStyle(palette: ThemeColorPalette): NuvioFocusRingStyle {
+==== ours
+internal fun createFocusRingStyle(palette: ThemeColorPalette, modFocusRingsOff: Boolean = false): NuvioFocusRingStyle { // Nuvio Mod: modFocusRingsOff
+>>>>
+<<<< Arc
+        gradientColors = palette.focusRingGradient
+==== ours
+        gradientColors = palette.focusRingGradient,
+        modFocusRingsOff = modFocusRingsOff
+>>>>

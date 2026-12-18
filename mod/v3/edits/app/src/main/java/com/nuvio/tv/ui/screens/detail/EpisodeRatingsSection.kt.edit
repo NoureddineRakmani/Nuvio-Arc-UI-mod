@@ -1,0 +1,77 @@
+<<<< Arc
+                        val isSelected = season == selectedSeason
+==== ours
+                        val isSelected = season == selectedSeason
+                        var chipFocused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+>>>>
+<<<< Arc
+                                }
+                                .onFocusChanged { state ->
+==== ours
+                                }
+                                .modPillHighlight(chipFocused, RoundedCornerShape(12.dp)) // Nuvio Mod
+                                .onFocusChanged { state ->
+                                    chipFocused = state.isFocused
+>>>>
+<<<< Arc
+                                },
+                            shape = CardDefaults.shape(shape = RoundedCornerShape(14.dp)),
+==== ours
+                                },
+                            shape = CardDefaults.shape(shape = RoundedCornerShape(12.dp)),
+>>>>
+<<<< Arc
+                                    NuvioTheme.colors.FocusBackground
+==== ours
+                                    if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) com.nuvio.tv.ui.v2.components.ModLook.Selected else NuvioTheme.colors.FocusBackground
+>>>>
+<<<< Arc
+                                focusedContainerColor = NuvioTheme.colors.FocusBackground
+                            ),
+                            border = CardDefaults.border(
+                                focusedBorder = Border(
+                                    border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                            ),
+                            scale = CardDefaults.scale(focusedScale = 1f)
+==== ours
+                                focusedContainerColor = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) NuvioTheme.colors.BackgroundCard else NuvioTheme.colors.FocusBackground
+                            ),
+                            border = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) CardDefaults.border(border = Border.None, focusedBorder = Border.None) else CardDefaults.border( // Nuvio Mod: soft highlight instead
+                                focusedBorder = Border(
+                                    border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                            ),
+                            scale = CardDefaults.scale(focusedScale = 1f)
+>>>>
+<<<< Arc
+                                .clearAndSetSemantics { contentDescription = ratingDescription },
+                            shape = CardDefaults.shape(shape = RoundedCornerShape(14.dp)),
+==== ours
+                                .clearAndSetSemantics { contentDescription = ratingDescription }
+                                .modFocusLift(RoundedCornerShape(12.dp)).modFocusHighlight(RoundedCornerShape(12.dp), fill = true), // Nuvio Mod: grows like the other tiles, the highlight
+                            shape = CardDefaults.shape(shape = RoundedCornerShape(12.dp)),
+>>>>
+<<<< Arc
+                                focusedContainerColor = episodeRating.chipColor
+                            ),
+                            border = CardDefaults.border(
+                                focusedBorder = Border(
+                                    border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                            ),
+                            scale = CardDefaults.scale(focusedScale = 1.03f)
+==== ours
+                                focusedContainerColor = episodeRating.chipColor
+                            ),
+                            border = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) CardDefaults.border(border = Border.None, focusedBorder = Border.None) else CardDefaults.border( // Nuvio Mod: no coloured ring
+                                focusedBorder = Border(
+                                    border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                            ),
+                            scale = CardDefaults.scale(focusedScale = com.nuvio.tv.ui.v2.components.modPictureScale(1.03f))
+>>>>

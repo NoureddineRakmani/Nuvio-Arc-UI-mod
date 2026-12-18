@@ -1,0 +1,51 @@
+<<<< Arc
+    private val log: (String) -> Unit
+==== ours
+    private val log: (String) -> Unit,
+    /** Nuvio Mod: when set, the held release (early part included) runs when this calls back, not on the timers. */
+    private val whenCalm: ((Runnable) -> Unit)? = null
+>>>>
+<<<< Arc
+        synchronized(this) { held = entry }
+==== ours
+        synchronized(this) { held = entry }
+        if (whenCalm != null) { whenCalm.invoke(Runnable { runIf(entry, BY_CALM) }); return } // Nuvio Mod: ModExitRelease
+>>>>
+<<<< Arc
+    fun runSoon(by: String) {
+==== ours
+    fun runSoon(by: String) {
+        if (whenCalm != null) return // Nuvio Mod: the player's screen going is too early (the page returned to is still being built)
+>>>>
+<<<< Arc
+        const val BY_EXIT = "exit"
+==== ours
+        const val BY_EXIT = "exit"
+        const val BY_CALM = "calm" // Nuvio Mod
+>>>>
+<<<< Arc
+                log = { android.util.Log.i("PlayerExit", it) }
+==== ours
+                log = { android.util.Log.i("PlayerExit", it) },
+                whenCalm = { run -> ModExitRelease.whenCalm { run.run() } } // Nuvio Mod
+>>>>
+<<<< Arc
+        released = true
+==== ours
+        released = true
+        stopWhenOffScreen = null // released: the release stopped it
+    }
+
+    // Nuvio Mod: after Back the picture is cleared when the player's screen is gone, not at the key press. The navigation
+    // still shows that screen one more frame, whatever the screen Back goes to, and a stopped video showed it black there
+    // (log 2026-12-11). The sound stops at Back (pause); the stop waits for [screenGone].
+    private var stopWhenOffScreen: (() -> Unit)? = null
+
+    fun stopWhenOffScreen(stop: () -> Unit) {
+        stopWhenOffScreen = stop
+    }
+
+    /** The player's screen has left: the stop held by [stopWhenOffScreen] runs now. */
+    fun screenGone() {
+        stopWhenOffScreen?.also { stopWhenOffScreen = null }?.invoke()
+>>>>

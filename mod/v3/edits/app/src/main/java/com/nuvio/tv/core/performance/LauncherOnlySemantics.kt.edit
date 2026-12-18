@@ -1,0 +1,9 @@
+# optional: if Arc changes these lines, the build goes on with Arc's own and says so
+<<<< Arc
+private val LAUNCHER_SERVICE_PACKAGES = setOf("com.spocky.projengmenu")
+==== ours
+private val LAUNCHER_SERVICE_PACKAGES = setOf(
+    "com.spocky.projengmenu",
+    "dev.vodik7.tvquickactions" // Nuvio Mod: TV Quick Actions, used to remap remote buttons (her box, checked 2026-12-10)
+)
+>>>>

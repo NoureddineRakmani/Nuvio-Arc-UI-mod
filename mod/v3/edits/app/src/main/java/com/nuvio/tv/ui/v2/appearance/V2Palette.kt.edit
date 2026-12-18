@@ -1,0 +1,18 @@
+<<<< Arc
+    val clearGlass = theme != null && com.nuvio.tv.ui.v2.components.isClearGlassTheme(theme, appearance.visualStyle, appearance.glassPreset)
+    return if (clearGlass) palette.copy(
+==== ours
+    val styled = if (cinematic) palette.copy( // Nuvio Mod: Glass's neutrals for every colour theme
+>>>>
+<<<< Arc
+    ) else palette
+==== ours
+    ) else palette
+    // Nuvio Mod: focused text and icons white, focus fill = the highlight's fill (ModLook.focusFillFor); the ring colour
+    // is only used for text cursors and the like (Arc's focus rings are invisible in v2, FocusRingStyle).
+    return styled.copy(
+        focusRing = Color.White,
+        focusRingGradient = listOf(Color.White.copy(alpha = 0.18f)),
+        focusBackground = com.nuvio.tv.ui.v2.components.ModLook.focusFillFor(accent) // the highlight's fill, in the theme's colour
+    )
+>>>>

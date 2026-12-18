@@ -1,0 +1,8 @@
+<<<< Arc
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("00:35:00", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                                    Text("-01:05:00", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                                }
+==== ours
+                                com.nuvio.tv.ui.screens.player.ModPlayerTimes("00:35:00", "01:05:00") // Nuvio Mod: as in the player
+>>>>

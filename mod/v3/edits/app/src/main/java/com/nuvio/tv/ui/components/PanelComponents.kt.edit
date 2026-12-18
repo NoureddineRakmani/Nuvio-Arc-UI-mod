@@ -1,0 +1,6 @@
+<<<< Arc
+            .then(if (v2) Modifier.nuvioV2Focus(focused, actionShape)
+                .nuvioGlass(GlassRole.CONTROL, focused, actionShape) else Modifier),
+==== ours
+            .then(if (v2) Modifier.nuvioV2Focus(focused, actionShape, stationary = true) else Modifier), // Nuvio Mod: no grow, no glass box per row; rows sit on the panel's frosted glass
+>>>>

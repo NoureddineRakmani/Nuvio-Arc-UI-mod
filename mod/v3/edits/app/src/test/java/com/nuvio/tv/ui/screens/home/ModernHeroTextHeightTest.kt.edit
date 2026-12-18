@@ -1,0 +1,5 @@
+<<<< Arc
+        assertTrue(room < heroBlock(portrait = true, lines = 4))
+==== ours
+        // Nuvio Mod: no upper bound: the rows area is one row tall, so the hero gets the rest (Arc's left < 4 lines).
+>>>>

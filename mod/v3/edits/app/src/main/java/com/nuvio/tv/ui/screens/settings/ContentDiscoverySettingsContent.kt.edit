@@ -1,0 +1,14 @@
+<<<< Arc
+            )
+            SettingsActionRow(
+==== ours
+            )
+            if (ModHiddenSettings.shown(R.string.settings_media_servers)) SettingsActionRow( // Nuvio Mod: not used
+>>>>
+<<<< Arc
+            }
+            SettingsActionRow(
+==== ours
+            }
+            if (ModHiddenSettings.shown(R.string.party_title)) SettingsActionRow( // Nuvio Mod: not used
+>>>>
