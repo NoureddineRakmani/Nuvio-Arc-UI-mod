@@ -33,7 +33,7 @@ All commands work in the normal terminal (fish is fine).
 | `bash ~/nuvio-try keep` | Build and install with my edits as they are now (`keep smooth`, `keep fast` also work). `keep quick` (~2 min): like `fast` without R8 and without pre-compiling on the box, to check looks and behaviour — not to judge speed. |
 | `bash ~/nuvio-try save "what I changed"` | Compiles, runs the mod's tests and the tests of the files you changed (a failing test stops the save), sends my changes to GitHub (`dev`). |
 | `bash ~/nuvio-try discard` | Throws your unsaved edits away and gives a fresh copy. |
-| `bash ~/nuvio-try update` | Arc released a new version: moves my changes onto it and compiles. If one of my edits clashes with Arc's change, nothing changes and it lists the files: tell Claude. Then `keep fast` to try and `save` to keep. |
+| `bash ~/nuvio-try update` | Arc released a new version: moves my changes onto it and compiles. If one of my edits clashes with Arc's change, nothing changes and it lists the files: tell Claude. It also says when Arc changed one of the screens I redesigned whole (Home hero, glass, top menu): tell Claude, the app works meanwhile. Then `keep fast` to try and `save` to keep. |
 | `bash ~/nuvio-try` / `smooth` / `fast` | Fresh copy from GitHub, build, install. **Refuses to run if you have unsaved edits**, so nothing is lost by accident. |
 
 Good to know

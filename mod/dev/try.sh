@@ -3,7 +3,7 @@
 #   App name: "PG Prime Test"   package: com.nuvio.tv.test.dev
 # It never touches Nuvio, Nuvio Arc or Nuvio Mod.
 set -euo pipefail
-ROOT="$HOME/nuvio-mod-dev"
+ROOT="${NUVIO_ROOT:-$HOME/nuvio-mod-dev}"   # NUVIO_ROOT: only for testing try.sh in a sandbox
 MINE="$ROOT/mine"
 SAVED="$MINE/mod/v3"           # my changes as on GitHub (dev)
 ED="$ROOT/v3/mod"              # my changes being edited: edit here
@@ -75,6 +75,7 @@ prepare() {
 make_work() {
   local tag; tag=$(tr -d '[:space:]' < "$ED/arc-base")
   arc_tag "$tag"
+  local t; for t in $(awk '{print $1}' "$ED/whole-base" 2>/dev/null | sort -u); do arc_tag "$t"; done  # to compare the screens kept whole
   step "Making the app's code: Arc $tag + my changes"
   python3 "$ED/make.py" "$ARCGIT" "$WORK" || fail "My changes could not be put on Arc $tag (above). Tell Claude."
   if grep -qE '^(kept|arc|off): ' "$WORK/mod-report.txt"; then
@@ -243,7 +244,11 @@ then: bash ~/nuvio-try save \"$msg\""
   if has_unsaved_edits; then
     step "Checking GitHub for newer changes"
     git -C "$MINE" fetch -q --depth 1 origin dev
-    if [ "$(git -C "$MINE" rev-parse FETCH_HEAD)" != "$(sed -n 1p "$MARK")" ]; then
+    local fresh from; fresh=$(git -C "$MINE" rev-parse FETCH_HEAD); from=$(sed -n 1p "$MARK")
+    # Only a change to my changes (mod/v3) since this copy was made matters; commits of tools or notes (mod/dev,
+    # the workflow) don't, as long as this PC's copy of the fork is up to date (the starter does that).
+    if [ "$fresh" != "$from" ] && { [ "$(git -C "$MINE" rev-parse HEAD)" != "$fresh" ] \
+         || [ "$(git -C "$MINE" rev-parse -q --verify "$fresh:mod/v3")" != "$(git -C "$MINE" rev-parse -q --verify "$from:mod/v3" 2>/dev/null || true)" ]; }; then
       fail "My changes on GitHub changed since this copy was made (saved from somewhere else). Nothing was saved;
 your edits are still in ~/nuvio-mod-dev/v3/mod. Tell Claude."
     fi
@@ -297,6 +302,9 @@ print(best["tag_name"] if best else "")' 2>/dev/null || true)
   fi
   make_work
   compile_check
+  step "Arc's changes to the screens I keep whole (Home hero, glass, top menu)"
+  python3 "$ED/whole.py" "$ARCGIT" "$want" && echo "None: nothing to bring over." \
+    || printf '\033[1;33mTell Claude: "look at Arc %s'"'"'s changes to the whole screens"\033[0m (the app works without them).\n' "$want"
   printf '\n\033[1;32mMy changes are on Arc %s.\033[0m Try it: bash ~/nuvio-try keep fast   then: bash ~/nuvio-try save "Arc %s"\n' "$want" "$want"
 }
 

@@ -20,7 +20,10 @@ leave edits in arc if they are gonna conflict again". Now `mod/v3` (see CLAUDE.m
   slowness she feels on scroll/glide/player is the older glide cost, in both builds.
 - `try.sh`: `edit` / `open <path>` / `check` / `keep` / `save` / `discard` / `update` on `v3/mod`; CI builds from
   `mod/v3` and refuses to release when an edit doesn't fit Arc (kept/arc/off in `mod-report.txt`).
-- Known: brand.py notes Arc renamed `app_logo_wordmark` to .webp, so her wordmark picture no longer replaces Arc's.
+- Audit after (her ask "can you do better"): brand.py's "picture no longer in Arc" note was false (Arc's wordmark became
+  .webp; Android matches by name: her picture is in the APK, pixels checked) — brand.py now compares like Android.
+  The 3 whole screens: all caught up with Arc 6.1 (checked line by line), now tracked by `whole-base`/`whole.py`.
+  CI gained test runs (any branch but main). `try.sh save` run end to end in a sandbox (`NUVIO_ROOT`, local fake GitHub).
 
 ## 2026-11-15 — future-proofing pass (after an audit she asked for: "no janky patches, future proof")
 Measured before: on Arc 1.2.0-arc.1 patches 05, 07, 08 failed in CI. Causes and what changed:

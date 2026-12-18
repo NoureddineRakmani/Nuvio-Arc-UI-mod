@@ -51,7 +51,8 @@ Arc's code is never edited or copied into the repo. `mod/v3/make.py <arc.git> <w
 release tag and writes the app's code to a thrown-away folder, from:
 - `files/` — our own whole files at their place in Arc's tree (`Mod*.kt`, `ModLook.kt`, `ui/v3/Controls.kt`…), and the
   3 Arc screens we redesigned whole (`ModernHomeHero.kt`, `NuvioGlassSurface.kt`, `V2TopNavigation.kt`: Arc's changes to
-  those do not reach us; `make.py` reports when Arc changes one).
+  those do not reach us). `whole-base` says which Arc version each has caught up with; `make.py` reports, and
+  `whole.py <arc.git>` writes as one diff, every Arc change since, until `whole.py done <tag>` records it was looked at.
 - `edits/<same path>.edit` — small changes to Arc's files (`<<<< Arc` lines / `==== ours` lines / `>>>>`), put on Arc's
   current file at each build (`edits.py`). They never touch Arc's import lines: `imports.py` adds what our lines need on
   the package line (an edit naming a Flow's `map` etc. says `# import kotlinx.coroutines.flow.map` on a first line).
@@ -83,6 +84,11 @@ there (`git -C ~/nuvio-mod-dev/mine commit` + `push origin HEAD:dev`), not throu
 merge where Arc touched nearby lines) and rewrites it against it, then make + compile. When an edit clashes nothing
 changes and the files are listed: merge those by hand (`pack.py open`, fix, close), then `keep fast`, `save`. CI does
 the same merge at each build and **refuses to release** when an edit doesn't fit (opens the failure issue).
+`update` then shows Arc's changes to the 3 whole screens (`v3/<tag>-whole.diff`): bring over what shows in PG Prime's
+look (`ModFixedAppearance` fixes Cinematic Glass + top menu: Liquid Glass/Obsidian/Pure Black/side menu never show), then
+`python3 v3/mod/whole.py done <tag>` and `save`.
+**CI test run** (no release, failure issue untouched): `gh workflow run build-my-nuvio.yml --ref dev` (any branch but
+`main` is a test; on `main` tick "Test only"). Use it after changing the workflow, before publishing to `main`.
 
 **Name and icons are not in mod/v3.** `mod/dev/brand.py` (run by `try.sh` at every build and by CI) writes
 `<work>/mod-brand/res`: every text that names the app, renamed, + the pictures from `mod/brand/res`; the build puts

@@ -106,6 +106,10 @@ jobs:
             echo "My changes are made on Arc $base; merging them onto $tag."
             git -C arc.git fetch -q --depth 1 origin "refs/tags/$base:refs/tags/$base" || echo "::warning::Could not download Arc $base; merging is limited."
           fi
+          # The Arc versions the screens I keep whole have caught up with (mod/v3/whole-base), to show Arc's changes since.
+          for t in $(awk '{print $1}' mine/mod/v3/whole-base | sort -u); do
+            git -C arc.git rev-parse -q --verify "refs/tags/$t" >/dev/null || git -C arc.git fetch -q --depth 1 origin "refs/tags/$t:refs/tags/$t" || true
+          done
 
       - name: Put my changes on it (mod/v3)
         if: steps.arc.outputs.skip == 'false'
