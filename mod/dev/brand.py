@@ -119,18 +119,21 @@ def main():
     art = mod / "brand/res"
     images = 0
     missing = []
+    # Android knows a picture by its folder and name, not its file type (Arc's .webp is replaced by my .png).
+    res_id = lambda rel: (rel.parent.as_posix(), rel.name.split(".")[0])
+    arc_ids = {res_id(p.relative_to(src)) for p in src.rglob("*") if p.is_file()}
     for f in sorted(p for p in art.rglob("*") if p.is_file()):
         rel = f.relative_to(art)
-        if not (src / rel).exists():
+        if res_id(rel) not in arc_ids:
             missing.append(str(rel))
         (out / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(f, out / rel)
         images += 1
-    ours = {p.relative_to(art).as_posix() for p in art.rglob("*") if p.is_file()}
+    ours = {res_id(p.relative_to(art)) for p in art.rglob("*") if p.is_file()}
     new_in_arc = sorted(
         p.relative_to(src).as_posix() for p in src.rglob("*")
         if p.is_file() and re.match(r"(ic_launcher|banner|arc_launcher_foreground|app_logo_wordmark)", p.name)
-        and p.suffix in (".png", ".webp") and p.relative_to(src).as_posix() not in ours)
+        and p.suffix in (".png", ".webp") and res_id(p.relative_to(src)) not in ours)
 
     # 3. Tell the build about the extra folder (highest priority: above Arc's own and its debug texts).
     gradle = arc / "app/build.gradle.kts"

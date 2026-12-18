@@ -7,6 +7,8 @@ name: Build my Nuvio
 #   3. Builds it as a SEPARATE app: "PG Prime" (package com.nuvio.tv.test.mod),
 #      signed with my own key, with its built-in updater pointed at this repository.
 #   4. Publishes it as a release here, so the app updates itself on the TV.
+# Test run (publishes nothing, leaves the failure notice alone): "Run workflow" on any branch other than main,
+# or with "Test only" ticked — e.g. gh workflow run build-my-nuvio.yml --ref dev
 # It never builds anything that could replace the official Nuvio (com.nuvio.tv)
 # or Nuvio Arc (com.nuvio.tv.test): the build stops if the package name is wrong.
 
@@ -14,6 +16,11 @@ on:
   schedule:
     - cron: "23 */6 * * *"
   workflow_dispatch:
+    inputs:
+      test_only:
+        description: "Test only: build and check, publish nothing (always so on branches other than main)"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -35,6 +42,7 @@ env:
   EXPECTED_PACKAGE: com.nuvio.tv.test.mod
   APP_LABEL: PG Prime
   GH_TOKEN: ${{ github.token }}
+  TEST_ONLY: ${{ github.ref != 'refs/heads/main' || inputs.test_only == true }}
 
 jobs:
   build:
@@ -74,7 +82,10 @@ jobs:
 
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "key=$key" >> "$GITHUB_OUTPUT"
-          if [ "$key" = "$last_key" ] && [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+          if [ "$TEST_ONLY" = "true" ]; then
+            echo "TEST RUN of $GITHUB_REF_NAME on Arc $tag: builds and checks, publishes nothing."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          elif [ "$key" = "$last_key" ] && [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
             echo "Nothing new since the last build ($key). Stopping here."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
@@ -221,7 +232,7 @@ jobs:
           done
 
       - name: Publish the release
-        if: steps.arc.outputs.skip == 'false'
+        if: steps.arc.outputs.skip == 'false' && env.TEST_ONLY != 'true'
         working-directory: arc
         run: |
           set -euo pipefail
@@ -243,7 +254,7 @@ jobs:
       # PG Prime update came out). Now a failure opens an issue here (GitHub sends a notification), or adds to the
       # open one; the next successful build closes it.
       - name: Tell me when the build fails
-        if: failure()
+        if: failure() && env.TEST_ONLY != 'true'
         run: |
           set -uo pipefail
           title="Automatic build failed: PG Prime did not update"
@@ -262,7 +273,7 @@ jobs:
           fi
 
       - name: Close the failure notice once a build works again
-        if: success()
+        if: success() && env.TEST_ONLY != 'true'
         run: |
           set -uo pipefail
           title="Automatic build failed: PG Prime did not update"
