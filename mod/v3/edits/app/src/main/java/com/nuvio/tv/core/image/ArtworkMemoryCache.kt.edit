@@ -1,5 +1,28 @@
 # optional: if Arc changes these lines, the build goes on with Arc's own and says so
 <<<< Arc
+    private var foldersOpen = 0
+==== ours
+    private var foldersOpen = 0
+    private var modLastTrimMs = Long.MIN_VALUE / 2 // Nuvio Mod: last open-files step back (see set)
+>>>>
+<<<< Arc
+        if (OpenFilesGuard.isHigh()) small.trimToSize(small.size / 2)
+==== ours
+        // Nuvio Mod: one step back per open-files reading (it is refreshed every 5 s), not one per picture stored: with
+        // the reading still high, each new poster halved them again, 41-123 times in a row, and every poster was
+        // decoded again (box log 2026-12-18). The open files stayed at 500-650 with no poster kept, so the cut stays gentle.
+        if (OpenFilesGuard.isHigh() && now() - modLastTrimMs >= MOD_TRIM_EVERY_MS) {
+            modLastTrimMs = now()
+            small.trimToSize(small.size / 2)
+        }
+>>>>
+<<<< Arc
+        const val FOLDER_POSTER_CAP = 120
+==== ours
+        const val FOLDER_POSTER_CAP = 120
+        private const val MOD_TRIM_EVERY_MS = 5_000L // Nuvio Mod: OpenFilesGuard's refresh
+>>>>
+<<<< Arc
         private fun largeBudget(total: Long) = maxOf(total / 4, minOf(8L * 1024 * 1024, total / 2))
 ==== ours
         // Nuvio Mod: with the big boxes' cache, room for ten 1920x1080 Home pictures, at most half (a quarter held ~5,
