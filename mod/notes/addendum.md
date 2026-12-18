@@ -24,6 +24,9 @@ leave edits in arc if they are gonna conflict again". Now `mod/v3` (see CLAUDE.m
   .webp; Android matches by name: her picture is in the APK, pixels checked) — brand.py now compares like Android.
   The 3 whole screens: all caught up with Arc 6.1 (checked line by line), now tracked by `whole-base`/`whole.py`.
   CI gained test runs (any branch but main). `try.sh save` run end to end in a sandbox (`NUVIO_ROOT`, local fake GitHub).
+- Found by the first CI test run (150 edits on GitHub vs 151 here): the repo's `**/build/` ignore rule hid
+  `edits/.../core/build/AppFeaturePolicy.kt.edit` (donation features off) from GitHub since 21b9777052; local builds
+  had it, CI builds would not. Fixed: `mod/v3/.gitignore` (`!build/`), and `save` stops if git would leave a file out.
 
 ## 2026-11-15 — future-proofing pass (after an audit she asked for: "no janky patches, future proof")
 Measured before: on Arc 1.2.0-arc.1 patches 05, 07, 08 failed in CI. Causes and what changed:
