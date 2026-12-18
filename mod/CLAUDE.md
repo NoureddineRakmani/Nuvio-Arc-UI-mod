@@ -114,10 +114,11 @@ would make the edit clash with Arc's next edit of them.
   `adb logcat -d -v time -s NuvioDetails:V MetaDetailsViewModel:V StreamScreenViewModel:V`.
 - Prefer a log over reasoning about what *might* happen.
 
-## Where things stand (2026-12-18)
-`mod/v3` saved to `dev` (replaces `mod/patches`); built and on her TV, measured against the previous build (no
-regression: cold start, Home scroll, details glide, player controls — `v3/apks/bench.sh`). `main` not published yet:
-the release build switches to v3 when `dev` goes to `main` (her OK). Newest notes: `notes/addendum.md`.
+## Where things stand (2026-12-18, evening)
+`main` = PG Prime 1.2.0-arc.6.1.mod.103, the first release built from `mod/v3` (published 2026-12-18 17:52 UTC).
+`dev` has more, not on `main` yet (her OK first): English + French only, no built-in Usenet, poster decode fix, update
+install feedback + one-install-at-a-time guard (`ModUpdateInstallGuard`). Newest notes: `notes/addendum.md`.
+CI: releases (main) and test runs (any other branch, every push to dev) queue apart; notes/READMEs/voice pushes build nothing.
 
 ## Settled — do not propose again (checked 2026-12-18)
 - "Coming up" card opening S1 E1: **dropped by her** (2026-12-11).

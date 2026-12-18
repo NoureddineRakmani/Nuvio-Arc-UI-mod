@@ -42,6 +42,15 @@ leave edits in arc if they are gonna conflict again". Now `mod/v3` (see CLAUDE.m
   read; Arc's enum unchanged 6.0 -> 6.1; not reproduced). If it happens in the real app: log first.
 - Fork cleaned: only `mod/`, the workflow, README (PG Prime's), LICENSE (GPL-3.0). PC: old `arc`, `arc-v3` (14 GB)
   deleted; their changes in `~/nuvio-mod-dev/v3/backups/`.
+- Update install measured on her box (mod.103, 2026-12-18 19:44, TV log): no sign the press registered, so she
+  pressed again; the APK was checked 4 times, two install sessions ran (one broke on the shared `update.dm`), the box
+  compiled the app twice (19:45:17-19:47:17, then 19:47:21-19:49:39) and the second install closed the app she had
+  just reopened: ~5 min instead of ~2.5. One compile with our compile-all profile = ~2 min. Press -> app closed: ~40 s.
+  Fix (dev): `ModUpdateInstallGuard` (one install at a time, every route: press, after download, idle job; Arc's retry
+  after a failure still goes), "Installing…" from the press itself, cleared on every path that doesn't install and
+  3 min after the hand-off if Android refused. Check at her first real update after publish.
+- CI: releases and test runs queue apart (a waiting run is dropped by a newer one in the same group: a dev push could
+  have dropped a waiting release); notes/READMEs/voice pushes build nothing.
 
 ## 2026-11-15 — future-proofing pass (after an audit she asked for: "no janky patches, future proof")
 Measured before: on Arc 1.2.0-arc.1 patches 05, 07, 08 failed in CI. Causes and what changed:

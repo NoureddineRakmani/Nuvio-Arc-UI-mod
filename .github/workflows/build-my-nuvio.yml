@@ -24,8 +24,12 @@ on:
   push:
     # main: release. dev: test run on every save (builds and checks, publishes nothing), so a problem shows at once.
     branches: [main, dev]
+    # Notes, READMEs and PG Voice (a separate app) never change PG Prime: no build for those.
     paths:
       - "mod/**"
+      - "!mod/notes/**"
+      - "!mod/voice/**"
+      - "!mod/**/*.md"
       - ".github/workflows/build-my-nuvio.yml"
 
 permissions:
@@ -33,9 +37,11 @@ permissions:
   actions: write
   issues: write # failure notice (last steps)
 
+# Releases (main) and test runs (other branches) queue apart, so a test never holds up or replaces a waiting release
+# (GitHub keeps one waiting run per group and drops the older). A newer test replaces a running one: only the latest counts.
 concurrency:
-  group: build-my-nuvio
-  cancel-in-progress: false
+  group: build-my-nuvio-${{ github.ref == 'refs/heads/main' && 'release' || 'test' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   UPSTREAM_REPO: ysosrs123/NuvioTV-Fork
