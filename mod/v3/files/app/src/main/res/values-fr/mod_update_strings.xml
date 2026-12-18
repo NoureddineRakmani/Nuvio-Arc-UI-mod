@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nuvio Mod: update banner after Install is pressed (optimized install: the app closes, Android 10+ cannot reopen it) -->
+<resources>
+    <string name="mod_update_installing">Installation… L’application va se fermer. Rouvrez-la dans 1 à 3 minutes, quand Android aura terminé.</string>
+    <string name="mod_update_installing_short">Installation…</string>
+</resources>

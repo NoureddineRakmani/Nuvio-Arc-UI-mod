@@ -1,5 +1,11 @@
 # optional: if Arc changes these lines, the build goes on with Arc's own and says so
 <<<< Arc
+    val isDownloading: Boolean = false,
+==== ours
+    val isDownloading: Boolean = false,
+    val modInstalling: Boolean = false, // Nuvio Mod: Install pressed, the app is about to close (shown on the banner)
+>>>>
+<<<< Arc
     val autoInstallEnabled: Boolean = false,
 ==== ours
     val autoInstallEnabled: Boolean = true, // Nuvio Mod: as UpdatePreferences
@@ -10,4 +16,17 @@
                 } else {
                     // Nuvio Mod: the "updated" banner also after an install she started (was: idle installs only).
                     _uiState.value.update?.let { updatePreferences.setAutoInstalledTag(it.tag, it.versionCode) }
+                    // Nuvio Mod: the press shows at once; handing the update to Android takes seconds before the app closes.
+                    _uiState.update { it.copy(modInstalling = true) }
+>>>>
+<<<< Arc
+                        .recoverCatching {
+==== ours
+                        .recoverCatching {
+                            _uiState.update { s -> s.copy(modInstalling = false) } // Nuvio Mod: Android's installer screen takes over
+>>>>
+<<<< Arc
+                _uiState.update { it.copy(errorMessage = error.message, showBanner = true) }
+==== ours
+                _uiState.update { it.copy(errorMessage = error.message, showBanner = true, modInstalling = false) } // Nuvio Mod: + modInstalling
 >>>>

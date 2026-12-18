@@ -1,0 +1,17 @@
+<<<< Arc
+        isInstalledUpdate -> stringResource(R.string.update_installed_automatically)
+==== ours
+        isInstalledUpdate -> stringResource(R.string.update_installed_automatically)
+        state.modInstalling -> stringResource(R.string.mod_update_installing) // Nuvio Mod: Install pressed
+>>>>
+<<<< Arc
+                            state.isDownloading -> Unit
+==== ours
+                            state.isDownloading || state.modInstalling -> Unit // Nuvio Mod: + modInstalling
+>>>>
+<<<< Arc
+                        text = when {
+==== ours
+                        text = when {
+                            state.modInstalling -> stringResource(R.string.mod_update_installing_short) // Nuvio Mod
+>>>>
