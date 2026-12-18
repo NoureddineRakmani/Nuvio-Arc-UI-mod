@@ -11,6 +11,7 @@ and nothing is ever written back to it. The work folder is thrown-away material:
   look.py          our buttons are the default: in every file the TV library's Button/Card/Surface/IconButton mean ours
                    (ui/v3/Controls.kt); only calls that draw a look of their own stay the library's
   app.gradle.kts   added at the end of Arc's app/build.gradle.kts
+  gradle.properties  added at the end of Arc's gradle.properties (Arc's build switches, e.g. Usenet off)
   arc-base         the Arc version our files and edits are made on
   whole-base       for each Arc screen kept whole in files/, the Arc version it has caught up with (whole.py)
 The report (what was merged, kept from the older Arc, left to Arc, or changed by Arc under a file of ours) is printed
@@ -66,6 +67,8 @@ for e in under('edits'):
     out[f] = (t.encode('utf8'), 0o644)
     if how != 'ok': report.append(f'{how}: {f}')
 g = 'app/build.gradle.kts'; out[g] = (now[g][0].rstrip(b'\n') + b'\n\n' + open(M + 'app.gradle.kts', 'rb').read(), 0o644)
+if os.path.exists(M + 'gradle.properties'):
+    g = 'gradle.properties'; out[g] = (now.get(g, (b'', 0o644))[0].rstrip(b'\n') + b'\n\n' + open(M + 'gradle.properties', 'rb').read(), 0o644)
 
 swapped = []
 for f in list(out):
