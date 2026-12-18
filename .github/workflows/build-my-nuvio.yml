@@ -7,7 +7,7 @@ name: Build my Nuvio
 #   3. Builds it as a SEPARATE app: "PG Prime" (package com.nuvio.tv.test.mod),
 #      signed with my own key, with its built-in updater pointed at this repository.
 #   4. Publishes it as a release here, so the app updates itself on the TV.
-# Test run (publishes nothing, leaves the failure notice alone): "Run workflow" on any branch other than main,
+# Test run (publishes nothing, leaves the failure notice alone): every push to dev, "Run workflow" on any branch other than main,
 # or with "Test only" ticked — e.g. gh workflow run build-my-nuvio.yml --ref dev
 # It never builds anything that could replace the official Nuvio (com.nuvio.tv)
 # or Nuvio Arc (com.nuvio.tv.test): the build stops if the package name is wrong.
@@ -22,7 +22,8 @@ on:
         type: boolean
         default: false
   push:
-    branches: [main]
+    # main: release. dev: test run on every save (builds and checks, publishes nothing), so a problem shows at once.
+    branches: [main, dev]
     paths:
       - "mod/**"
       - ".github/workflows/build-my-nuvio.yml"
