@@ -18,13 +18,14 @@ NAME="PG Prime"          # the app's name inside its texts
 LABEL="PG Prime Test"    # the name under the test app's icon
 START=$(date +%s)
 # Commands (see mod/README.md, "Editing it yourself"):
-#   bash ~/nuvio-try [smooth|fast|quick] fresh copy of my changes from GitHub, build, install
+#   bash ~/nuvio-try [fast]            fresh copy of my changes from GitHub, build, install
 #   bash ~/nuvio-try edit              fresh copy, no build: then edit in ~/nuvio-mod-dev/v3/mod
 #   bash ~/nuvio-try open <path>       one of Arc's files I changed, whole in v3/mod/files, to edit it there
 #   bash ~/nuvio-try check             make the app's code and compile it (no app, no install): ~1 min
-#   bash ~/nuvio-try keep [smooth|fast|quick] build and install with my edits as they are now
-#        quick = like fast but without R8 and without pre-compiling on the box (~2 min): to check looks and
-#                behaviour; it can be a little less smooth, so never use it to judge speed
+#   bash ~/nuvio-try keep [fast]       build and install with my edits as they are now
+#        (no word) = quick build: optimized like the real app but without R8, quick to make: looks and behaviour,
+#                    a little less smooth, so never use it to judge speed
+#        fast      = fully optimized, like the real releases (several minutes): speed, animations, before publishing
 #   bash ~/nuvio-try save "note"       test my edits and send them to GitHub (dev)
 #   bash ~/nuvio-try discard           throw my unsaved edits away and start from a fresh copy
 #   bash ~/nuvio-try update [tag]      move my changes onto the newest Arc release (or the one named)
@@ -33,8 +34,8 @@ CMD="${1:-}"
 case "$CMD" in
   trace) exec bash "$(dirname "$0")/trace.sh" ;;
   edit|open|check|keep|save|discard|update) shift ;;
-  ""|smooth|fast|quick) CMD="build" ;;
-  *) printf 'Unknown command "%s". Use: smooth, fast, quick, edit, open, check, keep, save, discard, update, trace\n' "$CMD"; exit 1 ;;
+  ""|fast|smooth|quick) CMD="build" ;;  # smooth = fast, quick = the default (older names)
+  *) printf 'Unknown command "%s". Use: fast, edit, open, check, keep, save, discard, update, trace\n' "$CMD"; exit 1 ;;
 esac
 shopt -s nullglob
 MARK="$ROOT/v3/base"         # line 1: GitHub commit the edit copy came from; line 2: fingerprint of that copy
@@ -75,11 +76,12 @@ prepare() {
 make_work() {
   local tag; tag=$(tr -d '[:space:]' < "$ED/arc-base")
   arc_tag "$tag"
-  local t; for t in $(awk '{print $1}' "$ED/whole-base" 2>/dev/null | sort -u); do arc_tag "$t"; done  # to compare the screens kept whole
+  local t; for t in $(awk '{print $1}' "$ED/caught-up" 2>/dev/null | sort -u); do arc_tag "$t"; done  # to show Arc's changes waiting (caught.py)
   step "Making the app's code: Arc $tag + my changes"
   python3 "$ED/make.py" "$ARCGIT" "$WORK" || fail "My changes could not be put on Arc $tag (above). Tell Claude."
-  if grep -qE '^(kept|arc|off): ' "$WORK/mod-report.txt"; then
-    printf '\033[1;33mSome of my changes did not fit Arc as they are (lines above starting kept/arc/off). Tell Claude.\033[0m\n'
+  # Ours always wins: where Arc changed the same lines as mine, mine are used and Arc's change waits for a look.
+  if grep -qE '^(ours|kept): ' "$WORK/mod-report.txt"; then
+    printf '\033[1;33mArc changed the same lines as some of mine (lines above starting ours/kept): mine are in the app; Arc'"'"'s change to those lines waits. Tell Claude: "look at Arc'"'"'s waiting changes".\033[0m\n'
   fi
 }
 
@@ -132,29 +134,20 @@ python3 "$MINE/mod/dev/brand.py" "$WORK" "$MINE/mod" --name "$NAME" --app-name "
   || fail "Could not prepare the test app's name and icons. Tell Claude."
 build_env
 
-#   bash ~/nuvio-try          quick build (fast to make, the app is a bit laggy)
-#   bash ~/nuvio-try smooth   quick build + pre-compiled on the TV
-#   bash ~/nuvio-try fast     fully optimized build, like the real releases (takes longer to make)
-#   bash ~/nuvio-try quick    like fast without R8 and box pre-compile (~2 min): looks/behaviour only, not speed
 # Test builds only (CI never sets these): no lint scan (it never changes the app), and only the box's ABI.
 DEV_PROPS=(-PmodDevBuild=true)
 adb connect "$BOX" >/dev/null 2>&1 || true
 box_abi=$(adb -s "$BOX" shell getprop ro.product.cpu.abi 2>/dev/null | tr -d '\r' || true)
 [ -n "$box_abi" ] && DEV_PROPS+=("-PmodAbi=$box_abi")
-if [ "$MODE" = "fast" ] || [ "$MODE" = "quick" ]; then
-  if [ "$MODE" = "quick" ]; then
-    step "Building the quick check version (no R8: for looks and behaviour, not for speed)"
-    DEV_PROPS+=(-PmodQuick=true)
-  else
-    step "Building the fully optimized version (several minutes)"
-  fi
-  ( cd "$WORK" && CI_USE_DEBUG_SIGNING=true ./gradlew :app:assembleFullRelease "-PnuvioAppIdSuffix=$SUFFIX" "${DEV_PROPS[@]}" "${GRADLE_MEM[@]}" --console=plain -q ) || fail "The build failed. Copy the red lines above to Claude."
-  APK_DIR="$WORK/app/build/outputs/apk/full/release"; APK_KIND="release"
+[ "$MODE" = "smooth" ] && MODE=fast
+if [ "$MODE" = "fast" ]; then
+  step "Building the fully optimized version (several minutes)"
 else
-  step "Building (first time: 15-30 min, after that much faster)"
-  ( cd "$WORK" && ./gradlew :app:assembleFullDebug "-PnuvioAppIdSuffix=$SUFFIX" "${GRADLE_MEM[@]}" --console=plain -q ) || fail "The build failed. Copy the red lines above to Claude."
-  APK_DIR="$WORK/app/build/outputs/apk/full/debug"; APK_KIND="debug"
+  step "Building the quick version (no R8: for looks and behaviour, not for speed)"
+  DEV_PROPS+=(-PmodQuick=true)
 fi
+( cd "$WORK" && CI_USE_DEBUG_SIGNING=true ./gradlew :app:assembleFullRelease "-PnuvioAppIdSuffix=$SUFFIX" "${DEV_PROPS[@]}" "${GRADLE_MEM[@]}" --console=plain -q ) || fail "The build failed. Copy the red lines above to Claude."
+APK_DIR="$WORK/app/build/outputs/apk/full/release"; APK_KIND="release"
 
 step "Installing on the TV box"
 adb connect "$BOX" >/dev/null || true
@@ -166,13 +159,14 @@ pkg=$("$aapt2" dump packagename "$apk")
 [ "$pkg" = "$EXPECTED" ] || fail "Built package is $pkg, expected $EXPECTED. Not installing."
 adb -s "$BOX" install -r "$apk"
 
-# Quick builds skip the slow "optimize" step of real releases, so let the TV box pre-compile the app instead.
-if [ "$MODE" = "smooth" ] || [ "$MODE" = "fast" ]; then
-  step "Optimizing the app on the TV box (1-3 min)"
+# A real update has the box compile the whole app while installing (our compile-all profile); adb installs don't, so
+# the fast build is compiled the same way here, to be compared with the real app.
+if [ "$MODE" = "fast" ]; then
+  step "Optimizing the app on the TV box (about 2 min)"
   adb -s "$BOX" shell cmd package compile -m speed -f "$EXPECTED" || echo "Optimizing failed - the app still works, just slower."
   adb -s "$BOX" shell am force-stop "$EXPECTED" || true
 else
-  echo "(Quick build: the app may feel laggy. Smoother: bash ~/nuvio-try smooth  -  fully optimized: bash ~/nuvio-try fast)"
+  echo "(Quick build: for looks and behaviour. Speed and animations: bash ~/nuvio-try keep fast)"
 fi
 adb -s "$BOX" shell monkey -p "$EXPECTED" -c android.intent.category.LEANBACK_LAUNCHER 1 >/dev/null 2>&1 || true
 END=$(date +%s)
@@ -282,8 +276,8 @@ then: bash ~/nuvio-try save"
 }
 
 # Moves my changes onto another Arc release (the newest by default): every small edit is put on Arc's new file
-# (merged with Arc's changes where they touch nearby lines) and written again against it. Nothing changes when one
-# of them clashes with Arc's own change: the list is for Claude.
+# (merged with Arc's changes; where Arc changed the same lines, mine win) and written again against it. It never stops
+# on a clash: Arc's changes that mine overrode are listed (caught-up) and shown as one diff, for Claude to bring over.
 update_arc() {
   local want="${1:-}" base
   base=$(tr -d '[:space:]' < "$ED/arc-base")
@@ -299,16 +293,12 @@ print(best["tag_name"] if best else "")' 2>/dev/null || true)
   if [ "$want" = "$base" ]; then echo "My changes are already on Arc $base."; return 0; fi
   arc_tag "$base"; arc_tag "$want"
   step "Moving my changes from Arc $base to Arc $want"
-  if ! python3 "$ED/rebase.py" "$ARCGIT" "$want"; then
-    printf '\n\033[1;31mArc %s changed the same lines as my changes (list above).\033[0m Nothing was changed.\n' "$want"
-    echo "Tell Claude: \"finish the update to Arc $want\"."
-    exit 1
-  fi
+  python3 "$ED/rebase.py" "$ARCGIT" "$want" || fail "The edits could not be moved (above). Tell Claude."
   make_work
   compile_check
-  step "Arc's changes to the screens I keep whole (Home hero, glass, top menu)"
-  python3 "$ED/whole.py" "$ARCGIT" "$want" && echo "None: nothing to bring over." \
-    || printf '\033[1;33mTell Claude: "look at Arc %s'"'"'s changes to the whole screens"\033[0m (the app works without them).\n' "$want"
+  step "Arc's changes waiting for a look (screens I keep whole, lines where mine won)"
+  python3 "$ED/caught.py" "$ARCGIT" "$want" && echo "None: nothing to bring over." \
+    || printf '\033[1;33mTell Claude: "look at Arc %s'"'"'s waiting changes"\033[0m (the app works without them, all of mine is in).\n' "$want"
   printf '\n\033[1;32mMy changes are on Arc %s.\033[0m Try it: bash ~/nuvio-try keep fast   then: bash ~/nuvio-try save "Arc %s"\n' "$want" "$want"
 }
 

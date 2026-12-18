@@ -3,12 +3,13 @@ name: Build my Nuvio
 # What this does, every 6 hours (or when I push a change, or press "Run workflow"):
 #   1. Finds the newest Nuvio Arc release.
 #   2. Downloads Arc's source for that release and puts my changes on it (mod/v3: my own files and small edits
-#      to Arc's files, combined by mod/v3/make.py). If one of my edits clashes with Arc's new code, it stops here.
+#      to Arc's files, combined by mod/v3/make.py). Mine always win: where Arc changed the same lines, mine are used
+#      and Arc's change waits for a look (a notice lists it). Then my tests run; a failing test stops the release.
 #   3. Builds it as a SEPARATE app: "PG Prime" (package com.nuvio.tv.test.mod),
 #      signed with my own key, with its built-in updater pointed at this repository.
 #   4. Publishes it as a release here, so the app updates itself on the TV.
-# Test run (publishes nothing, leaves the failure notice alone): every push to dev, "Run workflow" on any branch other than main,
-# or with "Test only" ticked — e.g. gh workflow run build-my-nuvio.yml --ref dev
+# Test run (publishes nothing, leaves the notices alone; no R8, so quicker): every push to dev, "Run workflow" on any
+# branch other than main, or with "Test only" ticked — e.g. gh workflow run build-my-nuvio.yml --ref dev
 # It never builds anything that could replace the official Nuvio (com.nuvio.tv)
 # or Nuvio Arc (com.nuvio.tv.test): the build stops if the package name is wrong.
 
@@ -113,8 +114,8 @@ jobs:
             echo "My changes are made on Arc $base; merging them onto $tag."
             git -C arc.git fetch -q --depth 1 origin "refs/tags/$base:refs/tags/$base" || echo "::warning::Could not download Arc $base; merging is limited."
           fi
-          # The Arc versions the screens I keep whole have caught up with (mod/v3/whole-base), to show Arc's changes since.
-          for t in $(awk '{print $1}' mine/mod/v3/whole-base | sort -u); do
+          # The Arc versions whose changes have been looked at (mod/v3/caught-up), to show Arc's changes since.
+          for t in $(awk '{print $1}' mine/mod/v3/caught-up | sort -u); do
             git -C arc.git rev-parse -q --verify "refs/tags/$t" >/dev/null || git -C arc.git fetch -q --depth 1 origin "refs/tags/$t:refs/tags/$t" || true
           done
 
@@ -124,13 +125,10 @@ jobs:
           set -euo pipefail
           # Arc's code + my own files + my small edits to Arc's files, written to ./arc (mod/v3/make.py).
           python3 mine/mod/v3/make.py arc.git arc "${{ steps.arc.outputs.tag }}"
-          # Never release with one of my changes missing: an edit Arc's new code clashes with (kept from the older
-          # Arc, or given way to Arc's own) stops the build here, and the failure notice below says so.
-          if grep -E '^(kept|arc|off): ' arc/mod-report.txt; then
-            echo "::error::Some of my changes do not fit Arc ${{ steps.arc.outputs.tag }} (listed above). On the PC: bash ~/nuvio-try update, then ask Claude to finish it."
-            exit 1
-          fi
-          grep '^Arc changed a file we replace' arc/mod-report.txt | sed 's/^/::warning::/' || true
+          # Mine always win (never Arc's file instead of mine, never a stop): Arc's changes that mine overrode, and
+          # Arc's changes to the screens I keep whole, are listed for the "waiting for a look" notice.
+          grep -E "^(ours|kept): |^Arc changed a file we replace|wait for a look|^new in Arc" arc/mod-report.txt > "$RUNNER_TEMP/waiting.txt" || true
+          sed 's/^/::warning::/' "$RUNNER_TEMP/waiting.txt" || true
 
       - name: Turn it into a separate "PG Prime" app
         if: steps.arc.outputs.skip == 'false'
@@ -219,10 +217,28 @@ jobs:
         if: steps.arc.outputs.skip == 'false'
         uses: gradle/actions/setup-gradle@v6
 
+      - name: My tests
+        # My own tests and Arc's tests of the files I edit (as "save" does on the PC): a merge with Arc's new code
+        # that breaks something of mine stops here, before anything is published.
+        if: steps.arc.outputs.skip == 'false'
+        working-directory: arc
+        run: |
+          set -euo pipefail
+          args=()
+          for t in $(cd ../mine/mod/v3 && find files/app/src/test files/app/src/testFull edits/app/src/test edits/app/src/testFull -type f 2>/dev/null \
+                     | sed -E 's#^(files|edits)/##; s#\.edit$##; s#^app/src/test(Full)?/(java|kotlin)/##; s#\.(kt|java)$##; s#/#.#g' | sort -u); do
+            args+=(--tests "$t")
+          done
+          echo "${#args[@]} test options"
+          ./gradlew :app:testFullDebugUnitTest "-PnuvioAppIdSuffix=${APP_ID_SUFFIX}" "${args[@]}"
+
       - name: Build
         if: steps.arc.outputs.skip == 'false'
         working-directory: arc
-        run: ./gradlew :app:assembleFullRelease "-PnuvioAppIdSuffix=${APP_ID_SUFFIX}" --stacktrace
+        run: |
+          # Test runs skip R8 (the slow optimizer, ~10 min): the PC's "keep fast" runs it before anything is published.
+          if [ "$TEST_ONLY" = "true" ]; then quick=(-PmodQuick=true); else quick=(); fi
+          ./gradlew :app:assembleFullRelease "-PnuvioAppIdSuffix=${APP_ID_SUFFIX}" "${quick[@]}" --stacktrace
 
       - name: Safety check (must not replace Nuvio or Nuvio Arc)
         if: steps.arc.outputs.skip == 'false'
@@ -275,12 +291,33 @@ jobs:
           Nuvio Arc release: ${arc:-unknown}
           Failed run: ${run_url}
 
-          If Arc changed the same lines as my changes, tell Claude: \"finish the update to Arc ${arc:-(the newest)}\"."
+          PG Prime stays on its last release meanwhile. Usually Arc renamed or removed code mine uses (compile error) or a
+          test of mine failed: tell Claude: \"adapt PG Prime to Arc ${arc:-(the newest)}\"."
           num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
           if [ -n "$num" ]; then
             gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
           else
             gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
+
+      - name: Arc's changes waiting for a look
+        # Not a failure: PG Prime has all of my changes. Arc changed lines mine override (or a screen I keep whole);
+        # its change reaches PG Prime once Claude brings it over (caught.py). One open notice, closed when none wait.
+        if: success() && env.TEST_ONLY != 'true'
+        run: |
+          set -uo pipefail
+          title="Arc changes waiting for a look (PG Prime has all of mine)"
+          num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [ -s "$RUNNER_TEMP/waiting.txt" ]; then
+            body="Nuvio Arc ${{ steps.arc.outputs.tag }}: PG Prime was built with all of my changes. Where Arc changed the same lines, mine were used; Arc's change waits:
+
+          $(sed 's/^/- /' "$RUNNER_TEMP/waiting.txt")
+
+          Tell Claude: \"look at Arc's waiting changes\"."
+            if [ -n "$num" ]; then gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
+            else gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"; fi
+          elif [ -n "$num" ]; then
+            gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "Nothing waits any more."
           fi
 
       - name: Close the failure notice once a build works again

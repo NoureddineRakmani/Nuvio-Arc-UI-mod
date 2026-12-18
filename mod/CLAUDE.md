@@ -6,8 +6,9 @@ by Claude in a cloud session; this file hands it over to you, running on her PC 
 but commands you give *her* to type must work in fish (no `VAR=$(...)`; use `set VAR (...)` or `bash -c '...'`).
 
 Read before changing anything: `mine/mod/README.md`, then the notes in `mine/mod/notes/`:
-`addendum.md` (newest state — wins over the others), `ui-changes.md` (the look and the rules), `handoff.md`
-(repo, signing, CI).
+`addendum.md` (current state — wins over the others), `ui-changes.md` (the look and the rules), `handoff.md`
+(repo, signing, CI). `history.md` = superseded notes, never instructions. The code wins over every note: values of the
+look live only in `ModLook.kt`.
 
 ## Her working rules (all still in force)
 - **Check Arc's own settings before coding.** Only patch what settings can't do.
@@ -46,23 +47,25 @@ Read before changing anything: `mine/mod/README.md`, then the notes in `mine/mod
 Repos: fork `NoureddineRakmani/Nuvio-Arc-UI-mod` (branch `dev`); upstream Arc `ysosrs123/NuvioTV-Fork`.
 TV box adb: `192.168.1.10:5555`. The old patch-system folders were deleted 2026-12-18 (their changes: `v3/backups/*.diff.gz`).
 
-## How the mod is kept: `mod/v3` (since 2026-12-18; her design: Arc never edited, no clash on updates)
+## How the mod is kept: `mod/v3` (since 2026-12-18; her design: Arc never edited, ours always wins, no clash stops anything)
 Arc's code is never edited or copied into the repo. `mod/v3/make.py <arc.git> <work> [tag]` takes Arc from its
 release tag and writes the app's code to a thrown-away folder, from:
 - `files/` — our own whole files at their place in Arc's tree (`Mod*.kt`, `ModLook.kt`, `ui/v3/Controls.kt`…), and the
   3 Arc screens we redesigned whole (`ModernHomeHero.kt`, `NuvioGlassSurface.kt`, `V2TopNavigation.kt`: Arc's changes to
-  those do not reach us). `whole-base` says which Arc version each has caught up with; `make.py` reports, and
-  `whole.py <arc.git>` writes as one diff, every Arc change since, until `whole.py done <tag>` records it was looked at.
+  those do not reach us by themselves). `caught-up` lists every file where Arc's changes wait for a look (those 3
+  screens, and edited files where ours won over Arc's change to the same lines) with the Arc version looked at;
+  `make.py` reports, `caught.py <arc.git>` writes every Arc change since as one diff, `caught.py done <tag>` records it.
 - `edits/<same path>.edit` — small changes to Arc's files (`<<<< Arc` lines / `==== ours` lines / `>>>>`), put on Arc's
   current file at each build (`edits.py`). They never touch Arc's import lines: `imports.py` adds what our lines need on
   the package line (an edit naming a Flow's `map` etc. says `# import kotlinx.coroutines.flow.map` on a first line).
-  `# optional` first line = if Arc changes those lines, Arc's own wins (CI refuses to release then).
+  **Ours always wins** (`edits.place`): fits → 3-way merge → where Arc changed the same lines, ours is used there and
+  Arc's other changes to the file come in; Arc's change waits in `caught-up`. Never Arc's file instead, never a stop.
 - `look.py` — every TV-library `Button/Card/Surface/IconButton` in every file means ours (`ui/v3/Controls.kt`): no
   per-button look edits. Calls that draw their own look stay the library's.
 - `app.gradle.kts` (appended to Arc's), `arc-base` (Arc version the edits are written against; `update` changes it).
-- `rebase.py` moves every edit onto another Arc tag (nothing written if one clashes); `pack.py open|close` opens an
-  edited Arc file whole in `files/` and turns it back into edits; `check.py` (Claude's tool after an Arc update:
-  switches off small edits that no longer compile, lists them "to redo").
+- `rebase.py` moves every edit onto another Arc tag with the same ladder (never refuses; where ours won, the file goes in
+  `caught-up`; a file Arc removed becomes one of our whole files); `pack.py open|close` opens an Arc file whole in
+  `files/` and turns it back into edits.
 PG Prime has one look only: Arc's "Original Nuvio" interface is forced off (`ModFixedAppearance`), the v2 look is fixed.
 
 ## The loop (commands in `mod/README.md`, "Editing it yourself")
@@ -70,8 +73,8 @@ PG Prime has one look only: Arc's "Original Nuvio" interface is forced off (`Mod
 2. Edit `v3/mod/files/...` or `v3/mod/edits/...`. To change any Arc file (already edited or not):
    `bash ~/nuvio-try open <path>` (whole file in `files/`; `save` packs it back into small edits).
 3. `bash ~/nuvio-try check` — make + compile, no app (~1 min).
-4. `bash ~/nuvio-try keep fast` — build (optimized, like real Arc) and install "PG Prime Test".
-   `keep quick` = no R8, for looks only; `keep` alone = debug build: laggy, never compare its speed with Arc.
+4. `bash ~/nuvio-try keep` — quick build (no R8: looks and behaviour) and install "PG Prime Test".
+   `keep fast` = optimized like the real releases: speed, animations, and before publishing. (No debug build any more.)
 5. She tries it on the TV.
 6. `bash ~/nuvio-try save "note"` — packs opened files, makes + compiles, runs the mod's tests + tests naming a changed
    file (after an Arc update: every test; a test failing only next to others is rerun alone), copies `v3/mod` to
@@ -79,13 +82,13 @@ PG Prime has one look only: Arc's "Original Nuvio" interface is forced off (`Mod
 `bash ~/nuvio-try discard` throws unsaved edits away. Tools (`mod/dev`, workflow) are edited in `mine/` and committed
 there (`git -C ~/nuvio-mod-dev/mine commit` + `push origin HEAD:dev`), not through `save`.
 
-**New Arc release** (every 1-2 days): `bash ~/nuvio-try update` → `rebase.py` puts every edit on the new Arc (3-way
-merge where Arc touched nearby lines) and rewrites it against it, then make + compile. When an edit clashes nothing
-changes and the files are listed: merge those by hand (`pack.py open`, fix, close), then `keep fast`, `save`. CI does
-the same merge at each build and **refuses to release** when an edit doesn't fit (opens the failure issue).
-`update` then shows Arc's changes to the 3 whole screens (`v3/<tag>-whole.diff`): bring over what shows in PG Prime's
-look (`ModFixedAppearance` fixes Cinematic Glass + top menu: Liquid Glass/Obsidian/Pure Black/side menu never show), then
-`python3 v3/mod/whole.py done <tag>` and `save`.
+**New Arc release** (about weekly in Dec 2026: 29 Nov, 5, 8, 14 Dec): CI builds it by itself with the same ladder,
+runs my tests and releases (all of ours in). On the PC, `bash ~/nuvio-try update` moves the edits onto it (`rebase.py`)
+so they sit on Arc's new lines, then make + compile, then shows Arc's waiting changes (`v3/<tag>-caught.diff`): bring over
+what applies to PG Prime's look (`ModFixedAppearance` fixes Cinematic Glass + top menu: Liquid Glass/Obsidian/Pure
+Black/side menu never show) by editing ours (`open`), then `python3 v3/mod/caught.py done <tag>`, `keep fast`, `save`.
+The one thing that still stops a release: Arc renamed/removed code ours uses (compile error) or a test of mine fails —
+PG Prime stays on its last release and the failure notice opens: adapt ours.
 **CI test run** (no release, failure issue untouched): `gh workflow run build-my-nuvio.yml --ref dev` (any branch but
 `main` is a test; on `main` tick "Test only"). Use it after changing the workflow, before publishing to `main`.
 
