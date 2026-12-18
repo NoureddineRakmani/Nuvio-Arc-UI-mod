@@ -23,7 +23,7 @@ if sys.argv[2:3] == ['open']:
     if bad: sys.exit('no longer fits Arc:\n' + '\n'.join(bad))
     os.makedirs(os.path.dirname(H + 'files/' + f), exist_ok=True); open(H + 'files/' + f, 'w', encoding='utf8').write(t)
     head = ''.join(l for l in rd(ep).splitlines(True) if l.startswith('#')) if os.path.exists(ep) else ''
-    if head:  # its # lines (optional, import) wait in heads/ until it is packed again
+    if head:  # its # lines (# import) wait in heads/ until it is packed again
         os.makedirs(os.path.dirname(H + 'heads/' + f), exist_ok=True); open(H + 'heads/' + f, 'w', encoding='utf8').write(head)
     if os.path.exists(ep): os.remove(ep)
     open(H + '.opened', 'a').write(f + '\n'); sys.exit()

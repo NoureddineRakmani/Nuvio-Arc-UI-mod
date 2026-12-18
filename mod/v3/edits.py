@@ -39,12 +39,16 @@ def load(text):
     return out
 
 def place(now, old, text):
-    """The edits of one .edit file put on Arc's current file. [now] Arc's file today, [old] the Arc file the edits were made on
-    (both None if absent). Never stops on a change of Arc's: -> (text, how)
-      ok      every edit fits
-      merged  Arc changed lines near ours: joined by a 3-way merge
-      arc     they changed the same lines; the edit is marked optional: Arc's own file is used
-      kept    they changed the same lines: the file as it was on the Arc version our edits were made on, with our edits"""
+    """The edits of one .edit file put on Arc's current file. Ours always wins: never Arc's file instead of ours, never a stop.
+    [now] Arc's file today, [old] the Arc file the edits were made on (both None if absent). -> (text, how)
+      ok      every edit fits Arc's current file
+      merged  Arc changed lines near ours: joined by a 3-way merge, nothing of either side lost
+      ours    Arc changed the same lines as ours: merged, and where both changed the same lines ours is used; Arc's other
+              changes to the file are in. Arc's change to those lines waits for a look (caught-up / caught.py)
+      kept    Arc removed the file: the file as on the Arc version our edits were made on, with our edits
+    A merge that does not compile (Arc renamed or removed code ours uses) is the one case left for a hand: no build tool
+    can rewrite our code for Arc's new names. Taking the old file whole was measured worse (2026-12-19: 283 compile errors
+    vs 159 on Arc 6.0), so there is no such fallback."""
     import os, subprocess, tempfile
     ed = load(text)
     if now is not None:
@@ -52,10 +56,12 @@ def place(now, old, text):
         if not bad: return t, 'ok'
     if old is None: raise SystemExit('an edit fits neither this Arc nor the one it was made on')
     ours, bad = apply(old, ed)
-    if bad: raise SystemExit('edits do not fit the Arc version they were made on (mod/arc-base wrong?):\n' + bad[0])
-    if now is not None:
-        with tempfile.TemporaryDirectory() as d:
-            for n, s in (('ours', ours), ('old', old), ('now', now)): open(os.path.join(d, n), 'w', encoding='utf8').write(s)
-            r = subprocess.run(['git', 'merge-file', '-p', 'ours', 'old', 'now'], cwd=d, capture_output=True, text=True)
-            if r.returncode == 0: return r.stdout, 'merged'
-    return (now, 'arc') if text.startswith('# optional') and now is not None else (ours, 'kept')
+    if bad: raise SystemExit('edits do not fit the Arc version they were made on (arc-base wrong?):\n' + bad[0])
+    if now is None: return ours, 'kept'
+    with tempfile.TemporaryDirectory() as d:
+        for n, s in (('ours', ours), ('old', old), ('now', now)): open(os.path.join(d, n), 'w', encoding='utf8').write(s)
+        r = subprocess.run(['git', 'merge-file', '-p', 'ours', 'old', 'now'], cwd=d, capture_output=True, text=True)
+        if r.returncode == 0: return r.stdout, 'merged'
+        r = subprocess.run(['git', 'merge-file', '-p', '--ours', 'ours', 'old', 'now'], cwd=d, capture_output=True, text=True)
+        if r.returncode < 0 or r.returncode >= 128: raise SystemExit('git merge-file failed: ' + r.stderr)
+        return r.stdout, 'ours'
