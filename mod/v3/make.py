@@ -12,15 +12,17 @@ and nothing is ever written back to it. The work folder is thrown-away material:
                    (ui/v3/Controls.kt); only calls that draw a look of their own stay the library's
   app.gradle.kts   added at the end of Arc's app/build.gradle.kts
   arc-base         the Arc version our files and edits are made on
+  whole-base       for each Arc screen kept whole in files/, the Arc version it has caught up with (whole.py)
 The report (what was merged, kept from the older Arc, left to Arc, or changed by Arc under a file of ours) is printed
 and kept in <work>/mod-report.txt; which files use our buttons, and the calls left to the library, in <work>/mod-buttons.txt."""
-import io, os, re, subprocess, sys, tarfile
+import functools, io, os, re, subprocess, sys, tarfile
 M = os.path.dirname(os.path.abspath(__file__)) + '/'
 sys.path.insert(0, M); import edits as E, look as L, imports as I
 arc, work = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]) + '/'
 base = open(M + 'arc-base').read().strip(); tag = sys.argv[3] if len(sys.argv) > 3 else base
 J = 'app/src/main/java/com/nuvio/tv/'
 
+@functools.lru_cache(None)
 def tree(ref):
     raw = subprocess.run(['git', '-C', arc, 'archive', '--format=tar', ref], capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(raw)) as t:
@@ -33,10 +35,16 @@ now = tree(tag); old = now if base == tag else tree(base)
 txt = lambda t, f: t[f][0].decode('utf8').lstrip('﻿') if f in t else None
 out = dict(now); report = []
 
+import whole as WH
+caught = WH.read()
 for f in under('files'):
-    if f in now and f not in old: report.append(f'new in Arc, ours used: {f}')
-    elif f in old and now.get(f) != old[f]:  # Arc's own changes to a screen we replace whole do not reach the app
-        report.append(f'Arc changed a file we replace (git diff {base} {tag} -- {f}): {f}' if f in now else f'Arc removed a file we replace: {f}')
+    if f in caught:  # Arc's own changes to a screen we keep whole do not reach the app: shown until looked at (whole.py)
+        try: was = tree(caught[f]).get(f)
+        except subprocess.CalledProcessError: was = None; report.append(f'Arc {caught[f]} not downloaded: cannot compare {f}')
+        if f not in now: report.append(f'Arc removed a file we replace: {f}')
+        elif was is not None and now[f] != was:
+            report.append(f'Arc changed a file we replace since {caught[f]} (whole.py: not in the app until brought over): {f}')
+    elif f in now: report.append(f'new in Arc, ours used (add it to whole-base): {f}')
     out[f] = (open(M + 'files/' + f, 'rb').read(), 0o644)
 kt = lambda t: {f: v[0].decode('utf8', 'replace') for f, v in t.items() if f.endswith('.kt')}
 idx = I.index(kt(now), {f: open(M + 'files/' + f, encoding='utf8').read() for f in under('files') if f.endswith('.kt')})

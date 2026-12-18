@@ -4,7 +4,7 @@
 Each edits/*.edit is put on Arc <tag>'s file (edits.place: as is, or joined with Arc's changes by a 3-way merge) and
 written again against that file, so its anchors are <tag>'s own lines; then arc-base says <tag>. Nothing is written when
 one edit cannot be placed cleanly (Arc changed the same lines, or removed the file): those are listed, to merge by hand.
-Our whole files (files/) are never changed here: the ones Arc changed are listed, since Arc's changes don't reach them.
+Our whole files (files/) are never changed here: whole.py shows what Arc changed in the screens we keep whole.
 Exit 0: done. 1: nothing written, something needs a hand."""
 import os, subprocess, sys
 M = os.path.dirname(os.path.abspath(__file__)) + '/'
@@ -41,7 +41,6 @@ for e in under('edits'):
     head = ''.join(l for l in text.splitlines(True) if l.startswith('#'))
     out[e] = (head + E.dump(new), how)
 
-changed = [f for f in under('files') if show(base, f) is not None and show(base, f) != show(tag, f)]
 if bad:
     print(f'Nothing written: {len(bad)} edits need a hand on Arc {tag}:'); print('\n'.join('  ' + b for b in bad)); sys.exit(1)
 for e, (t, _) in out.items(): open(M + 'edits/' + e, 'w', encoding='utf8').write(t)
@@ -49,4 +48,3 @@ open(M + 'arc-base', 'w').write(tag + '\n')
 merged = sorted(e[:-5] for e, (_, h) in out.items() if h == 'merged')
 print(f'{len(out)} edits now on Arc {tag} ({len(merged)} joined with Arc\'s changes by a merge).')
 for f in merged: print('  merged: ' + f)
-for f in changed: print(f'  Arc changed a file we replace whole (its changes do not reach us; git diff {base} {tag} -- {f}): {f}')
