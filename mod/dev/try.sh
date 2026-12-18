@@ -190,16 +190,16 @@ run_tests() {
     step "Running every test (Arc $base_saved -> $base_now; about 10 min)"
   else
     tests=$( {
-      (cd "$ED" && find files/app/src/test edits/app/src/test -type f 2>/dev/null | sed -E 's#^(files|edits)/##; s#\.edit$##')
+      (cd "$ED" && find files/app/src/test files/app/src/testFull edits/app/src/test edits/app/src/testFull -type f 2>/dev/null | sed -E 's#^(files|edits)/##; s#\.edit$##')
       diff -rq -x __pycache__ "$ED" "$SAVED" 2>/dev/null | sed -nE 's#^Files [^ ]*/v3/mod/((files|edits)/[^ ]+) and .*#\1#p; s#^Only in [^ ]*/v3/mod/((files|edits)[^:]*): (.*)#\1/\3#p' \
         | sed -E 's#^(files|edits)/##; s#\.edit$##' | while IFS= read -r f; do
           case "$f" in
-            app/src/test/*) echo "$f" ;;
+            app/src/test/*|app/src/testFull/*) echo "$f" ;;  # testFull: tests of the full app (updater...)
             *.kt|*.java) n=$(basename "${f%.*}")
-              (cd "$WORK" && command grep -rlw --include='*.kt' --include='*.java' -e "$n" app/src/test || true) ;;
+              (cd "$WORK" && command grep -rlw --include='*.kt' --include='*.java' -e "$n" app/src/test app/src/testFull || true) ;;
           esac
         done
-    } | command grep -E '\.(kt|java)$' | sed -E 's#^app/src/test/(java|kotlin)/##; s#\.(kt|java)$##; s#/#.#g' | sort -u || true )
+    } | command grep -E '\.(kt|java)$' | sed -E 's#^app/src/test(Full)?/(java|kotlin)/##; s#\.(kt|java)$##; s#/#.#g' | sort -u || true )
     if [ -z "$tests" ]; then echo "No tests concern these edits."; return 0; fi
     step "Running the tests of the mod and of the changed files ($(wc -l <<< "$tests") test files)"
     while IFS= read -r n; do args+=(--tests "$n"); done <<< "$tests"
