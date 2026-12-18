@@ -32,6 +32,14 @@ leave edits in arc if they are gonna conflict again". Now `mod/v3` (see CLAUDE.m
   `mod/v3/gradle.properties`; Arc then hides Usenet and its 11 MB engine). Side effect, Android's default: native
   libraries stay uncompressed in the APK and are used in place -> APK 114 -> 134 MB to download, but space on the box
   ~203 -> ~134 MB (box has 14 GB free). Arc's whole suite: 14,707 tests, 0 failed. Not yet tried on the TV.
+- Posters decoded again (the Dec 10 trace's open lead), found with Arc's NuvioArtwork log + a temporary log on her box:
+  Arc's `ArtworkMemoryCache.set` halves the posters whenever the app holds >= 700 open files (`OpenFilesGuard`, for TVs
+  whose system code breaks above 1,024), and the count is re-read only every 5 s, so every picture stored meanwhile
+  halved them again: 41-123 cuts in a row, posters 36 MB -> 0, whole rows decoded again. Open files stayed 500-650 with
+  no poster kept. Fix (edit): one step back per reading. Box: repeated decodes 40% -> 13%, cuts 231 -> 3. Open files
+  then reach ~790 (Arc's cut still applies): watch a long session on the fast build.
+- Watched-titles veil missing in PG Prime Test with the setting on Dim: fixed by switching Show -> Dim (stored value not
+  read; Arc's enum unchanged 6.0 -> 6.1; not reproduced). If it happens in the real app: log first.
 - Fork cleaned: only `mod/`, the workflow, README (PG Prime's), LICENSE (GPL-3.0). PC: old `arc`, `arc-v3` (14 GB)
   deleted; their changes in `~/nuvio-mod-dev/v3/backups/`.
 
