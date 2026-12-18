@@ -27,7 +27,7 @@ How she uses the app: **Bibliothèque = her "save for later" list (keep it in th
 ## Settings audit vs patches
 | Area | Arc setting (FR label) | Decision |
 |---|---|---|
-| Top navigation | Interface → Style de navigation → "Navigation supérieure" | code on top (top-menu patch) |
+| Top navigation | Interface → Style de navigation → "Navigation supérieure" | code on top (`V2TopNavigation.kt`, kept whole) |
 | Trailers in background | "Lecture en arrière-plan" = details page only | Home part still code |
 | Next-row peek | "Afficher la rangée d'aperçu" | she turns it off; one-row layout still code |
 | Card depth effect | "Card depth effect" | our sheen dropped |

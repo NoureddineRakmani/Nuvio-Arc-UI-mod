@@ -44,7 +44,7 @@ Read before changing anything: `mine/mod/README.md`, then the notes in `mine/mod
 | `~/nuvio-mod-dev/pg-voice` | **PG Voice** (`com.pgprime.voice`), her own mic-button assistant app (separate from PG Prime). Sources saved in the fork as `mod/voice/`; read `mod/voice/README.md` |
 
 Repos: fork `NoureddineRakmani/Nuvio-Arc-UI-mod` (branch `dev`); upstream Arc `ysosrs123/NuvioTV-Fork`.
-TV box adb: `192.168.1.10:5555`. (`~/nuvio-mod-dev/arc`, `arc-v3`, `prepared`, `arc-tag`: the old patch system, unused since 2026-12-18.)
+TV box adb: `192.168.1.10:5555`. The old patch-system folders were deleted 2026-12-18 (their changes: `v3/backups/*.diff.gz`).
 
 ## How the mod is kept: `mod/v3` (since 2026-12-18; her design: Arc never edited, no clash on updates)
 Arc's code is never edited or copied into the repo. `mod/v3/make.py <arc.git> <work> [tag]` takes Arc from its
@@ -120,7 +120,7 @@ would make the edit clash with Arc's next edit of them.
 regression: cold start, Home scroll, details glide, player controls — `v3/apks/bench.sh`). `main` not published yet:
 the release build switches to v3 when `dev` goes to `main` (her OK). Newest notes: `notes/addendum.md`.
 
-## Older notes (2026-11-15; may be outdated)
+## Older notes (2026-11-15; may be outdated: they speak of the patch system, replaced by mod/v3)
 Future-proofing pass done (see the top of `notes/addendum.md`): name and icons out of the patches, real merges on
 Arc updates, patches moved onto Arc 1.2.0-arc.1, code cleanup. **She has not tried that build yet**: things to
 look at on the TV are the app name/icons/banner, Home → details (no black), Coming up cards, Search (voice

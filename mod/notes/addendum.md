@@ -27,6 +27,13 @@ leave edits in arc if they are gonna conflict again". Now `mod/v3` (see CLAUDE.m
 - Found by the first CI test run (150 edits on GitHub vs 151 here): the repo's `**/build/` ignore rule hid
   `edits/.../core/build/AppFeaturePolicy.kt.edit` (donation features off) from GitHub since 21b9777052; local builds
   had it, CI builds would not. Fixed: `mod/v3/.gitignore` (`!build/`), and `save` stops if git would leave a file out.
+- Lighter (her choice, she keeps audio sync): only English + French (`app.gradle.kts` keeps en/fr from Arc's
+  localeFilters; resources.arsc 17.2 -> 1.3 MB) and no built-in Usenet (Arc's own switch `arcBuiltInUsenet=false` in
+  `mod/v3/gradle.properties`; Arc then hides Usenet and its 11 MB engine). Side effect, Android's default: native
+  libraries stay uncompressed in the APK and are used in place -> APK 114 -> 134 MB to download, but space on the box
+  ~203 -> ~134 MB (box has 14 GB free). Arc's whole suite: 14,707 tests, 0 failed. Not yet tried on the TV.
+- Fork cleaned: only `mod/`, the workflow, README (PG Prime's), LICENSE (GPL-3.0). PC: old `arc`, `arc-v3` (14 GB)
+  deleted; their changes in `~/nuvio-mod-dev/v3/backups/`.
 
 ## 2026-11-15 — future-proofing pass (after an audit she asked for: "no janky patches, future proof")
 Measured before: on Arc 1.2.0-arc.1 patches 05, 07, 08 failed in CI. Causes and what changed:
