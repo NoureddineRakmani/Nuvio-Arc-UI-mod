@@ -1,0 +1,7 @@
+# optional: if Arc changes these lines, the build goes on with Arc's own and says so
+<<<< Arc
+    private fun canSync(profileId: Int): Boolean =
+==== ours
+    private fun canSync(profileId: Int): Boolean =
+        false && // Nuvio Mod: media servers not used, no account sync
+>>>>

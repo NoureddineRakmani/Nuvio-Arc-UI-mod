@@ -1,0 +1,6 @@
+<<<< Arc
+        val viewModel = HomeViewModel(
+==== ours
+        val viewModel = HomeViewModel(
+            modSearchHistoryDataStore = io.mockk.mockk(relaxed = true), // Nuvio Mod: the mod's extra dependency
+>>>>

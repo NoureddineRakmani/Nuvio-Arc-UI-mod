@@ -2,10 +2,13 @@ name: Build my Nuvio
 
 # What this does, every 6 hours (or when I push a change, or press "Run workflow"):
 #   1. Finds the newest Nuvio Arc release.
-#   2. Downloads Arc's source for that release and applies my UI changes from mod/patches/.
+#   2. Downloads Arc's source for that release and puts my changes on it (mod/v3: my own files and small edits
+#      to Arc's files, combined by mod/v3/make.py). If one of my edits clashes with Arc's new code, it stops here.
 #   3. Builds it as a SEPARATE app: "PG Prime" (package com.nuvio.tv.test.mod),
 #      signed with my own key, with its built-in updater pointed at this repository.
 #   4. Publishes it as a release here, so the app updates itself on the TV.
+# Test run (publishes nothing, leaves the failure notice alone): "Run workflow" on any branch other than main,
+# or with "Test only" ticked — e.g. gh workflow run build-my-nuvio.yml --ref dev
 # It never builds anything that could replace the official Nuvio (com.nuvio.tv)
 # or Nuvio Arc (com.nuvio.tv.test): the build stops if the package name is wrong.
 
@@ -13,6 +16,11 @@ on:
   schedule:
     - cron: "23 */6 * * *"
   workflow_dispatch:
+    inputs:
+      test_only:
+        description: "Test only: build and check, publish nothing (always so on branches other than main)"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -34,6 +42,7 @@ env:
   EXPECTED_PACKAGE: com.nuvio.tv.test.mod
   APP_LABEL: PG Prime
   GH_TOKEN: ${{ github.token }}
+  TEST_ONLY: ${{ github.ref != 'refs/heads/main' || inputs.test_only == true }}
 
 jobs:
   build:
@@ -73,7 +82,10 @@ jobs:
 
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "key=$key" >> "$GITHUB_OUTPUT"
-          if [ "$key" = "$last_key" ] && [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+          if [ "$TEST_ONLY" = "true" ]; then
+            echo "TEST RUN of $GITHUB_REF_NAME on Arc $tag: builds and checks, publishes nothing."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          elif [ "$key" = "$last_key" ] && [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
             echo "Nothing new since the last build ($key). Stopping here."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
@@ -83,29 +95,35 @@ jobs:
 
       - name: Download Arc's source for that release
         if: steps.arc.outputs.skip == 'false'
-        run: git clone --depth 1 --branch "${{ steps.arc.outputs.tag }}" "https://github.com/${UPSTREAM_REPO}.git" arc
-
-      - name: Apply my changes (mod/patches)
-        if: steps.arc.outputs.skip == 'false'
-        working-directory: arc
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          # My patches were made on the Arc version named in mod/arc-base. When Arc is newer, download
-          # that older version too: git needs it to merge Arc's changes with mine (--3way).
-          base=$(tr -d '[:space:]' < ../mine/mod/arc-base 2>/dev/null || true)
-          if [ -n "$base" ] && [ "$base" != "${{ steps.arc.outputs.tag }}" ]; then
-            echo "Patches are for Arc $base; merging onto ${{ steps.arc.outputs.tag }}."
-            git fetch -q --depth 1 origin "refs/tags/$base" || echo "::warning::Could not download Arc $base; merging is limited."
+          # Only Arc's release (and the one my changes are made on, mod/v3/arc-base): make.py reads them from git.
+          tag="${{ steps.arc.outputs.tag }}"; base=$(tr -d '[:space:]' < mine/mod/v3/arc-base)
+          git init -q --bare arc.git
+          git -C arc.git remote add origin "https://github.com/${UPSTREAM_REPO}.git"
+          git -C arc.git fetch -q --depth 1 origin "refs/tags/$tag:refs/tags/$tag"
+          if [ "$base" != "$tag" ]; then
+            echo "My changes are made on Arc $base; merging them onto $tag."
+            git -C arc.git fetch -q --depth 1 origin "refs/tags/$base:refs/tags/$base" || echo "::warning::Could not download Arc $base; merging is limited."
           fi
-          for p in ../mine/mod/patches/*.patch; do
-            echo "Applying $(basename "$p")"
-            if ! git apply --3way --whitespace=nowarn "$p"; then
-              echo "::error::$(basename "$p") no longer fits Arc ${{ steps.arc.outputs.tag }}. On the PC: bash ~/nuvio-try update, then ask Claude to finish it."
-              exit 1
-            fi
+          # The Arc versions the screens I keep whole have caught up with (mod/v3/whole-base), to show Arc's changes since.
+          for t in $(awk '{print $1}' mine/mod/v3/whole-base | sort -u); do
+            git -C arc.git rev-parse -q --verify "refs/tags/$t" >/dev/null || git -C arc.git fetch -q --depth 1 origin "refs/tags/$t:refs/tags/$t" || true
           done
-          git reset -q
+
+      - name: Put my changes on it (mod/v3)
+        if: steps.arc.outputs.skip == 'false'
+        run: |
+          set -euo pipefail
+          # Arc's code + my own files + my small edits to Arc's files, written to ./arc (mod/v3/make.py).
+          python3 mine/mod/v3/make.py arc.git arc "${{ steps.arc.outputs.tag }}"
+          # Never release with one of my changes missing: an edit Arc's new code clashes with (kept from the older
+          # Arc, or given way to Arc's own) stops the build here, and the failure notice below says so.
+          if grep -E '^(kept|arc|off): ' arc/mod-report.txt; then
+            echo "::error::Some of my changes do not fit Arc ${{ steps.arc.outputs.tag }} (listed above). On the PC: bash ~/nuvio-try update, then ask Claude to finish it."
+            exit 1
+          fi
+          grep '^Arc changed a file we replace' arc/mod-report.txt | sed 's/^/::warning::/' || true
 
       - name: Turn it into a separate "PG Prime" app
         if: steps.arc.outputs.skip == 'false'
@@ -218,7 +236,7 @@ jobs:
           done
 
       - name: Publish the release
-        if: steps.arc.outputs.skip == 'false'
+        if: steps.arc.outputs.skip == 'false' && env.TEST_ONLY != 'true'
         working-directory: arc
         run: |
           set -euo pipefail
@@ -240,7 +258,7 @@ jobs:
       # PG Prime update came out). Now a failure opens an issue here (GitHub sends a notification), or adds to the
       # open one; the next successful build closes it.
       - name: Tell me when the build fails
-        if: failure()
+        if: failure() && env.TEST_ONLY != 'true'
         run: |
           set -uo pipefail
           title="Automatic build failed: PG Prime did not update"
@@ -259,7 +277,7 @@ jobs:
           fi
 
       - name: Close the failure notice once a build works again
-        if: success()
+        if: success() && env.TEST_ONLY != 'true'
         run: |
           set -uo pipefail
           title="Automatic build failed: PG Prime did not update"

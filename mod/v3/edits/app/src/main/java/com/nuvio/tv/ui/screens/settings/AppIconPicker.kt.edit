@@ -1,0 +1,5 @@
+<<<< Arc
+                    border = NuvioTheme.focusRing.border(NuvioTheme.spacing.hairline),
+==== ours
+                    border = com.nuvio.tv.ui.v2.components.modSelectionRing(NuvioTheme.spacing.hairline), // Nuvio Mod: selection mark
+>>>>

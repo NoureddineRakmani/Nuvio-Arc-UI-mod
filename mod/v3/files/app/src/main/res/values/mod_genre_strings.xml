@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nuvio Mod: TVDB genre names Arc's list doesn't have (series info comes from the addon, TVDB on hers). -->
+<resources>
+    <string name="mod_genre_food">Food</string>
+    <string name="mod_genre_travel">Travel</string>
+    <string name="mod_genre_sport">Sport</string>
+    <string name="mod_genre_indie">Indie</string>
+    <string name="mod_genre_martial_arts">Martial Arts</string>
+    <string name="mod_genre_podcast">Podcast</string>
+</resources>

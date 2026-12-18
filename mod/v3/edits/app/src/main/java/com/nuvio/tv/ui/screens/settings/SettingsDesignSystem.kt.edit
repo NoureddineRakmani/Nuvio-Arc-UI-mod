@@ -1,0 +1,57 @@
+<<<< Arc
+internal val SettingsHorizonRowShape = RoundedCornerShape(10.dp)
+==== ours
+internal val SettingsHorizonRowShape = RoundedCornerShape(12.dp)
+>>>>
+<<<< Arc
+                }
+            },
+        colors = CardDefaults.colors(
+==== ours
+                }
+            } /* Nuvio Mod: own focus look (gliding tab indicator) */,
+        colors = CardDefaults.colors(
+>>>>
+<<<< Arc
+                NuvioTheme.colors.Secondary.copy(alpha = 0.18f)
+==== ours
+                if (isV2Settings()) com.nuvio.tv.ui.v2.components.ModLook.Selected else NuvioTheme.colors.Secondary.copy(alpha = 0.18f)
+>>>>
+<<<< Arc
+internal fun Modifier.settingsPickerRow(focused: Boolean, selected: Boolean): Modifier {
+==== ours
+internal fun Modifier.settingsPickerRow(focused: Boolean, selected: Boolean): Modifier {
+    if (isV2Settings() && settingsPickerRowsPlain()) return settingsItemFocus(focused, RoundedCornerShape(10.dp)) // Nuvio Mod: the highlight
+>>>>
+<<<< Arc
+        val rest = if (selected) NuvioTheme.colors.Secondary.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.5f)
+        CardDefaults.colors(containerColor = rest, focusedContainerColor = NuvioTheme.colors.FocusBackground)
+==== ours
+        val modV2 = isV2Settings() // Nuvio Mod: chosen = the faint pane; the focused row keeps its body under the highlight
+        val rest = if (selected) (if (modV2) com.nuvio.tv.ui.v2.components.ModLook.Selected else NuvioTheme.colors.Secondary.copy(alpha = 0.14f)) else Color.Black.copy(alpha = 0.5f)
+        CardDefaults.colors(containerColor = rest, focusedContainerColor = if (modV2) rest else NuvioTheme.colors.FocusBackground)
+>>>>
+<<<< Arc
+    return if (!settingsPickerRowsPlain() || com.nuvio.tv.ui.v2.appearance.usesPureBlackLook()) {
+==== ours
+    return if (isV2Settings() /* Nuvio Mod: no ring */ || !settingsPickerRowsPlain() || com.nuvio.tv.ui.v2.appearance.usesPureBlackLook()) {
+>>>>
+<<<< Arc
+        modifier = modifier,
+==== ours
+        modifier = modifier.modFocusHighlight(CircleShape, fill = false) /* Nuvio Mod: the highlight */,
+>>>>
+<<<< Arc
+                zen && selected -> NuvioTheme.colors.Secondary.copy(alpha = 0.18f)
+==== ours
+                zen && selected -> if (isV2Settings()) com.nuvio.tv.ui.v2.components.ModLook.Selected else NuvioTheme.colors.Secondary.copy(alpha = 0.18f)
+>>>>
+<<<< Arc
+            CardDefaults.border(
+                border = if (selected) Border(
+                    border = BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.FocusRing.copy(alpha = 0.6f)),
+==== ours
+            CardDefaults.border(
+                border = if (selected && !isV2Settings()) Border(
+                    border = BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.FocusRing.copy(alpha = 0.6f)),
+>>>>

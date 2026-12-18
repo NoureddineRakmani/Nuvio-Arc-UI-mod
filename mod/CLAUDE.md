@@ -36,56 +36,71 @@ Read before changing anything: `mine/mod/README.md`, then the notes in `mine/mod
 |---|---|
 | `~/nuvio-try` | starter: updates `mine`, then runs `mine/mod/dev/try.sh` |
 | `~/nuvio-mod-dev/mine` | sparse, depth-1 clone of the fork, `mod/` only. **Reset to GitHub `dev` on every `nuvio-try` run** (unless `unpushed` exists) — never keep work here |
-| `~/nuvio-mod-dev/arc` | Arc tag + all patches applied = the code. **Edit here** (`arc/app/src`) |
-| `~/nuvio-mod-dev/arc/mod-brand` | generated at each build by `mod/dev/brand.py` (name + icons); never edit, never saved |
-| `~/nuvio-mod-dev/prepared`, `unpushed` | state markers used by `try.sh` |
+| `~/nuvio-mod-dev/v3/mod` | copy of `mod/v3` being edited. **Edit here** (`files/`, `edits/`) |
+| `~/nuvio-mod-dev/v3/work` | Arc + my changes, made by `make.py` at each build/check (and `mod-brand/` by `brand.py`); never edit, never saved |
+| `~/nuvio-mod-dev/arc.git` | Arc's releases (bare git, tags fetched as needed); `make.py` reads Arc's code from here |
+| `~/nuvio-mod-dev/v3/base`, `unpushed` | state markers used by `try.sh` |
 | `~/nuvio-mod-dev/CLAUDE.md` | one line importing this file; keep it that way |
 | `~/nuvio-mod-dev/pg-voice` | **PG Voice** (`com.pgprime.voice`), her own mic-button assistant app (separate from PG Prime). Sources saved in the fork as `mod/voice/`; read `mod/voice/README.md` |
 
 Repos: fork `NoureddineRakmani/Nuvio-Arc-UI-mod` (branch `dev`); upstream Arc `ysosrs123/NuvioTV-Fork`.
-The Arc version the patches are made on is written in `mod/arc-base` (saved with the patches; never edit by hand).
-TV box adb: `192.168.1.10:5555`.
+TV box adb: `192.168.1.10:5555`. (`~/nuvio-mod-dev/arc`, `arc-v3`, `prepared`, `arc-tag`: the old patch system, unused since 2026-12-18.)
 
-In the fork, besides `mod/patches`: `mod/dev/` (`try.sh`, `brand.py`, `trace.sh`), `mod/brand/res` (her icons and
-banners as plain files), `.github/workflows/build-my-nuvio.yml`. These are edited in `mine/` and committed there
-(`git -C ~/nuvio-mod-dev/mine commit` + `push origin HEAD:dev`), not through `save`.
+## How the mod is kept: `mod/v3` (since 2026-12-18; her design: Arc never edited, no clash on updates)
+Arc's code is never edited or copied into the repo. `mod/v3/make.py <arc.git> <work> [tag]` takes Arc from its
+release tag and writes the app's code to a thrown-away folder, from:
+- `files/` — our own whole files at their place in Arc's tree (`Mod*.kt`, `ModLook.kt`, `ui/v3/Controls.kt`…), and the
+  3 Arc screens we redesigned whole (`ModernHomeHero.kt`, `NuvioGlassSurface.kt`, `V2TopNavigation.kt`: Arc's changes to
+  those do not reach us). `whole-base` says which Arc version each has caught up with; `make.py` reports, and
+  `whole.py <arc.git>` writes as one diff, every Arc change since, until `whole.py done <tag>` records it was looked at.
+- `edits/<same path>.edit` — small changes to Arc's files (`<<<< Arc` lines / `==== ours` lines / `>>>>`), put on Arc's
+  current file at each build (`edits.py`). They never touch Arc's import lines: `imports.py` adds what our lines need on
+  the package line (an edit naming a Flow's `map` etc. says `# import kotlinx.coroutines.flow.map` on a first line).
+  `# optional` first line = if Arc changes those lines, Arc's own wins (CI refuses to release then).
+- `look.py` — every TV-library `Button/Card/Surface/IconButton` in every file means ours (`ui/v3/Controls.kt`): no
+  per-button look edits. Calls that draw their own look stay the library's.
+- `app.gradle.kts` (appended to Arc's), `arc-base` (Arc version the edits are written against; `update` changes it).
+- `rebase.py` moves every edit onto another Arc tag (nothing written if one clashes); `pack.py open|close` opens an
+  edited Arc file whole in `files/` and turns it back into edits; `check.py` (Claude's tool after an Arc update:
+  switches off small edits that no longer compile, lists them "to redo").
+PG Prime has one look only: Arc's "Original Nuvio" interface is forced off (`ModFixedAppearance`), the v2 look is fixed.
 
 ## The loop (commands in `mod/README.md`, "Editing it yourself")
-1. `bash ~/nuvio-try edit` — fresh copy from GitHub `dev` (refuses if there are unsaved edits).
-2. Edit `~/nuvio-mod-dev/arc/app/src/...`.
-3. Quick compile check (much faster than a full build):
-   `cd ~/nuvio-mod-dev/arc && ./gradlew :app:compileFullDebugKotlin -PnuvioAppIdSuffix=.dev --console=plain -q`
-4. `bash ~/nuvio-try keep fast` — build the edits (optimized, like real Arc) and install "PG Prime Test".
-   `keep` alone = quick debug build: laggy, never compare its speed with Arc.
+1. `bash ~/nuvio-try edit` — fresh copy of `mod/v3` from GitHub `dev` into `v3/mod` (refuses if there are unsaved edits).
+2. Edit `v3/mod/files/...` or `v3/mod/edits/...`. To change an Arc file we edit: `bash ~/nuvio-try open <path>`
+   (whole file in `files/`; `save` packs it back). A new Arc file to change: copy it from Arc into `files/`, edit,
+   then `python3 v3/mod/pack.py ~/nuvio-mod-dev/arc.git` turns it into edits (files changing ≤150 lines).
+3. `bash ~/nuvio-try check` — make + compile, no app (~1 min).
+4. `bash ~/nuvio-try keep fast` — build (optimized, like real Arc) and install "PG Prime Test".
+   `keep quick` = no R8, for looks only; `keep` alone = debug build: laggy, never compare its speed with Arc.
 5. She tries it on the TV.
-6. `bash ~/nuvio-try save "note"` — runs the targeted tests (`run_tests` in try.sh: test files the patches add or
-   change + tests naming a file changed since the last save; on an Arc update, files both changed), then turns `arc/app/src` into the 9 patch files, verifies them on a clean copy,
-   commits and pushes to `dev`. Needs `gh auth login && gh auth setup-git` and a git name/email (ask her).
-`bash ~/nuvio-try discard` throws unsaved edits away. Never hand-edit `mod/patches/*.patch`; `save` regenerates them.
+6. `bash ~/nuvio-try save "note"` — packs opened files, makes + compiles, runs the mod's tests + tests naming a changed
+   file (after an Arc update: every test; a test failing only next to others is rerun alone), copies `v3/mod` to
+   `mine/mod/v3`, commits and pushes to `dev`. Needs `gh` signed in (done) and git name/email (set).
+`bash ~/nuvio-try discard` throws unsaved edits away. Tools (`mod/dev`, workflow) are edited in `mine/` and committed
+there (`git -C ~/nuvio-mod-dev/mine commit` + `push origin HEAD:dev`), not through `save`.
 
-**New Arc release** (they come every 1-2 days): `bash ~/nuvio-try update` checks out the newest Arc and merges the
-patches onto it (old version fetched for a real 3-way merge). Files where Arc and the mod changed the same lines
-are left with `<<<<<<<` marks: resolve them in `arc/app/src`, compile, `keep fast`, then `save` (which also
-writes the new version to `mod/arc-base`). `discard` goes back to the old version. The release build (CI) does
-the same merge by itself and only fails when a hand merge is needed.
+**New Arc release** (every 1-2 days): `bash ~/nuvio-try update` → `rebase.py` puts every edit on the new Arc (3-way
+merge where Arc touched nearby lines) and rewrites it against it, then make + compile. When an edit clashes nothing
+changes and the files are listed: merge those by hand (`pack.py open`, fix, close), then `keep fast`, `save`. CI does
+the same merge at each build and **refuses to release** when an edit doesn't fit (opens the failure issue).
+`update` then shows Arc's changes to the 3 whole screens (`v3/<tag>-whole.diff`): bring over what shows in PG Prime's
+look (`ModFixedAppearance` fixes Cinematic Glass + top menu: Liquid Glass/Obsidian/Pure Black/side menu never show), then
+`python3 v3/mod/whole.py done <tag>` and `save`.
+**CI test run** (no release, failure issue untouched): `gh workflow run build-my-nuvio.yml --ref dev` (any branch but
+`main` is a test; on `main` tick "Test only"). Use it after changing the workflow, before publishing to `main`.
 
-**Name and icons are not in the patches.** `mod/dev/brand.py` (run by `try.sh` at every build and by CI) writes
-`arc/mod-brand/res`: every text that names the app, renamed, + the pictures from `mod/brand/res`; the build puts
-that folder on top of Arc's resources. So `arc/app/src/main/res` keeps Arc's own texts ("Nuvio Arc"): that is
-expected, don't "fix" it there. Which texts keep the name Nuvio (credits, licence, Nuvio account/team): the two
-lists at the top of `brand.py`.
+**Name and icons are not in mod/v3.** `mod/dev/brand.py` (run by `try.sh` at every build and by CI) writes
+`<work>/mod-brand/res`: every text that names the app, renamed, + the pictures from `mod/brand/res`; the build puts
+that folder on top of Arc's resources. Arc's `res` keeps its own texts ("Nuvio Arc"): expected. Which texts keep the
+name Nuvio (credits, licence, Nuvio account/team): the two lists at the top of `brand.py`.
 
-Patches are file-disjoint by theme; `save` files each changed path into one of:
-01 home layout and hero · 02 poster cards · 03 top menu (`MainActivity.kt`, `ui/v2/navigation`) · 04 glass and
-highlight (other `ui/v2`, incl. `ui/v2/components/ModLook.kt` = the single definition of the look) · 05 search
-and collections · 06 settings · 07 details page · 08 other screens · 09 data.
-Mark every change with a `// Nuvio Mod:` comment, keep diffs against Arc small (survives Arc updates).
-Logic longer than a few lines goes in a mod-owned file (`ModLook.kt`, `ui/navigation/ModHomeNavigation.kt`,
-`ui/screens/search/ModSearchCollections.kt`, the `Mod*` parts of `ui/screens/home/HeroArtwork.kt`) with a one-line
-call from Arc's file: Arc's big files (`NuvioNavHost.kt`, `SearchScreen.kt`, `MetaDetailsScreen.kt`) change in
-almost every release. Colours/strengths of the look live only in `ModLook.kt`.
+Mark every change with a `// Nuvio Mod:` comment, keep edits to Arc's files small (they survive Arc updates).
+Logic longer than a few lines goes in a mod-owned file in `files/` with a one-line call from Arc's file: Arc's big
+files (`NuvioNavHost.kt`, `SearchScreen.kt`, `MetaDetailsScreen.kt`, `HeroSection.kt`) change in almost every release.
+Colours/strengths of the look live only in `ModLook.kt`.
 Arc code switched off with `if (false && …)` / `if (true) return` is deliberate: deleting Arc's lines instead
-would make the patch clash with Arc's next edit of them.
+would make the edit clash with Arc's next edit of them.
 
 ## Kotlin/Compose lessons from this project
 - An extension function/property must be **imported**; it can't be called by its fully qualified name
@@ -100,7 +115,12 @@ would make the patch clash with Arc's next edit of them.
   `adb logcat -d -v time -s NuvioDetails:V MetaDetailsViewModel:V StreamScreenViewModel:V`.
 - Prefer a log over reasoning about what *might* happen.
 
-## Where things stand (2026-11-15)
+## Where things stand (2026-12-18)
+`mod/v3` saved to `dev` (replaces `mod/patches`); built and on her TV, measured against the previous build (no
+regression: cold start, Home scroll, details glide, player controls — `v3/apks/bench.sh`). `main` not published yet:
+the release build switches to v3 when `dev` goes to `main` (her OK). Newest notes: `notes/addendum.md`.
+
+## Older notes (2026-11-15; may be outdated)
 Future-proofing pass done (see the top of `notes/addendum.md`): name and icons out of the patches, real merges on
 Arc updates, patches moved onto Arc 1.2.0-arc.1, code cleanup. **She has not tried that build yet**: things to
 look at on the TV are the app name/icons/banner, Home → details (no black), Coming up cards, Search (voice

@@ -1,0 +1,43 @@
+<<<< Arc
+        return ratingsLoader.getRatings(ref.provider, ref.mediaType, ref.id, credential)?.imdb
+    }
+
+==== ours
+        return ratingsLoader.getRatings(ref.provider, ref.mediaType, ref.id, credential)?.imdb
+    }
+
+    /**
+     * Nuvio Mod: ratings from the title's id alone, so a details page can ask the moment it opens
+     * instead of after its metadata and TMDB step (seconds later). Same lookup as below.
+     */
+    suspend fun getRatingsForItem(itemId: String, itemType: String): MDBListRatingsResult? =
+        getRatingsForMeta(
+            meta = Meta(
+                id = itemId,
+                type = when (normalizeMediaType(itemType)) {
+                    "show" -> com.nuvio.tv.domain.model.ContentType.SERIES
+                    else -> com.nuvio.tv.domain.model.ContentType.MOVIE
+                },
+                name = itemId,
+                poster = null,
+                posterShape = com.nuvio.tv.domain.model.PosterShape.POSTER,
+                background = null,
+                logo = null,
+                description = null,
+                releaseInfo = null,
+                imdbRating = null,
+                genres = emptyList(),
+                runtime = null,
+                director = emptyList(),
+                cast = emptyList(),
+                videos = emptyList(),
+                country = null,
+                awards = null,
+                language = null,
+                links = emptyList()
+            ),
+            fallbackItemId = itemId,
+            fallbackItemType = itemType
+        )
+
+>>>>

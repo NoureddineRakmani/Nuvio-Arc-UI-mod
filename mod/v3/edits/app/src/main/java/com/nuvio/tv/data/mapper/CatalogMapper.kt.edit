@@ -1,0 +1,8 @@
+<<<< Arc
+        status = status?.trim()?.takeIf { it.isNotBlank() },
+==== ours
+        status = status?.trim()?.takeIf { it.isNotBlank() },
+        // Nuvio Mod: keep the catalog's age rating so the hero shows it with the rest (same order as MetaMapper)
+        ageRating = listOf(appExtras?.certificationLocal, appExtras?.certification)
+            .firstNotNullOfOrNull { value -> value?.trim()?.takeIf(String::isNotBlank) },
+>>>>

@@ -1,0 +1,10 @@
+<<<< Arc
+                .nuvioV2Focus(isFocused, cardShape, stationary = true)
+==== ours
+                .modFocusLift(cardShape) // Nuvio Mod: Apple TV lift (shadow under the focused poster)
+>>>>
+<<<< Arc
+            scale = CardDefaults.scale(focusedScale = if (isV2) 1f else posterCardStyle.focusedScale)
+==== ours
+            scale = CardDefaults.scale(focusedScale = com.nuvio.tv.ui.v2.components.modPictureScale(posterCardStyle.focusedScale)) // Nuvio Mod: grows like the home cards, no ring
+>>>>

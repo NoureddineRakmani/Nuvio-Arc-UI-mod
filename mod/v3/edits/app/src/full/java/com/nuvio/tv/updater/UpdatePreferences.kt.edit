@@ -1,0 +1,6 @@
+# optional: if Arc changes these lines, the build goes on with Arc's own and says so
+<<<< Arc
+        prefs[autoInstallEnabledKey] ?: false
+==== ours
+        prefs[autoInstallEnabledKey] ?: true // Nuvio Mod: PG Prime installs its updates by itself in the background (her choice)
+>>>>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nuvio Mod: Settings > TMDB > sources (core/metadata). -->
+<resources>
+    <string name="mod_sources_series_title">Series info from your metadata addon</string>
+    <string name="mod_sources_series_subtitle">Title, description, genres, duration and episodes come from your metadata addon first; TMDB fills what it lacks. Off: TMDB first</string>
+    <string name="mod_sources_movies_title">Movie info from your metadata addon</string>
+    <string name="mod_sources_movies_subtitle">Title, description, genres and duration come from your metadata addon first; TMDB fills what it lacks. Off: TMDB first</string>
+    <string name="mod_sources_language_title">Titles originally in %1$s</string>
+    <string name="mod_sources_language_subtitle">Their words (title, description, genres, episode names) and poster come from this addon, set up in that language, in every list and in Search; episodes, other pictures and playback stay with your usual addon. Keep it below your usual addon in Addons</string>
+    <string name="mod_sources_language_none">Usual addon</string>
+    <string name="mod_sources_language_fr">French</string>
+</resources>

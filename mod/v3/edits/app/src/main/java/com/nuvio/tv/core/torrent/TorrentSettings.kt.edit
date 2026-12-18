@@ -1,0 +1,6 @@
+# optional: if Arc changes these lines, the build goes on with Arc's own and says so
+<<<< Arc
+            p2pEnabled = prefs[Keys.P2P_ENABLED] ?: false,
+==== ours
+            p2pEnabled = false, // Nuvio Mod: P2P streaming not used
+>>>>

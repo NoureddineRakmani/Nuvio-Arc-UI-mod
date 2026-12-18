@@ -1,0 +1,32 @@
+<<<< Arc
+                    if (tmdbSettings.useBasicInfo) {
+==== ours
+                    result = with(com.nuvio.tv.core.metadata.ModMetaMerge) { result.withTmdb(finalEnrichment, tmdbSettings, com.nuvio.tv.core.metadata.ModMetaMerge.Parts(title = _uiState.value.homeLayout == HomeLayout.MODERN)) } // Nuvio Mod: the shared merge (core/metadata); Arc's below is off
+                    if (false && tmdbSettings.useBasicInfo) {
+>>>>
+<<<< Arc
+                    if (tmdbSettings.useArtwork) {
+==== ours
+                    if (false && tmdbSettings.useArtwork) {
+>>>>
+<<<< Arc
+                    if (tmdbSettings.useDetails) {
+==== ours
+                    if (false && tmdbSettings.useDetails) {
+>>>>
+<<<< Arc
+                                if (tmdbSettings.useBasicInfo) {
+==== ours
+                                result = with(com.nuvio.tv.core.metadata.ModMetaMerge) { result.withTmdb(enrichment, tmdbSettings, com.nuvio.tv.core.metadata.ModMetaMerge.Parts(title = _uiState.value.homeLayout == HomeLayout.MODERN)) } // Nuvio Mod: the shared merge (core/metadata); Arc's below is off
+                                if (false && tmdbSettings.useBasicInfo) {
+>>>>
+<<<< Arc
+                                if (tmdbSettings.useArtwork) {
+==== ours
+                                if (false && tmdbSettings.useArtwork) {
+>>>>
+<<<< Arc
+                                if (tmdbSettings.useDetails) {
+==== ours
+                                if (false && tmdbSettings.useDetails) {
+>>>>

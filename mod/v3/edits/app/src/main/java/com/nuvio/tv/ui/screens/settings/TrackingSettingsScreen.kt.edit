@@ -1,0 +1,11 @@
+<<<< Arc
+                    item(key = "tracking_accounts") {
+==== ours
+                    if (ModHiddenSettings.shown(R.string.tracking_accounts_title)) item(key = "tracking_accounts") { // Nuvio Mod: only Nuvio tracking, other services hidden
+>>>>
+<<<< Arc
+                                    .focusRequester(libraryFocusRequester)
+==== ours
+                                    .focusRequester(libraryFocusRequester)
+                                    .focusRequester(traktFocusRequester) // Nuvio Mod: entry focus (Trakt row hidden)
+>>>>

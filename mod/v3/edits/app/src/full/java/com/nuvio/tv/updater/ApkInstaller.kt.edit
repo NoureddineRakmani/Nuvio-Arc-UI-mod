@@ -1,0 +1,6 @@
+# optional: if Arc changes these lines, the build goes on with Arc's own and says so
+<<<< Arc
+            if (background && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+==== ours
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) { // Nuvio Mod: also when she presses Install (was background only); the system still asks if it must
+>>>>

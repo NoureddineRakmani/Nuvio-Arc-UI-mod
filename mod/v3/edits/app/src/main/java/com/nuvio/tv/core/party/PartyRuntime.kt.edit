@@ -1,0 +1,28 @@
+# optional: if Arc changes these lines, the build goes on with Arc's own and says so
+<<<< Arc
+        }
+        scope.launch {
+            memberAccess.access
+==== ours
+        }
+        if (false) scope.launch { // Nuvio Mod: watch party not used (no avatar catalogue download)
+            memberAccess.access
+>>>>
+<<<< Arc
+        }
+        scope.launch {
+            combine(appVisible, friendStore.friends, profileManager.profiles) { visible, all, profiles ->
+==== ours
+        }
+        if (false) scope.launch { // Nuvio Mod: watch party not used (no invite inbox)
+            combine(appVisible, friendStore.friends, profileManager.profiles) { visible, all, profiles ->
+>>>>
+<<<< Arc
+        }
+        scope.launch {
+            appVisible.collectLatest { visible ->
+==== ours
+        }
+        if (false) scope.launch { // Nuvio Mod: watch party not used (no inbox check every second)
+            appVisible.collectLatest { visible ->
+>>>>

@@ -1,0 +1,6 @@
+<<<< Arc
+    @Json(name = "media_type") val mediaType: String? = null
+==== ours
+    @Json(name = "media_type") val mediaType: String? = null,
+    @Json(name = "original_language") val originalLanguage: String? = null // Nuvio Mod: a title's language from this short answer
+>>>>

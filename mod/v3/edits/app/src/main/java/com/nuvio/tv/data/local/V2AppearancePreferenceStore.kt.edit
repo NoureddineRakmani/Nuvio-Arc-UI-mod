@@ -1,0 +1,6 @@
+# optional: if Arc changes these lines, the build goes on with Arc's own and says so
+<<<< Arc
+        .map(::decode)
+==== ours
+        .map { decode(it).modFixed() } // Nuvio Mod: what the app gets is the mod's fixed look (storage keeps Arc's codec)
+>>>>

@@ -1,0 +1,6 @@
+<<<< Arc
+        !state.playbackIssueReportStatus.isReportBusyOrDone) add(PlayerControlAction.REPORT)
+==== ours
+        !state.playbackIssueReportStatus.isReportBusyOrDone) add(PlayerControlAction.REPORT)
+    remove(PlayerControlAction.WATCH_PARTY) // Nuvio Mod: watch party not used
+>>>>

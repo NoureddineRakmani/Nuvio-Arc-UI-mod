@@ -1,0 +1,195 @@
+<<<< Arc
+        .map { heroSourceLineOn(it.speculativeStreamSearchEnabled, it.streamAutoPlayMode) }
+==== ours
+        .map { ModHeroReserve.sourceLine(context, heroSourceLineOn(it.speculativeStreamSearchEnabled, it.streamAutoPlayMode)) } // Nuvio Mod: kept for next time
+>>>>
+<<<< Arc
+        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, false)
+==== ours
+        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, ModHeroReserve.sourceLineStart(context)) // Nuvio Mod: was false
+>>>>
+<<<< Arc
+    init {
+==== ours
+    init {
+        modStartWithSavedSettings() // Nuvio Mod
+>>>>
+<<<< Arc
+            .firstOrNull { run -> run.matches(contentId) }
+==== ours
+            .firstOrNull { run -> run.matches(contentId) }
+
+    /** Nuvio Mod: the page starts with the saved display settings (kept in memory by the store) instead of defaults; the observers below follow later changes. */
+    private fun modStartWithSavedSettings() {
+        val saved = layoutPreferenceDataStore
+        with(saved) {
+            savedNow(hideUnreleasedContent)?.let { this@MetaDetailsViewModel.hideUnreleasedContent = it }
+            savedNow(posterCardCornerRadiusDp)?.let { _posterCardCornerRadiusDp.value = it }
+            _uiState.update { s ->
+                s.copy(
+                    seasonPostersEnabled = savedNow(detailSeasonPostersEnabled) ?: s.seasonPostersEnabled,
+                    blurUnwatchedEpisodes = savedNow(blurUnwatchedEpisodes) ?: s.blurUnwatchedEpisodes,
+                    episodeOptionsOverlayStyle = savedNow(episodeOptionsOverlayStyle) ?: s.episodeOptionsOverlayStyle,
+                    episodeSynopsisUnderRow = savedNow(episodeSynopsisUnderRow) ?: s.episodeSynopsisUnderRow,
+                    detailImdbRatingsVisibility = savedNow(detailImdbRatingsVisibility) ?: s.detailImdbRatingsVisibility,
+                    overallRatingsVisibility = savedNow(homeImdbRatingsVisibility) ?: s.overallRatingsVisibility,
+                    showFullReleaseDate = savedNow(showFullReleaseDate) ?: s.showFullReleaseDate,
+                    trailerButtonEnabled = savedNow(detailPageTrailerButtonEnabled) ?: s.trailerButtonEnabled
+                )
+            }
+        }
+    }
+>>>>
+<<<< Arc
+
+            val metaLookupId = resolveMetaLookupId(itemId = itemId, itemType = itemType)
+==== ours
+
+            // Nuvio Mod: ask for the ratings now (often already cached by Home), not after the TMDB step.
+            if (isMdbListActive && !isServerItem) launch { loadMDBListRatingsEarly() }
+
+            val metaLookupId = resolveMetaLookupId(itemId = itemId, itemType = itemType)
+>>>>
+<<<< Arc
+            }
+            val preferExternal = layoutPreferenceDataStore.preferExternalMetaAddonDetail.first()
+==== ours
+            }
+            // Nuvio Mod: the title's words (core/metadata/ModTitleWords), asked now alongside Arc's loading, laid over Arc's answer.
+            modTitleWords = com.nuvio.tv.core.metadata.ModTitleWords.ensureAsync(this, tmdbSettingsDataStore.settings.value, itemType, metaLookupId, itemId, metaLookupId)
+            val preferExternal = layoutPreferenceDataStore.preferExternalMetaAddonDetail.first()
+>>>>
+<<<< Arc
+                        } else null
+==== ours
+                        } else null
+                        com.nuvio.tv.core.metadata.ModTitleWords.record(tmdbSettingsDataStore.settings.value, preferredMeta, itemId) // Nuvio Mod: its words kept
+>>>>
+<<<< Arc
+        val meta = calendarComingUp.withEarlierReleases(addonMeta)
+==== ours
+        val meta = calendarComingUp.withEarlierReleases(addonMeta)
+        if (!modDetailsShownComplete) ModDetailsComplete.waitFor(itemId, meta.id) // Nuvio Mod: late-changing parts wait for the second pass (applyMeta), once per visit
+>>>>
+<<<< Arc
+        publishMetaToUi(meta, cachedMdbListRatings)
+==== ours
+        publishMetaToUi(meta, cachedMdbListRatings)
+        ModDetailsComplete.done(itemId, meta.id, _uiState.value.meta?.id) // Nuvio Mod: final details are on screen
+        modDetailsShownComplete = true // Nuvio Mod: a later answer (another addon, a reload) updates them in place
+>>>>
+<<<< Arc
+
+    /** Metadata timing instrument (grep anchor: MetaTiming). Set in loadMeta. */
+==== ours
+
+    /**
+     * Nuvio Mod: what the episodes row shows on its first frame is known before the page is published (her ask
+     * 2026-12-10: nothing arriving after the row): the episode to land on (Arc worked it out only after the picture
+     * was drawn, so the row first sat on episode 1) and the episode ratings already in memory. Local reads only; the
+     * title's TMDB number from memory only (no request).
+     */
+    private suspend fun modPrepareFirstFrame(meta: Meta) {
+        if (meta.id.isNotBlank() && meta.id != itemId && (!_effectiveContentId.value.startsWith("tt") || meta.id.startsWith("tt"))) {
+            _effectiveContentId.value = meta.id // the same rule as publishMetaToUi, so the progress read uses the right id
+        }
+        refreshNextToWatchFromSnapshot(meta, "first_frame")
+        if (isServerItem) return
+        val type = resolveTmdbContentType(meta)
+        if (type != ContentType.SERIES && type != ContentType.TV) return
+        val tmdbId = tmdbService.cachedTmdbId(meta.id, type.toApiString(), fallbackImdbId = meta.imdbId)
+            ?: tmdbService.cachedTmdbId(itemId, itemType, fallbackImdbId = meta.imdbId) ?: return
+        val kept = imdbEpisodeRatingsRepository.cachedEpisodeRatings(
+            tmdbId, meta.videos.map { AddonEpisodeAirDate(it.season, it.episode, it.released) }
+        ) ?: return
+        val fromAddon = meta.videos.mapNotNull { v -> v.rating?.let { r -> v.season?.let { s -> v.episode?.let { e -> (s to e) to r } } } }.toMap()
+        _uiState.update { it.copy(episodeImdbRatings = fromAddon + kept, isEpisodeRatingsLoading = false, episodeRatingsError = null) }
+    }
+
+    /** Metadata timing instrument (grep anchor: MetaTiming). Set in loadMeta. */
+>>>>
+<<<< Arc
+    private var metaLoadStartMs: Long = 0L
+==== ours
+    private var metaLoadStartMs: Long = 0L
+    private var modTitleWords: kotlinx.coroutines.Deferred<com.nuvio.tv.core.metadata.ModTitleWords.Words?>? = null // Nuvio Mod: see ModTitleWords
+    private var modDetailsShownComplete = false // Nuvio Mod: see ModDetailsComplete
+>>>>
+<<<< Arc
+    private suspend fun applyMetaWithEnrichment(meta: Meta) {
+==== ours
+    private suspend fun applyMetaWithEnrichment(arcMeta: Meta) {
+        val meta = with(com.nuvio.tv.core.metadata.ModTitleWords) { arcMeta.withWords(com.nuvio.tv.core.metadata.ModTitleWords.await(modTitleWords)) } // Nuvio Mod: its words (was the parameter)
+>>>>
+<<<< Arc
+        val earlyMdbListRatings = if (isServerItem) null else cachedMdbListRatings(meta)
+        publishMetaToUi(meta, earlyMdbListRatings)
+==== ours
+        val earlyMdbListRatings = if (isServerItem) null else cachedMdbListRatings(meta)
+        modPrepareFirstFrame(meta) // Nuvio Mod: the episode to land on and the ratings in memory, before the row first shows
+        publishMetaToUi(meta, earlyMdbListRatings)
+        if (!isServerItem) loadEpisodeRatingsAsync(meta) // Nuvio Mod: asked with the first pass (was after the second, ~1 s later)
+>>>>
+<<<< Arc
+        loadEpisodeRatingsAsync(enriched)
+==== ours
+        if (false) loadEpisodeRatingsAsync(enriched) // Nuvio Mod: asked with the first pass instead
+>>>>
+<<<< Arc
+
+    private suspend fun loadMDBListRatings(meta: Meta) {
+==== ours
+
+    private suspend fun loadMDBListRatingsEarly() {
+        val settings = mdbListSettingsDataStore.settings.first()
+        val result = runCatching { mdbListRepository.getRatingsForItem(itemId, itemType) }.getOrNull() ?: return
+        _uiState.update { state ->
+            if (state.mdbListRatings != null) state
+            else state.copy(mdbListRatings = result.ratings, mdbListRatingOrder = settings.enabledRatingOrder())
+        }
+    }
+
+    private suspend fun loadMDBListRatings(meta: Meta) {
+>>>>
+<<<< Arc
+                mdbListRatings = ratingsResult?.ratings,
+==== ours
+                // Nuvio Mod: keep the early ratings if this later lookup finds none.
+                mdbListRatings = ratingsResult?.ratings ?: state.mdbListRatings,
+>>>>
+<<<< Arc
+                    episodeImdbRatings = emptyMap(),
+                    isEpisodeRatingsLoading = true,
+==== ours
+                    episodeImdbRatings = if (true) it.episodeImdbRatings else emptyMap(), // Nuvio Mod: ratings on screen stay while they are checked (loadMeta clears them for a new title)
+                    isEpisodeRatingsLoading = if (true) it.episodeImdbRatings.isEmpty() else true, // Nuvio Mod
+>>>>
+<<<< Arc
+                                meta = current.copy(
+==== ours
+                                meta = if (true) with(com.nuvio.tv.core.metadata.ModMetaMerge) { current.withTmdbHero(hero, settings) } else current.copy( // Nuvio Mod: the shared merge (core/metadata); Arc's is off
+>>>>
+<<<< Arc
+        if (enrichment != null && settings.useArtwork) {
+==== ours
+        if (enrichment != null) com.nuvio.tv.core.metadata.ModMetaRouting.remember(enrichment.language, itemId, meta.id, meta.imdbId) // Nuvio Mod: routes this title from now on
+        if (enrichment != null) updated = with(com.nuvio.tv.core.metadata.ModMetaMerge) { updated.withTmdb(enrichment, settings) } // Nuvio Mod: the shared merge (core/metadata); Arc's below is off
+        if (enrichment != null && false && settings.useArtwork) {
+>>>>
+<<<< Arc
+        if (enrichment != null && settings.useBasicInfo) {
+==== ours
+        if (enrichment != null && false && settings.useBasicInfo) {
+>>>>
+<<<< Arc
+        if (enrichment != null && settings.useDetails) {
+==== ours
+        if (enrichment != null && false && settings.useDetails) {
+>>>>
+<<<< Arc
+        val ep = key?.let { episodeMap[it] }
+==== ours
+        val ep = key?.let { episodeMap[it] }
+        // Nuvio Mod: the shared merge (core/metadata; release dates as Arc's below); Arc's own is off.
+        if (true) with(com.nuvio.tv.core.metadata.ModMetaMerge) { video.withTmdb(ep, settings, com.nuvio.tv.core.metadata.ModMetaRouting.addonFor(settings, itemId) != null) }.copy(released = selectEpisodeReleaseValue(addonReleased = video.released, tmdbAirDate = ep?.airDate, useTmdbReleaseDates = false)) else
+>>>>

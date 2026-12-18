@@ -1,0 +1,3 @@
+# Nuvio Mod: Arc has code folders named "build" (core/build): keep them (the repo ignores build/ output folders).
+!build/
+__pycache__/

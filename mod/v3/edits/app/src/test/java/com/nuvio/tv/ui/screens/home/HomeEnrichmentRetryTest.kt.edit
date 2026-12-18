@@ -1,0 +1,35 @@
+<<<< Arc
+        viewModel.externalMetaPrefetchEnabled = false
+==== ours
+        viewModel.externalMetaPrefetchEnabled = false
+        // Nuvio Mod: Arc's rule holds when the mod's "series info from addon" is off (it is on by default: see below).
+        viewModel.currentTmdbSettings = viewModel.currentTmdbSettings.copy(
+            modSources = com.nuvio.tv.core.metadata.ModSourceSettings(seriesInfoFromAddon = false, movieInfoFromAddon = false))
+>>>>
+<<<< Arc
+        assertEquals("external enrichment is off, so nothing should be fetched", 0, calls.get())
+==== ours
+        assertEquals("external enrichment is off, so nothing should be fetched", 0, calls.get())
+    }
+
+    @Test
+    fun `Nuvio Mod - series info from addon asks the addon even with external enrichment off`() = runBlocking {
+        val calls = AtomicInteger()
+        val repository = metaRepository(calls, java.util.concurrent.atomic.AtomicBoolean(true), AtomicInteger())
+        val viewModel = newViewModel(repository)
+        viewModel.externalMetaPrefetchEnabled = false
+        viewModel.currentTmdbSettings = viewModel.currentTmdbSettings.copy(
+            modSources = com.nuvio.tv.core.metadata.ModSourceSettings(seriesInfoFromAddon = true))
+        viewModel.prefetchedTmdbIds.add(itemId)
+        viewModel.seedCatalog(item(itemId))
+
+        focusAndSettle(viewModel, item(itemId))
+
+        assertEquals("a series takes its text from the addon, so the addon is asked", 1, calls.get())
+>>>>
+<<<< Arc
+        val viewModel = HomeViewModel(
+==== ours
+        val viewModel = HomeViewModel(
+            modSearchHistoryDataStore = io.mockk.mockk(relaxed = true), // Nuvio Mod: the mod's extra dependency
+>>>>

@@ -1,0 +1,16 @@
+<<<< Arc
+                useCollections = prefs[useCollectionsKey] ?: true
+==== ours
+                useCollections = prefs[useCollectionsKey] ?: true,
+                modSources = com.nuvio.tv.core.metadata.ModSourceSettings.Prefs.read(prefs) // Nuvio Mod
+>>>>
+<<<< Arc
+    }.stateIn(scope, SharingStarted.Eagerly, TmdbSettings())
+==== ours
+    }.stateIn(scope, SharingStarted.Eagerly, TmdbSettings())
+
+    /** Nuvio Mod: Settings > TMDB > Sources. */
+    suspend fun updateModSources(change: (com.nuvio.tv.core.metadata.ModSourceSettings) -> com.nuvio.tv.core.metadata.ModSourceSettings) {
+        store().edit { com.nuvio.tv.core.metadata.ModSourceSettings.Prefs.write(it, change(com.nuvio.tv.core.metadata.ModSourceSettings.Prefs.read(it))) }
+    }
+>>>>

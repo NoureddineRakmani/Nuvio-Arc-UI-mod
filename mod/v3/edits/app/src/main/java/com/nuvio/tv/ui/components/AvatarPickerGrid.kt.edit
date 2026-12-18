@@ -1,0 +1,7 @@
+<<<< Arc
+                border = if (isSelected || isFocused) {
+==== ours
+                border = if (isSelected) {
+                    com.nuvio.tv.ui.v2.components.modSelectionRing(borderWidth) // Nuvio Mod: selection mark (focus rings are off in v2)
+                } else if (isFocused) {
+>>>>

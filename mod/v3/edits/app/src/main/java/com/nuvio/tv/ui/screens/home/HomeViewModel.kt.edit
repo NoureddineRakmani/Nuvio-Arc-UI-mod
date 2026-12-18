@@ -1,0 +1,16 @@
+<<<< Arc
+    internal val collectionsDataStore: CollectionsDataStore,
+==== ours
+    internal val collectionsDataStore: CollectionsDataStore,
+    internal val modSearchHistoryDataStore: com.nuvio.tv.data.local.SearchHistoryDataStore, // Nuvio Mod
+>>>>
+<<<< Arc
+    internal val adjacentItemPrefetchJobs = AdjacentPrefetchJobs()
+==== ours
+    internal val adjacentItemPrefetchJobs = AdjacentPrefetchJobs(limit = 5) // Nuvio Mod: two cards on each side + the third ahead
+>>>>
+<<<< Arc
+        preloadAdjacentItemPipeline(item, adjacentRowPrefetchJobs, warmDecode = false)
+==== ours
+        preloadAdjacentItemPipeline(item, adjacentRowPrefetchJobs, warmDecode = true) // Nuvio Mod: decoded too, so a row change shows its picture at once
+>>>>

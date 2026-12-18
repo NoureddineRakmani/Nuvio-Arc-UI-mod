@@ -1,0 +1,168 @@
+# import kotlinx.coroutines.flow.map
+<<<< Arc
+    private val catalogSpeed: SearchCatalogSpeed,
+==== ours
+    private val catalogSpeed: SearchCatalogSpeed,
+    private val modCollectionsDataStore: com.nuvio.tv.data.local.CollectionsDataStore,
+>>>>
+<<<< Arc
+    private val _uiState = MutableStateFlow(SearchUiState())
+==== ours
+    // Nuvio Mod: the user's collections are shown on the search page instead of the home screen.
+    val modCollections: StateFlow<List<com.nuvio.tv.domain.model.Collection>> =
+        modCollectionsDataStore.collections
+            .map { list ->
+                ModSearchCollections.last = list
+                ModSearchCollections.visible(list)
+            }
+            // Starts with the list Home already read, so the rows are there on the first frame.
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5_000),
+                ModSearchCollections.last?.let { ModSearchCollections.visible(it) } ?: emptyList()
+            )
+
+    // Nuvio Mod: start with the history Home already read instead of an empty list.
+    private val _uiState = MutableStateFlow(
+        SearchUiState(recentSearches = ModSearchCollections.recentSearches?.take(MAX_RECENT_SEARCHES).orEmpty())
+    )
+>>>>
+<<<< Arc
+    private var searchSettled = false
+==== ours
+    private var searchSettled = false
+    private val modCatalogTypes = mutableMapOf<String, String>() // Nuvio Mod: each line's catalog type, known before it answers
+    private var modRunActive = false // Nuvio Mod: a search run is still waiting on some lines
+>>>>
+<<<< Arc
+                _uiState.update { it.copy(discoverLocation = location) }
+==== ours
+                _uiState.update { it.copy(discoverLocation = location, discoverLocationLoaded = true) }
+>>>>
+<<<< Arc
+        if (trimmed.length >= MIN_SEARCH_QUERY_LENGTH) {
+==== ours
+        if (trimmed.length >= MIN_SEARCH_QUERY_LENGTH) {
+            if (ModSearchOnConfirm.on) return // Nuvio Mod: search runs on OK, not at every letter (ModSearchOnConfirm)
+>>>>
+<<<< Arc
+        searchSettled = false
+==== ours
+        searchSettled = false
+        modRunActive = false // Nuvio Mod: no run, no loading sweep
+>>>>
+<<<< Arc
+                    isSearching = false,
+==== ours
+                    isSearching = false, modLinesLoading = false, // Nuvio Mod
+>>>>
+<<<< Arc
+                    _uiState.update { it.copy(isSearching = false, error = e.message ?: context.getString(com.nuvio.tv.R.string.search_error_load_addons_failed)) }
+==== ours
+                    _uiState.update { it.copy(isSearching = false, modLinesLoading = false, error = e.message ?: context.getString(com.nuvio.tv.R.string.search_error_load_addons_failed)) }
+>>>>
+<<<< Arc
+            runQuery = query
+==== ours
+            runQuery = query
+            modRunActive = true // Nuvio Mod
+>>>>
+<<<< Arc
+                it.copy(isSearching = true, error = null, installedAddons = addons, focusReadyQuery = "")
+==== ours
+                it.copy(isSearching = true, error = null, installedAddons = addons, focusReadyQuery = "",
+                    modLinesLoading = ModSearchOnConfirm.noPlaceholders, // Nuvio Mod: the sweep starts at once
+                    catalogRows = if (ModSearchOnConfirm.noPlaceholders) emptyList() else it.catalogRows) // Nuvio Mod: the last search's lines go; each line shows again once it has this search's results
+>>>>
+<<<< Arc
+                        isSearching = false,
+==== ours
+                        isSearching = false, modLinesLoading = false, // Nuvio Mod
+>>>>
+<<<< Arc
+                    catalogOrder.add(key)
+                }
+            }
+==== ours
+                    catalogOrder.add(key)
+                }
+                modCatalogTypes[key] = catalog.apiType // Nuvio Mod
+            }
+>>>>
+<<<< Arc
+                if (showingRealRows) state else state.copy(catalogRows = placeholderRows)
+==== ours
+                if (ModSearchOnConfirm.noPlaceholders) state // Nuvio Mod: no grey rows
+                else if (showingRealRows) state else state.copy(catalogRows = placeholderRows)
+>>>>
+<<<< Arc
+                settleCap.cancel()
+==== ours
+                settleCap.cancel()
+                if (generation == searchGeneration) modRunActive = false // Nuvio Mod: no line left waiting (loading sweep off)
+>>>>
+<<<< Arc
+                    _uiState.update { it.copy(isSearching = false) }
+==== ours
+                    _uiState.update { it.copy(isSearching = false, modLinesLoading = false) /* Nuvio Mod */ }
+>>>>
+<<<< Arc
+                        val row = if (limit == null || ratingLimits == null) result.data else result.data.copy(
+                            items = ratingLimits.keepFitting(limit, ratedItemsOnly(result.data.apiType, result.data.items)) { it.id to it.apiType }
+                        )
+==== ours
+                        val row = (if (limit == null || ratingLimits == null) result.data else result.data.copy(
+                            items = ratingLimits.keepFitting(limit, ratedItemsOnly(result.data.apiType, result.data.items)) { it.id to it.apiType }
+                        )).let { ModAnimeSearchFilter.apply(ModSearchWords.inOwnLanguage(context, it), query) } // Nuvio Mod: each title in its own language; anime lines only matching titles
+>>>>
+<<<< Arc
+                            offerSuggestions(catalogIndex, result.data.items.map { it.name }, query)
+==== ours
+                            offerSuggestions(catalogIndex, row.items.map { it.name }, query) // Nuvio Mod: the names shown (was result.data)
+>>>>
+<<<< Arc
+                when (result) {
+                    is NetworkResult.Success -> {
+                        if (!isCurrentSearch(generation, query)) return@collect
+                        val ratingLimits = com.nuvio.tv.core.ratinglimit.ratingLimitGateOrNull(context)
+                        val limit = ratingLimits?.let { gate -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { gate.activeLimit() } }
+                        val incoming = if (limit == null || ratingLimits == null) result.data.items else
+                            ratingLimits.keepFitting(limit, ratedItemsOnly(result.data.apiType, result.data.items)) { it.id to it.apiType }
+==== ours
+                when (result) {
+                    is NetworkResult.Success -> {
+                        if (!isCurrentSearch(generation, query)) return@collect
+                        val page = ModAnimeSearchFilter.apply(ModSearchWords.inOwnLanguage(context, result.data), query) // Nuvio Mod: each title in its own language; anime lines only matching titles
+                        val ratingLimits = com.nuvio.tv.core.ratinglimit.ratingLimitGateOrNull(context)
+                        val limit = ratingLimits?.let { gate -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { gate.activeLimit() } }
+                        val incoming = if (limit == null || ratingLimits == null) page.items else
+                            ratingLimits.keepFitting(limit, ratedItemsOnly(page.apiType, page.items)) { it.id to it.apiType }
+>>>>
+<<<< Arc
+                        catalogsMap[key] = latestRow.mergeCatalogPage(result.data, incoming)
+==== ours
+                        catalogsMap[key] = latestRow.mergeCatalogPage(page, incoming)
+>>>>
+<<<< Arc
+                    ?: state.catalogRows.find {
+==== ours
+                    ?: if (ModSearchOnConfirm.noPlaceholders) null else state.catalogRows.find { // Nuvio Mod: a line without this search's results shows nothing
+>>>>
+<<<< Arc
+                        }
+            }.filterNotNull().filter { row ->
+==== ours
+                        }
+            }.let { lines -> // Nuvio Mod: anime found by film/series lines goes to the anime lines
+                if (!ModSearchOnConfirm.noPlaceholders) lines // Arc's own tests: Arc's lines
+                else ModAnimeSearchFilter.moveAnimeToAnimeLines(lines, catalogOrder.map { modCatalogTypes[it] }, searchSettled) { item ->
+                    com.nuvio.tv.core.metadata.ModMetaRouting.languageOf(item.id, item.imdbId)
+                }
+            }.filterNotNull().filter { row ->
+>>>>
+<<<< Arc
+                catalogRows = filteredRows,
+==== ours
+                catalogRows = filteredRows,
+                modLinesLoading = modRunActive && catalogOrder.any { it !in answeredKeys }, // Nuvio Mod
+>>>>

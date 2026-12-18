@@ -1,0 +1,16 @@
+<<<< Arc
+        ),
+        shape = IconButtonDefaults.shape(shape = CircleShape)
+==== ours
+        ),
+        scale = IconButtonDefaults.scale(focusedScale = com.nuvio.tv.ui.v2.components.modButtonScale(1.1f)), // Nuvio Mod
+        shape = IconButtonDefaults.shape(shape = CircleShape)
+>>>>
+<<<< Arc
+        ),
+        shape = ButtonDefaults.shape(shape = shape),
+==== ours
+        ),
+        scale = ButtonDefaults.scale(focusedScale = com.nuvio.tv.ui.v2.components.modButtonScale(1.1f)), // Nuvio Mod
+        shape = ButtonDefaults.shape(shape = shape),
+>>>>

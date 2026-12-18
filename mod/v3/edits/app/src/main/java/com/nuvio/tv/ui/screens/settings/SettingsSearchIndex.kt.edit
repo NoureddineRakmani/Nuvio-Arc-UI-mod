@@ -1,0 +1,9 @@
+<<<< Arc
+    SettingsSearchEntry(R.string.usenet_stats_reset, R.string.usenet_stats_reset_desc, SettingsCategory.INTEGRATION, integration = IntegrationSettingsSection.Usenet, keywords = listOf("statistics")),
+==== ours
+    SettingsSearchEntry(R.string.usenet_stats_reset, R.string.usenet_stats_reset_desc, SettingsCategory.INTEGRATION, integration = IntegrationSettingsSection.Usenet, keywords = listOf("statistics")),
+    // Nuvio Mod: the mod's own rows
+    SettingsSearchEntry(R.string.mod_changelog_title, R.string.mod_changelog_subtitle, SettingsCategory.ABOUT),
+    SettingsSearchEntry(R.string.mod_sources_series_title, R.string.mod_sources_series_subtitle, SettingsCategory.INTEGRATION, integration = IntegrationSettingsSection.Tmdb),
+    SettingsSearchEntry(R.string.mod_sources_movies_title, R.string.mod_sources_movies_subtitle, SettingsCategory.INTEGRATION, integration = IntegrationSettingsSection.Tmdb),
+>>>>

@@ -1,0 +1,6 @@
+<<<< Arc
+        section != PlaybackSection.BUFFER_NETWORK || settings.usesExoPlayerEngine
+==== ours
+        section != PlaybackSection.P2P && // Nuvio Mod: P2P streaming not used (forced off in TorrentSettings)
+            (section != PlaybackSection.BUFFER_NETWORK || settings.usesExoPlayerEngine)
+>>>>

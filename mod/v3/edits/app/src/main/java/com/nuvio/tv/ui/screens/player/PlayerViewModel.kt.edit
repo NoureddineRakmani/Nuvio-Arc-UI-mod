@@ -1,0 +1,11 @@
+<<<< Arc
+        com.nuvio.tv.core.player.PlayerExitSlot.shared.runNow(com.nuvio.tv.core.player.PlayerExitSlot.BY_CLEARED)
+==== ours
+        if (false) com.nuvio.tv.core.player.PlayerExitSlot.shared.runNow(com.nuvio.tv.core.player.PlayerExitSlot.BY_CLEARED)
+        // Nuvio Mod: a release held after Back runs once the page returned to is up (ModExitRelease), not when this
+        // screen's entry goes; the rest of the clearing keeps its place after it. Nothing held: at once, as before.
+        com.nuvio.tv.core.player.PlayerExitSlot.shared.afterRelease { modClearAfterRelease() }
+    }
+
+    private fun modClearAfterRelease() {
+>>>>

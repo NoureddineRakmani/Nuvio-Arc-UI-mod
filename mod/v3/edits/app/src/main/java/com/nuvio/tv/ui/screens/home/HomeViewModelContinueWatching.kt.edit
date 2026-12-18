@@ -1,0 +1,83 @@
+<<<< Arc
+    val settings = currentTmdbSettings
+    item.copy(
+==== ours
+    val settings = currentTmdbSettings
+    val modPick = com.nuvio.tv.core.metadata.MetaPick.of(item.progress.contentType, settings, item.progress.contentId) // Nuvio Mod: sources in the policy's order (core/metadata)
+    item.copy(
+>>>>
+<<<< Arc
+            name = if (settings.useBasicInfo) tmdbData?.name ?: meta.name else meta.name,
+==== ours
+            name = if (true) modPick.text(com.nuvio.tv.core.metadata.MetaGroup.TEXT, tmdbData?.name, meta.name) ?: meta.name else if (settings.useBasicInfo) tmdbData?.name ?: meta.name else meta.name, // Nuvio Mod
+>>>>
+<<<< Arc
+            episodeTitle = if (settings.useEpisodes) tmdbData?.episodeTitle
+==== ours
+            episodeTitle = if (true) modPick.text(com.nuvio.tv.core.metadata.MetaGroup.EPISODE_TEXT, tmdbData?.episodeTitle, video?.title) ?: item.progress.episodeTitle // Nuvio Mod
+            else if (settings.useEpisodes) tmdbData?.episodeTitle
+>>>>
+<<<< Arc
+        ),
+        episodeDescription = if (settings.useEpisodes) tmdbData?.overview
+==== ours
+        ),
+        episodeDescription = if (true) modPick.text(com.nuvio.tv.core.metadata.MetaGroup.EPISODE_TEXT, tmdbData?.overview, video?.overview) // Nuvio Mod
+            ?: meta.description?.takeIf { it.isNotBlank() } ?: item.episodeDescription
+        else if (settings.useEpisodes) tmdbData?.overview
+>>>>
+<<<< Arc
+    val settings = currentTmdbSettings
+    val enrichedInfo = item.info.copy(
+        name = if (settings.useBasicInfo) tmdbData?.name ?: meta.name else meta.name,
+==== ours
+    val settings = currentTmdbSettings
+    val modPick = com.nuvio.tv.core.metadata.MetaPick.of(item.info.contentType, settings, item.info.contentId) // Nuvio Mod: sources in the policy's order (core/metadata)
+    val enrichedInfo = item.info.copy(
+        name = if (true) modPick.text(com.nuvio.tv.core.metadata.MetaGroup.TEXT, tmdbData?.name, meta.name) ?: meta.name else if (settings.useBasicInfo) tmdbData?.name ?: meta.name else meta.name, // Nuvio Mod
+>>>>
+<<<< Arc
+        episodeTitle = if (settings.useEpisodes) tmdbData?.episodeTitle
+==== ours
+        episodeTitle = if (true) modPick.text(com.nuvio.tv.core.metadata.MetaGroup.EPISODE_TEXT, tmdbData?.episodeTitle, video?.title) ?: item.info.episodeTitle // Nuvio Mod
+        else if (settings.useEpisodes) tmdbData?.episodeTitle
+>>>>
+<<<< Arc
+        else video?.title?.takeIf { it.isNotBlank() } ?: item.info.episodeTitle,
+        episodeDescription = if (settings.useEpisodes) tmdbData?.overview
+==== ours
+        else video?.title?.takeIf { it.isNotBlank() } ?: item.info.episodeTitle,
+        episodeDescription = if (true) modPick.text(com.nuvio.tv.core.metadata.MetaGroup.EPISODE_TEXT, tmdbData?.overview, video?.overview) ?: item.info.episodeDescription // Nuvio Mod
+        else if (settings.useEpisodes) tmdbData?.overview
+>>>>
+<<<< Arc
+
+private suspend fun HomeViewModel.resolveMetaForProgress(
+==== ours
+
+/**
+ * Nuvio Mod: Arc's details for a Continue watching title with the title's words laid on (core/metadata/ModTitleWords).
+ * The words are never saved with Arc's details, so a saved copy is never in the wrong language.
+ */
+private suspend fun HomeViewModel.resolveMetaForProgress(
+    progress: WatchProgress,
+    metaCache: MutableMap<String, CwMetaSummary?>,
+    debug: CwDebugSession? = null,
+    refreshWhenDue: Boolean = false
+): CwMetaSummary? {
+    val arc = arcResolveMetaForProgress(progress, metaCache, debug, refreshWhenDue) ?: return null
+    return arc.modWithTitleWords(this, progress.contentType, progress.contentId)
+}
+
+private suspend fun HomeViewModel.arcResolveMetaForProgress( // Nuvio Mod: Arc's resolveMetaForProgress, renamed (wrapped above)
+>>>>
+<<<< Arc
+                    ?.withCalendarDates(this@resolveMetaForProgress)?.toCwSummary()
+==== ours
+                    ?.withCalendarDates(this@arcResolveMetaForProgress)?.toCwSummary()
+>>>>
+<<<< Arc
+                        ?.withCalendarDates(this@resolveMetaForProgress)?.toCwSummary()
+==== ours
+                        ?.withCalendarDates(this@arcResolveMetaForProgress)?.toCwSummary()
+>>>>
