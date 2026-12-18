@@ -28,7 +28,7 @@ All commands work in the normal terminal (fish is fine).
 |---|---|
 | `bash ~/nuvio-try edit` | Fresh copy of my changes in `~/nuvio-mod-dev/v3/mod`, no build. |
 | *(edit files in `~/nuvio-mod-dev/v3/mod`)* | `files/` = my own files, `edits/` = small changes to Arc's files. |
-| `bash ~/nuvio-try open <path>` | One of Arc's files I changed, whole, in `v3/mod/files/` to edit it comfortably (e.g. `app/src/main/java/com/nuvio/tv/ui/screens/search/SearchScreen.kt`). `save` turns it back into small edits. |
+| `bash ~/nuvio-try open <path>` | One of Arc's files (changed already or not), whole, in `v3/mod/files/` to edit it comfortably (e.g. `app/src/main/java/com/nuvio/tv/ui/screens/search/SearchScreen.kt`). `save` turns it back into small edits. |
 | `bash ~/nuvio-try check` | Puts my changes on Arc and compiles, without making the app (~1 min). |
 | `bash ~/nuvio-try keep` | Build and install with my edits as they are now (`keep smooth`, `keep fast` also work). `keep quick` (~2 min): like `fast` without R8 and without pre-compiling on the box, to check looks and behaviour — not to judge speed. |
 | `bash ~/nuvio-try save "what I changed"` | Compiles, runs the mod's tests and the tests of the files you changed (a failing test stops the save), sends my changes to GitHub (`dev`). |

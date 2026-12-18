@@ -67,9 +67,8 @@ PG Prime has one look only: Arc's "Original Nuvio" interface is forced off (`Mod
 
 ## The loop (commands in `mod/README.md`, "Editing it yourself")
 1. `bash ~/nuvio-try edit` — fresh copy of `mod/v3` from GitHub `dev` into `v3/mod` (refuses if there are unsaved edits).
-2. Edit `v3/mod/files/...` or `v3/mod/edits/...`. To change an Arc file we edit: `bash ~/nuvio-try open <path>`
-   (whole file in `files/`; `save` packs it back). A new Arc file to change: copy it from Arc into `files/`, edit,
-   then `python3 v3/mod/pack.py ~/nuvio-mod-dev/arc.git` turns it into edits (files changing ≤150 lines).
+2. Edit `v3/mod/files/...` or `v3/mod/edits/...`. To change any Arc file (already edited or not):
+   `bash ~/nuvio-try open <path>` (whole file in `files/`; `save` packs it back into small edits).
 3. `bash ~/nuvio-try check` — make + compile, no app (~1 min).
 4. `bash ~/nuvio-try keep fast` — build (optimized, like real Arc) and install "PG Prime Test".
    `keep quick` = no R8, for looks only; `keep` alone = debug build: laggy, never compare its speed with Arc.
