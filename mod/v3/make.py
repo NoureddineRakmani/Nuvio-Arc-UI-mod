@@ -38,6 +38,7 @@ out = dict(now); report = []
 
 import whole as WH
 caught = WH.read()
+opened = set(open(M + '.opened').read().split()) if os.path.exists(M + '.opened') else set()  # pack.py open
 for f in under('files'):
     if f in caught:  # Arc's own changes to a screen we keep whole do not reach the app: shown until looked at (whole.py)
         try: was = tree(caught[f]).get(f)
@@ -45,7 +46,7 @@ for f in under('files'):
         if f not in now: report.append(f'Arc removed a file we replace: {f}')
         elif was is not None and now[f] != was:
             report.append(f'Arc changed a file we replace since {caught[f]} (whole.py: not in the app until brought over): {f}')
-    elif f in now: report.append(f'new in Arc, ours used (add it to whole-base): {f}')
+    elif f in now and f not in opened: report.append(f'new in Arc, ours used (add it to whole-base): {f}')  # opened = edits again at save
     out[f] = (open(M + 'files/' + f, 'rb').read(), 0o644)
 kt = lambda t: {f: v[0].decode('utf8', 'replace') for f, v in t.items() if f.endswith('.kt')}
 idx = I.index(kt(now), {f: open(M + 'files/' + f, encoding='utf8').read() for f in under('files') if f.endswith('.kt')})
@@ -54,7 +55,6 @@ def imports(f, t, arc_text, extra=()):  # the imports our lines need, on the pac
     add = sorted(set(I.need(t, arc_text, idx)) | {q for q in extra if q not in have})
     return re.sub(r'^(package [\w.]+)', lambda m: m.group(1) + ''.join('; import ' + q for q in add), t, count=1, flags=re.M) if add else t
 # an Arc file opened whole to edit it (pack.py open): the same imports as when it is a list of edits
-opened = set(open(M + '.opened').read().split()) if os.path.exists(M + '.opened') else set()
 for f in opened:
     if f in out and f.endswith('.kt') and f in now:
         head = open(M + 'heads/' + f, encoding='utf8').read() if os.path.exists(M + 'heads/' + f) else ''

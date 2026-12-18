@@ -1,6 +1,29 @@
 # optional: if Arc changes these lines, the build goes on with Arc's own and says so
 <<<< Arc
+    ) {
+==== ours
+    ) {
+        // Nuvio Mod: one install at a time (ModUpdateInstallGuard): a second one waits for the next press or check.
+        if (!ModUpdateInstallGuard.begin(context, afterFailure = !withDexMetadata)) { UpdateInstallLog.note(context, "skipped: an install is already under way"); return }
+>>>>
+<<<< Arc
             if (background && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
 ==== ours
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) { // Nuvio Mod: also when she presses Install (was background only); the system still asks if it must
+>>>>
+<<<< Arc
+            dexMetadata?.delete()
+            throw e
+==== ours
+            dexMetadata?.delete()
+            ModUpdateInstallGuard.end() // Nuvio Mod
+            throw e
+>>>>
+<<<< Arc
+            dexMetadata?.delete()
+        }
+==== ours
+            dexMetadata?.delete()
+            ModUpdateInstallGuard.end() // Nuvio Mod: Android has the session now (or it failed)
+        }
 >>>>
