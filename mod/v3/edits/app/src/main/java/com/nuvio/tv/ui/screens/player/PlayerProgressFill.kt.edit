@@ -1,0 +1,5 @@
+<<<< Arc
+            color = bufferedColor.copy(alpha = 0.35f),
+==== ours
+            color = if (true) bufferedColor else bufferedColor.copy(alpha = 0.35f), // Nuvio Mod: the caller gives the loaded part's full colour (PlayerScreen)
+>>>>

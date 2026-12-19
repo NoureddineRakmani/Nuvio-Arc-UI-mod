@@ -125,20 +125,27 @@ object ModLook {
     const val PLAYER_UI_SCALE = 85
     /** Nuvio Mod: space between the player's progress bar (with its times) and its buttons, always (her ask: smaller). */
     val PLAYER_BAR_TO_BUTTONS = androidx.compose.ui.unit.Dp(0f) // Arc: 8 dp, more over a letterboxed film's black band; then 4 (her ask: closer)
-    /** Nuvio Mod: Arc's spacing inside the bar block, used twice between the times and the buttons (her ask: a bit closer; 2×8 → 2×6). */
-    val PLAYER_BAR_BLOCK_SPACING = androidx.compose.ui.unit.Dp(6f) // Arc: 8 dp
+    /** Nuvio Mod: Arc's spacing inside the bar block, used twice between the bar and the buttons (her ask: a bit closer, 2×8 → 2×6;
+     *  then the same room under the bar as over it: measured on her TV 2026-12-19, 28 px over, 38 px under → 2×3). */
+    val PLAYER_BAR_BLOCK_SPACING = androidx.compose.ui.unit.Dp(3f) // Arc: 8 dp
     /** Nuvio Mod: space over the player's progress bar block (under the title and badges), without Arc's panel (her ask: less). */
     /** Strength of the highlight on a focused button that is disabled (a move arrow at the end of its list). */
     const val DISABLED_HIGHLIGHT = 0.4f
-    /** Player times (elapsed / remaining, right of the title): text strengths of each part, and the space around the slash. */
+    /** Player times (elapsed / remaining, right under the bar at its right end): text strengths of each part, and the space around the slash. */
     val PLAYER_TIME_SPACING = androidx.compose.ui.unit.Dp(5f)
     const val PLAYER_TIME_ELAPSED = 0.92f
     const val PLAYER_TIME_SEPARATOR = 0.45f
     const val PLAYER_TIME_REMAINING = 0.62f
+    /** Where the times sit under the progress bar's box (they take no room: the buttons do not move). */
+    val PLAYER_TIME_UNDER_BAR = androidx.compose.ui.unit.Dp(-5.4f) // on her TV (1.7 px per dp in the player): 12 px under the bar, 2 px over a focused button (her ask: 2 px lower, three times)
     val PLAYER_OVER_BAR = androidx.compose.ui.unit.Dp(0f) // Arc: 8 dp (plus the 8 dp between the two blocks, kept)
     /** Nuvio Mod: the player's progress bar in the app's dark glass (her ask), with light chapter marks. */
     val PlayerTrack: Color = GlassTint.copy(alpha = 0.35f) // the player buttons' glass (playerGlass CONTROL); Arc: white at 18% (24% selected)
     val PlayerChapterNotch: Color = Color.White.copy(alpha = 0.28f) // on the dark part, soft like the glass track (her ask; was 0.6); Arc: black at 55%
+    /** The bar's loaded part: the bar's middle accent colour mixed toward a light grey, solid (her ask: a pale, soft version
+     *  of the bar's colour, not bright; 2026-12-19: toward white too bright, half see-through grey and dirty). */
+    val PlayerBufferedToward: Color = Color(0xFFC8C8C8)
+    const val PLAYER_BUFFERED_LIGHT = 0.55f
     val PlayerChapterNotchPlayed: Color = PlayerTrack // in the coloured (played) part: the same glass
     /** Nuvio Mod: subtitle languages listed straight in the menu (their subtitles, no sub-menu); others keep theirs. */
     val SUBTITLE_INLINE_LANGUAGES = setOf("en")
