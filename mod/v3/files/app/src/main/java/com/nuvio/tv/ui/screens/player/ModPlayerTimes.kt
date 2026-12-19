@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.Color
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -23,4 +25,11 @@ internal fun ModPlayerTimes(elapsed: String, remaining: String, modifier: Modifi
         Text("/", style = style, color = Color.White.copy(alpha = ModLook.PLAYER_TIME_SEPARATOR), maxLines = 1)
         Text("−$remaining", style = style, color = Color.White.copy(alpha = ModLook.PLAYER_TIME_REMAINING), maxLines = 1)
     }
+}
+
+/** Nuvio Mod: lays the times right under the progress bar (at [gap] below its box), taking no room of their own, so the
+ *  buttons under the bar do not move (her ask, 2026-12-19). */
+internal fun Modifier.modUnderBar(gap: Dp): Modifier = layout { measurable, constraints ->
+    val p = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+    layout(p.width, 0) { p.place(0, gap.roundToPx()) }
 }

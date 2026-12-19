@@ -43,6 +43,11 @@ internal fun PlayerControlsTimeTextHost(viewModel: PlayerViewModel, modTogether:
                 .background(if (true) com.nuvio.tv.ui.v2.components.ModLook.PlayerTrack else Color.White.copy(alpha = if (isFocused) 0.24f else 0.18f)) // Nuvio Mod: dark glass track
 >>>>
 <<<< Arc
+                    bufferedColor = Color.White,
+==== ours
+                    bufferedColor = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) androidx.compose.ui.graphics.lerp(com.nuvio.tv.ui.v2.appearance.v2AccentColors().let { it[it.size / 2] }, com.nuvio.tv.ui.v2.components.ModLook.PlayerBufferedToward, com.nuvio.tv.ui.v2.components.ModLook.PLAYER_BUFFERED_LIGHT) else Color.White.copy(alpha = 0.35f), // Nuvio Mod: the loaded part a lighter shade of the bar colour (the bar's middle colour, pale), as in most players; Arc: white at 35%
+>>>>
+<<<< Arc
                 .chapterGaps(chapterFractions)
 ==== ours
                 .chapterGaps(chapterFractions) { animatedProgress } // Nuvio Mod: marks in the played part in dark glass

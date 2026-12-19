@@ -13,6 +13,10 @@ if (providers.gradleProperty("modQuick").orNull == "true") {
     android.buildTypes.getByName("release") { isMinifyEnabled = false; isShrinkResources = false }
 }
 
+// Nuvio Mod: PG Prime speaks French (French TV) and English (everything else): Arc's other 39 languages left out
+// (about 23 MB of texts). Arc's own language list stays the source: only en and fr are kept from it.
+android.androidResources.localeFilters.retainAll(setOf("en", "fr"))
+
 // the mod's start provider and PG Voice's tag (app/src/mod/AndroidManifest.xml)
 listOf("fullDebug", "fullRelease").forEach { android.sourceSets.maybeCreate(it).manifest.srcFile("src/mod/AndroidManifest.xml") }
 

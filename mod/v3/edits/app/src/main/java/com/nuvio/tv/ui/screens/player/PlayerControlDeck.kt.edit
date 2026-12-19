@@ -1,18 +1,10 @@
 <<<< Arc
-        Column(if (v2) Modifier.padding(horizontal = 12.dp) else Modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) { title() }
-==== ours
-        // Nuvio Mod: both times at the right, on the title's last line, just above the bar (they had a row of their own under it)
-        Row((if (v2) Modifier.padding(horizontal = 12.dp) else Modifier).fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.Bottom) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) { title() }
-            time()
-        }
->>>>
-<<<< Arc
             .then(if (v2) Modifier.padding(horizontal = 12.dp, vertical = if (panel) 14.dp else 8.dp) else Modifier),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) { timeline(); time() }
 ==== ours
             .then(if (v2) Modifier.padding(start = 12.dp, end = 12.dp, top = if (panel) 14.dp else com.nuvio.tv.ui.v2.components.ModLook.PLAYER_OVER_BAR, bottom = if (panel) 14.dp else 8.dp) else Modifier), // Nuvio Mod: top was 8.dp without the panel
             verticalArrangement = Arrangement.spacedBy(if (v2) com.nuvio.tv.ui.v2.components.ModLook.PLAYER_BAR_BLOCK_SPACING else 8.dp)) { // Nuvio Mod: was 8.dp
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) { timeline() } // Nuvio Mod: time() moved beside the title (was under the bar)
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) { androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth()) { timeline() // Nuvio Mod: both times right under the bar, at its right end, taking no room (the buttons stay where they are; they had a row of their own)
+                androidx.compose.foundation.layout.Box(Modifier.align(androidx.compose.ui.Alignment.BottomEnd).modUnderBar(com.nuvio.tv.ui.v2.components.ModLook.PLAYER_TIME_UNDER_BAR)) { time() } } }
 >>>>

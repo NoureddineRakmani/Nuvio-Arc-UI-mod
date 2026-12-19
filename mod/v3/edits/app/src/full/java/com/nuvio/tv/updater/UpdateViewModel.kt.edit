@@ -1,8 +1,44 @@
-# optional: if Arc changes these lines, the build goes on with Arc's own and says so
+<<<< Arc
+    val isDownloading: Boolean = false,
+==== ours
+    val isDownloading: Boolean = false,
+    val modInstalling: Boolean = false, // Nuvio Mod: Install pressed, the app is about to close (shown on the banner)
+>>>>
 <<<< Arc
     val autoInstallEnabled: Boolean = false,
 ==== ours
     val autoInstallEnabled: Boolean = true, // Nuvio Mod: as UpdatePreferences
+>>>>
+<<<< Arc
+        }
+
+==== ours
+        }
+        // Nuvio Mod: the press shows at once ("Installing…") and a second press does nothing while it runs.
+        if (_uiState.value.modInstalling) return
+        _uiState.update { it.copy(modInstalling = true) }
+
+>>>>
+<<<< Arc
+                _uiState.update { it.copy(errorMessage = validation.exceptionOrNull()?.message, showBanner = true) }
+==== ours
+                _uiState.update { it.copy(errorMessage = validation.exceptionOrNull()?.message, showBanner = true, modInstalling = false) } // Nuvio Mod: + modInstalling
+>>>>
+<<<< Arc
+                _uiState.update { it.copy(showUnknownSourcesDialog = true, showBanner = true) }
+==== ours
+                _uiState.update { it.copy(showUnknownSourcesDialog = true, showBanner = true, modInstalling = false) } // Nuvio Mod: + modInstalling
+>>>>
+<<<< Arc
+                _uiState.update { it.copy(showOptimizedInstallNotice = true) }
+==== ours
+                _uiState.update { it.copy(showOptimizedInstallNotice = true, modInstalling = false) } // Nuvio Mod: + modInstalling
+>>>>
+<<<< Arc
+                if (useSystemInstaller) {
+==== ours
+                if (useSystemInstaller) {
+                    _uiState.update { it.copy(modInstalling = false) } // Nuvio Mod: Android's installer screen takes over
 >>>>
 <<<< Arc
                 } else {
@@ -10,4 +46,20 @@
                 } else {
                     // Nuvio Mod: the "updated" banner also after an install she started (was: idle installs only).
                     _uiState.value.update?.let { updatePreferences.setAutoInstalledTag(it.tag, it.versionCode) }
+>>>>
+<<<< Arc
+                        .recoverCatching {
+==== ours
+                        .recoverCatching {
+                            _uiState.update { s -> s.copy(modInstalling = false) } // Nuvio Mod: Android's installer screen takes over
+>>>>
+<<<< Arc
+                _uiState.update { it.copy(errorMessage = error.message, showBanner = true) }
+==== ours
+                _uiState.update { it.copy(errorMessage = error.message, showBanner = true, modInstalling = false) } // Nuvio Mod: + modInstalling
+            }
+            // Nuvio Mod: Android closes the app when it installs; still here long after = it refused: Install works again.
+            if (_uiState.value.modInstalling) {
+                kotlinx.coroutines.delay(ModUpdateInstallGuard.GIVE_UP_MS)
+                _uiState.update { it.copy(modInstalling = false) }
 >>>>

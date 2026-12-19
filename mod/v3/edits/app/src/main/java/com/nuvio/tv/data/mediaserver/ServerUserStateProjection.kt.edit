@@ -1,4 +1,3 @@
-# optional: if Arc changes these lines, the build goes on with Arc's own and says so
 <<<< Arc
     fun start() {
 ==== ours

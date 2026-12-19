@@ -15,13 +15,17 @@ def arcs(f):  # Arc's own file, from its release
     return r.stdout.decode('utf8') if r.returncode == 0 else None
 rd = lambda p: open(p, encoding='utf8').read()
 if sys.argv[2:3] == ['open']:
-    f = sys.argv[3]; t, bad = E.apply(arcs(f), E.load(rd(H + 'edits/' + f + '.edit')))
+    f = sys.argv[3]; ep = H + 'edits/' + f + '.edit'
+    if os.path.exists(H + 'files/' + f): sys.exit(f'already open, or one of our whole files: files/{f}')
+    if arcs(f) is None: sys.exit(f'not one of Arc {BASE}\'s files: {f}')
+    # an Arc file we do not change yet opens as Arc's own; closing it makes its first edit (or nothing, unchanged)
+    t, bad = E.apply(arcs(f), E.load(rd(ep))) if os.path.exists(ep) else (arcs(f), [])
     if bad: sys.exit('no longer fits Arc:\n' + '\n'.join(bad))
     os.makedirs(os.path.dirname(H + 'files/' + f), exist_ok=True); open(H + 'files/' + f, 'w', encoding='utf8').write(t)
-    head = ''.join(l for l in rd(H + 'edits/' + f + '.edit').splitlines(True) if l.startswith('#'))
-    if head:  # its # lines (optional, import) wait in heads/ until it is packed again
+    head = ''.join(l for l in rd(ep).splitlines(True) if l.startswith('#')) if os.path.exists(ep) else ''
+    if head:  # its # lines (# import) wait in heads/ until it is packed again
         os.makedirs(os.path.dirname(H + 'heads/' + f), exist_ok=True); open(H + 'heads/' + f, 'w', encoding='utf8').write(head)
-    os.remove(H + 'edits/' + f + '.edit')
+    if os.path.exists(ep): os.remove(ep)
     open(H + '.opened', 'a').write(f + '\n'); sys.exit()
 opened = sorted(set(open(H + '.opened').read().split())) if os.path.exists(H + '.opened') else []
 if sys.argv[2:3] == ['close'] and not opened: sys.exit()

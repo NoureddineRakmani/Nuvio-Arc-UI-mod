@@ -1,4 +1,4 @@
-# Nuvio Mod — UI changes log (2026-11-12; newer state in addendum.md)
+# Nuvio Mod — the look and her rules (2026-11-12, values checked 2026-12-19; addendum.md wins)
 
 Flora uses the **Modern** home layout, full-screen backdrop ("media hero"), French UI, portrait posters for catalog rows; "Continuer à regarder" uses wide cards. **Interface = Nuvio v2**, top navigation, a **smaller UI size** setting (fixed-dp layouts leave gaps). Answer in English.
 
@@ -16,18 +16,19 @@ How she uses the app: **Bibliothèque = her "save for later" list (keep it in th
 "Get closer to an Apple TV UI, not identical though." Clean, picture-first; no slow animations; cheap-looking effects are a deal-breaker; no borders/edge lines on highlights.
 
 ## The look — everywhere outside the player
-- Glass: flat dark frost (tint 0xFF161618 @65% over blur, @94% without), no rims/reflections/tint, no grain.
-- Focus highlight: white fill + radial sheen from the upper left, sized from height, no edge line, drawn once. Values in `ui/v2/components/ModLook.kt` (current: see addendum).
+- Glass: one flat dark layer over the blur (darker than NuvioTV's by her choice), no rims/reflections/tint, no grain.
+  Values: `GlassTint`, `GLASS_FROSTED`, `GLASS_PLAIN` in `ModLook.kt`.
+- Focus highlight: white fill + radial sheen from the upper left, sized from height, no edge line, drawn once. Values in `ui/v2/components/ModLook.kt` only.
 - Selected (not focused): flat white pane, no underline/outline/accent.
-- Moving items (posters, cast, logos, comments, rating tiles, episode cards, avatars, "see all" cards): grow 6%, no ring. Buttons/rows/pills don't grow.
+- Moving items (posters, cast, logos, comments, rating tiles, episode cards, avatars, "see all" cards): grow (`GROW` in `ModLook.kt`), no ring. Buttons/rows/pills don't grow.
 - Accent kept only for brand bits and accent-filled main action buttons.
 - Shapes: menu items, search bar, settings chips = pill; mic = circle; buttons/rows/tabs/filter pills/option cards/rating chips = 12dp.
 - Player: unchanged.
 
-## Settings audit vs patches
+## Settings audit (what a setting does vs what our code does)
 | Area | Arc setting (FR label) | Decision |
 |---|---|---|
-| Top navigation | Interface → Style de navigation → "Navigation supérieure" | code on top (top-menu patch) |
+| Top navigation | Interface → Style de navigation → "Navigation supérieure" | code on top (`V2TopNavigation.kt`, kept whole) |
 | Trailers in background | "Lecture en arrière-plan" = details page only | Home part still code |
 | Next-row peek | "Afficher la rangée d'aperçu" | she turns it off; one-row layout still code |
 | Card depth effect | "Card depth effect" | our sheen dropped |
@@ -43,7 +44,7 @@ Enrichment on; modern home off; Continue Watching off; language English; visuals
 - AIOStreams "PG Prime".
 
 ## ModLook.kt = the single definition of the look
-`FILL`, `SHEEN`, `SELECTED`, `GROW` 1.06, `GlassTint` + `GLASS_FROSTED`/`GLASS_PLAIN` (glass surfaces and the top menu bar), `Corner` 12dp, `Pill`; `drawModSoftHighlight`, `Modifier.modPillHighlight(focused, shape, fill)`, `Modifier.modFocusHighlight(shape, fill)` (tracks focus itself, no-op outside v2), `modNoRingInV2(stroke)`, `ModPlainButton` (= `NuvioActionPill` in v2).
+`FILL`, `SHEEN`, `SELECTED`, `GROW`, `GlassTint` + `GLASS_FROSTED`/`GLASS_PLAIN` (glass surfaces and the top menu bar), `Corner` 12dp, `Pill`; `drawModSoftHighlight`, `Modifier.modPillHighlight(focused, shape, fill)`, `Modifier.modFocusHighlight(shape, fill)` (tracks focus itself, no-op outside v2), `modNoRingInV2(stroke)`, `ModPlainButton` (= `NuvioActionPill` in v2).
 
 ## Left as Arc made them (on purpose)
 Profile picker and editor; 4 accent-filled buttons (Scout rate controls, Scout action, collection TMDB picker primary, collection-management selected tab); source-status chips on the stream screen; rings that mark "selected" (theme card, app icon, layout card), the search-jump landing marker; a few plain buttons (red sign-out, 2 MDBList, 4 comments, 1 library dialog, 1 profile screen). Arc's dead-code switches stay (smaller diff against Arc).
