@@ -1,9 +1,0 @@
-<<<< Arc
-            .background(NuvioTheme.colors.FocusBackground)
-==== ours
-            // Nuvio Mod: the top menu pill's highlight instead of the accent-tinted fill.
-            .then(
-                if (isV2Settings()) Modifier.modPillHighlight(true, RoundedCornerShape(SettingsPillRadius))
-                else Modifier.background(NuvioTheme.colors.FocusBackground)
-            )
->>>>

@@ -1,6 +1,0 @@
-<<<< Arc
-            it.category in visibleCategories && it.shownIn(isV2) && it.fitsBox(room) && it.connectedFor(simklConnected)
-==== ours
-            it.category in visibleCategories && it.shownIn(isV2) && it.fitsBox(room) && it.connectedFor(simklConnected) &&
-                ModHiddenSettings.searchable(it) // Nuvio Mod: ModHiddenSettings
->>>>

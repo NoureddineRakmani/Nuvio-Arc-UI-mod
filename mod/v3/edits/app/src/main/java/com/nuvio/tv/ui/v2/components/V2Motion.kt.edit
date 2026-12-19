@@ -1,5 +1,0 @@
-<<<< Arc
-            FocusStyle.OUTLINE -> FocusTransform(1.035f, 2f)
-==== ours
-            FocusStyle.OUTLINE -> FocusTransform(ModLook.GROW, 2f) // Nuvio Mod: same growth as posters
->>>>

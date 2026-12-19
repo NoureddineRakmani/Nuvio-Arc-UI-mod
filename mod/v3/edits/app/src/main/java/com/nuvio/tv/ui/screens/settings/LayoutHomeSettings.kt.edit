@@ -1,5 +1,0 @@
-<<<< Arc
-    DiscoverLocationRow(
-==== ours
-    if (ModHiddenSettings.shown(R.string.layout_show_discover)) DiscoverLocationRow( // Nuvio Mod: Discover removed (not used)
->>>>

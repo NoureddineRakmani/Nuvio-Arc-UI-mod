@@ -1,6 +1,0 @@
-<<<< Arc
-            focusedContainerColor = if (ownFill) Color.Transparent
-                else NuvioTheme.colors.Secondary.copy(alpha = if (look == ArcLook.FROSTED_GLASS) .16f else .24f),
-==== ours
-            focusedContainerColor = Color.Transparent, // Nuvio Mod: the shared white highlight replaces the accent colour
->>>>

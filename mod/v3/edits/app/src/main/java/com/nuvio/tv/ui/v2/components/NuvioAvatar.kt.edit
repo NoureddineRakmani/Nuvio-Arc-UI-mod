@@ -1,5 +1,0 @@
-<<<< Arc
-        modifier.size(size).nuvioV2Focus(focused, CircleShape, over = decoration).clip(CircleShape)
-==== ours
-        modifier.size(size).nuvioV2Focus(focused, CircleShape, over = decoration, wash = false /* Nuvio Mod: a picture */).clip(CircleShape)
->>>>

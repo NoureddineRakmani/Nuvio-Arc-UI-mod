@@ -4,8 +4,9 @@
 PG Prime = Arc's engine (player, sound, picture, sources: always Arc's latest) + our interface.
 Arc's code is taken from its release in git (the tag; default: arc-base), never from a folder someone could have edited,
 and nothing is ever written back to it. The work folder is thrown-away material: never edit it.
-  files/           our own whole files, at their place in Arc's tree (new ones, and Arc's screens we redesigned)
-  edits/*.edit     small changes to Arc's files, same paths (edits.py: ours always wins, also when Arc changes the same lines);
+  files/           our own whole files, at their place in Arc's tree: our new files, and every Arc screen PG Prime changes
+                   (the screens are ours: Arc's changes to them wait in caught-up until taken, caught.py)
+  edits/*.edit     small changes to Arc's engine files (ViewModels, data, player…), same paths (edits.py: ours always wins);
                    they never touch imports: imports.py adds the ones they need (an edit that needs a name Arc's file
                    already uses another way, like a Flow's map, says so on a first line: # import kotlinx.coroutines.flow.map)
   look.py          our buttons are the default: in every file the TV library's Button/Card/Surface/IconButton mean ours
@@ -41,9 +42,9 @@ for f in under('files'):
     if f in caught:  # Arc's own changes to a screen we keep whole do not reach the app: shown until looked at (caught.py)
         try: was = tree(caught[f]).get(f)
         except subprocess.CalledProcessError: was = None; report.append(f'Arc {caught[f]} not downloaded: cannot compare {f}')
-        if f not in now: report.append(f'Arc removed a file we replace: {f}')
+        if f not in now: report.append(f'Arc removed one of our screens (ours stays): {f}')
         elif was is not None and now[f] != was:
-            report.append(f'Arc changed a file we replace since {caught[f]} (caught.py: not in the app until brought over): {f}')
+            report.append(f'Arc changed one of our screens since {caught[f]} (caught.py: take what we like): {f}')
     elif f in now and f not in opened: report.append(f'new in Arc, ours used (add it to caught-up): {f}')  # opened = edits again at save
     out[f] = (open(M + 'files/' + f, 'rb').read(), 0o644)
 kt = lambda t: {f: v[0].decode('utf8', 'replace') for f, v in t.items() if f.endswith('.kt')}

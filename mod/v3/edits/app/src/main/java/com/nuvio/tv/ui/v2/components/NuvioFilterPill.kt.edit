@@ -1,7 +1,0 @@
-<<<< Arc
-                else Modifier.nuvioV2Focus(focused, shape, stationary = true).nuvioGlass(GlassRole.CONTROL, selected, shape))
-==== ours
-                else Modifier.nuvioV2Focus(focused, shape, stationary = true).nuvioGlass(GlassRole.CONTROL, selected, shape)
-                    // Nuvio Mod: selected = faint white pane (like the menu's current page), focus = soft highlight
-                    .background(if (selected) ModLook.Selected else Color.Transparent, shape))
->>>>

@@ -1,5 +1,0 @@
-<<<< Arc
-            section != LayoutSection.FOCUSED_POSTER || focusedPosterHasOptions
-==== ours
-            section != LayoutSection.HOME_LAYOUT && section != LayoutSection.SIDEBAR /* Nuvio Mod: Sidebar section empty */ && /* Nuvio Mod: Home layout section removed (always full-screen picture) */ (section != LayoutSection.FOCUSED_POSTER || focusedPosterHasOptions)
->>>>
