@@ -127,7 +127,7 @@ jobs:
           python3 mine/mod/v3/make.py arc.git arc "${{ steps.arc.outputs.tag }}"
           # Mine always win (never Arc's file instead of mine, never a stop): Arc's changes that mine overrode, and
           # Arc's changes to the screens I keep whole, are listed for the "waiting for a look" notice.
-          grep -E "^(ours|kept): |^Arc changed a file we replace|wait for a look|^new in Arc" arc/mod-report.txt > "$RUNNER_TEMP/waiting.txt" || true
+          grep -E "^(ours|kept): |^Arc changed one of our screens|^Arc removed one of our screens|wait for a look|^new in Arc" arc/mod-report.txt > "$RUNNER_TEMP/waiting.txt" || true
           sed 's/^/::warning::/' "$RUNNER_TEMP/waiting.txt" || true
 
       - name: Turn it into a separate "PG Prime" app
@@ -309,11 +309,11 @@ jobs:
           title="Arc changes waiting for a look (PG Prime has all of mine)"
           num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
           if [ -s "$RUNNER_TEMP/waiting.txt" ]; then
-            body="Nuvio Arc ${{ steps.arc.outputs.tag }}: PG Prime was built with all of my changes. Where Arc changed the same lines, mine were used; Arc's change waits:
+            body="Nuvio Arc ${{ steps.arc.outputs.tag }}: PG Prime was built with all of my changes and my own screens. Arc's changes to my screens (and to engine lines mine override) wait for me to take what I like:
 
           $(sed 's/^/- /' "$RUNNER_TEMP/waiting.txt")
 
-          Tell Claude: \"look at Arc's waiting changes\"."
+          Tell Claude: \"show me Arc's changes to my screens\"."
             if [ -n "$num" ]; then gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
             else gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"; fi
           elif [ -n "$num" ]; then
