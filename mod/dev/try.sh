@@ -20,8 +20,7 @@ START=$(date +%s)
 # Commands (see mod/README.md, "Editing it yourself"):
 #   bash ~/nuvio-try [fast]            fresh copy of my changes from GitHub, build, install
 #   bash ~/nuvio-try edit              fresh copy, no build: then edit in ~/nuvio-mod-dev/v3/mod
-#   bash ~/nuvio-try open <path>       one of Arc's engine files, whole in v3/mod/files, to edit it there (my screens are
-#                                      already whole files there: edit them directly)
+#   bash ~/nuvio-try open <path>       one of Arc's files I changed, whole in v3/mod/files, to edit it there
 #   bash ~/nuvio-try check             make the app's code and compile it (no app, no install): ~1 min
 #   bash ~/nuvio-try keep [fast]       build and install with my edits as they are now
 #        (no word) = quick build: optimized like the real app but without R8, quick to make: looks and behaviour,
@@ -297,9 +296,9 @@ print(best["tag_name"] if best else "")' 2>/dev/null || true)
   python3 "$ED/rebase.py" "$ARCGIT" "$want" || fail "The edits could not be moved (above). Tell Claude."
   make_work
   compile_check
-  step "Arc's changes to my screens, waiting for a look (and lines where mine won)"
+  step "Arc's changes waiting for a look (screens I keep whole, lines where mine won)"
   python3 "$ED/caught.py" "$ARCGIT" "$want" && echo "None: nothing to bring over." \
-    || printf '\033[1;33mTell Claude: "show me Arc %s'"'"'s changes to my screens"\033[0m (take what I like; the app works without them).\n' "$want"
+    || printf '\033[1;33mTell Claude: "look at Arc %s'"'"'s waiting changes"\033[0m (the app works without them, all of mine is in).\n' "$want"
   printf '\n\033[1;32mMy changes are on Arc %s.\033[0m Try it: bash ~/nuvio-try keep fast   then: bash ~/nuvio-try save "Arc %s"\n' "$want" "$want"
 }
 

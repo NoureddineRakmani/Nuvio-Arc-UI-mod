@@ -10,14 +10,13 @@ grow) are not copied here: they live only in `ui/v2/components/ModLook.kt` — r
 - Start slower than Arc (2026-11): two causes fixed (5b566f1), see `history.md`; cold start measured equal on v3
   (2026-12-18, `v3/apks/bench.sh`).
 
-## 2026-12-19 (later) — PG Prime's screens on Arc's engine (her choice: "our UI on Arc's engine")
-- Every Arc screen file PG Prime changed (102 UI edit files) became a whole file of ours in `files/` (now 105 screens with
-  the 3 kept whole before); `edits/` keeps 50 engine edits (ViewModels, data, player, updater, Arc's tests).
-  Converted mechanically; the generated app code is identical (0 code or import differences).
-- Why (measured): Arc's 6.0→6.1 changed 67 of those 102 screens (~3,200 lines). Before, they merged in by themselves
-  (Arc's new buttons could appear in our redesigned pages unseen). Now nothing lands in our screens without a look:
-  `caught.py` lists Arc's changes per release, `caught.py take` merges the ones she wants (clean merges only).
-- Arc screens we never changed stay Arc's and update by themselves (our look by `look.py` + theme).
+## 2026-12-19 — tried and dropped: our screens as frozen whole files
+The 102 Arc screens we edit were turned into whole files of ours (Arc's changes to them waiting for a look), then
+reverted the same day after measuring Arc's last update (6.0 → 6.1) replayed both ways: merged edits (kept) = 36 compile
+errors in 3 files; frozen screens = 259 errors in 32 files (Arc changes its engine and screens together; freezing shared
+pieces such as settings controls/theme also broke Arc screens we never touched). Every Arc release would have stopped
+CI's automatic release. Open idea (untested, her call): our screens under our own names next to Arc's untouched ones,
+reading Arc's data through one small translator per screen — try on the details page and measure before anything else.
 
 ## 2026-12-19 — ours always wins (her rule: "no conflict, no effect of ours sacrificed")
 - `edits.place` ladder at every build and `update`: fits → 3-way merge → where Arc changed the same lines, **ours is used
