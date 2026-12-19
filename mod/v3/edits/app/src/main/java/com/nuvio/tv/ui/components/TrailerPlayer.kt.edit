@@ -1,0 +1,70 @@
+<<<< Arc
+    autoCropLetterbox: Boolean = false,
+==== ours
+    autoCropLetterbox: Boolean = false,
+    // Nuvio Mod: when the video has black bars baked in, slide it up so the picture starts at the
+    // top of the screen instead of zooming in (all the black ends up at the bottom).
+    liftLetterbox: Boolean = false,
+>>>>
+<<<< Arc
+    var letterboxZoom by remember(trailerUrl) { mutableFloatStateOf(1f) }
+==== ours
+    // Nuvio Mod: bars Arc measured on an earlier play (ModTrailerLetterbox): the trailer starts already in place.
+    val modKnownZoom = com.nuvio.tv.core.player.ModTrailerLetterbox.known(trailerUrl)
+    var letterboxZoom by remember(trailerUrl) { mutableFloatStateOf(modKnownZoom ?: 1f) }
+>>>>
+<<<< Arc
+        targetValue = if (autoCropLetterbox) letterboxZoom else 1f,
+==== ours
+        targetValue = if (autoCropLetterbox || liftLetterbox) letterboxZoom else 1f,
+>>>>
+<<<< Arc
+    LaunchedEffect(autoCropLetterbox, hasRenderedFirstFrame, trailerPlayer) {
+        letterboxZoom = 1f
+        if (!autoCropLetterbox || !hasRenderedFirstFrame) return@LaunchedEffect
+==== ours
+    LaunchedEffect(autoCropLetterbox, liftLetterbox, hasRenderedFirstFrame, trailerPlayer, modKnownZoom) {
+        letterboxZoom = modKnownZoom ?: 1f // Nuvio Mod: was 1f
+        if (modKnownZoom != null) return@LaunchedEffect // Nuvio Mod: already measured; late arrival glides (letterboxZoomState)
+        if (!(autoCropLetterbox || liftLetterbox) || !hasRenderedFirstFrame) return@LaunchedEffect
+>>>>
+<<<< Arc
+                letterboxZoom = tracker.onSample(bar) ?: continue
+==== ours
+                letterboxZoom = tracker.onSample(bar) ?: continue
+                com.nuvio.tv.core.player.ModTrailerLetterbox.remember(trailerUrl, letterboxZoom) // Nuvio Mod: next time it starts in place
+>>>>
+<<<< Arc
+                modifier = modifier
+==== ours
+                modifier = modifier
+                    // Nuvio Mod: the strip a slid-up video leaves at the bottom is painted the black of its bar
+                    // (it showed the app's dark grey background under the bar).
+                    .drawWithContent {
+                        drawContent()
+                        if (liftLetterbox) {
+                            val h = size.height
+                            val videoBottom = h / 2f + overscanZoom * h / 2f - h * (1f - 1f / letterboxZoomState.value) / 2f
+                            if (videoBottom < h) drawRect(
+                                androidx.compose.ui.graphics.Color.Black.copy(alpha = playerAlphaState.value),
+                                topLeft = androidx.compose.ui.geometry.Offset(0f, videoBottom - 1f), // 1 px over the video: no seam
+                                size = androidx.compose.ui.geometry.Size(size.width, h - videoBottom + 1f)
+                            )
+                        }
+                    }
+>>>>
+<<<< Arc
+                        scaleX = overscanZoom * letterboxZoomState.value
+                        scaleY = overscanZoom * letterboxZoomState.value
+==== ours
+                        val letterbox = letterboxZoomState.value
+                        if (liftLetterbox) {
+                            scaleX = overscanZoom
+                            scaleY = overscanZoom
+                            // zoom = 1 / (1 - 2 * bar)  =>  bar = (1 - 1 / zoom) / 2
+                            translationY = -size.height * (1f - 1f / letterbox) / 2f
+                        } else {
+                            scaleX = overscanZoom * letterbox
+                            scaleY = overscanZoom * letterbox
+                        }
+>>>>

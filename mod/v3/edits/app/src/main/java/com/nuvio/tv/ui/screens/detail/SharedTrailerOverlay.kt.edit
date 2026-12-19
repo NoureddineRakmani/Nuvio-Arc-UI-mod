@@ -1,0 +1,5 @@
+<<<< Arc
+                    Button(onClick = onRetry) {
+==== ours
+                    Button(onClick = onRetry, modifier = Modifier.modFocusHighlight(CircleShape) /* Nuvio Mod: the highlight */) {
+>>>>

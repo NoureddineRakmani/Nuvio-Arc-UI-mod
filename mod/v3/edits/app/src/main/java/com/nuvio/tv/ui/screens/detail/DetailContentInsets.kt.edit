@@ -1,0 +1,5 @@
+<<<< Arc
+    @Composable get() = if (LocalV2Appearance.current != null) 24.dp else NuvioTheme.spacing.xxxl
+==== ours
+    @Composable get() = if (LocalV2Appearance.current != null) 44.dp /* Nuvio Mod: same as the hero block's bottom margin */ else NuvioTheme.spacing.xxxl
+>>>>

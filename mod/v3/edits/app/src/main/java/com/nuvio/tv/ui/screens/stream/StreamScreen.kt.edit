@@ -1,0 +1,77 @@
+<<<< Arc
+    viewModel: StreamScreenViewModel = hiltViewModel(),
+==== ours
+    viewModel: StreamScreenViewModel = hiltViewModel(),
+    modPicture: coil3.Image? = null, // Nuvio Mod: Home's picture of this title, shown while the loading screen loads its own
+>>>>
+<<<< Arc
+    val streamHazeState = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) HazeState() else null
+==== ours
+    val modV2 = LocalV2Appearance.current != null // Nuvio Mod: v2 glass blurs the page picture (LocalGlassBackdrop); no second blur source
+    val streamHazeState = remember(modV2) {
+        if (!modV2 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) HazeState() else null
+>>>>
+<<<< Arc
+                backdropUrl = uiState.backdrop ?: uiState.poster,
+                logoUrl = uiState.logo,
+                title = uiState.title,
+                message = stringResource(R.string.stream_finding_source),
+==== ours
+                backdropUrl = uiState.backdrop ?: uiState.poster,
+                logoUrl = uiState.logo,
+                modPicture = modPicture,
+                title = uiState.title,
+                message = stringResource(R.string.stream_finding_source),
+>>>>
+<<<< Arc
+                backdropUrl = uiState.backdrop ?: uiState.poster,
+                logoUrl = uiState.logo,
+                title = uiState.title,
+                message = if (uiState.directAutoPlayMessage != null) {
+==== ours
+                backdropUrl = uiState.backdrop ?: uiState.poster,
+                logoUrl = uiState.logo,
+                modPicture = modPicture,
+                title = uiState.title,
+                message = if (uiState.directAutoPlayMessage != null) {
+>>>>
+<<<< Arc
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val backgroundColor = NuvioTheme.colors.Background
+==== ours
+    modifier: Modifier = Modifier
+) {
+    if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) { // Nuvio Mod: the page picture as on every page (ModPagePicture)
+        Box(modifier.fillMaxSize().background(NuvioTheme.colors.Background)) { com.nuvio.tv.ui.screens.home.ModPagePicture.Background(backdrop) }
+        return
+    }
+    val context = LocalContext.current
+    val backgroundColor = NuvioTheme.colors.Background
+>>>>
+<<<< Arc
+                                noiseFactor = 0.04f
+==== ours
+                                noiseFactor = 0f // Nuvio Mod: no grain in the frosted glass
+>>>>
+<<<< Arc
+    val streamName = remember(stream, unknownStreamLabel) { stream.getDisplayNameOrNull() ?: unknownStreamLabel }
+    val streamDescription = remember(stream) { stream.getDisplayDescription() }
+==== ours
+    val streamName = remember(stream, unknownStreamLabel) { stream.getDisplayNameOrNull()?.let { it.modVisibleLines() ?: "" } ?: unknownStreamLabel } // Nuvio Mod: invisible-only lines dropped
+    val streamDescription = remember(stream) { stream.getDisplayDescription().modVisibleLines() } // Nuvio Mod: invisible-only lines dropped
+>>>>
+<<<< Arc
+
+                Text(
+==== ours
+
+                if (streamName.isNotEmpty()) Text( // Nuvio Mod: empty title takes no line
+>>>>
+<<<< Arc
+        val shape = remember { RoundedCornerShape(18.dp) }
+==== ours
+        val shape = remember { RoundedCornerShape(12.dp) } // Nuvio Mod: same corners as other buttons
+>>>>

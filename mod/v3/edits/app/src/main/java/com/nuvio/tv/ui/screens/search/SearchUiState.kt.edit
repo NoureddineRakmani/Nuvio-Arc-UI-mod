@@ -1,0 +1,13 @@
+<<<< Arc
+    val isSearching: Boolean = false,
+==== ours
+    val isSearching: Boolean = false,
+    val modLinesLoading: Boolean = false, // Nuvio Mod: some lines of this search have not answered yet (loading sweep)
+>>>>
+<<<< Arc
+    val discoverLocation: DiscoverLocation = DiscoverLocation.IN_SEARCH,
+==== ours
+    val discoverLocation: DiscoverLocation = DiscoverLocation.IN_SEARCH,
+    /** Nuvio Mod: false until the saved Discover location is read, so Discover never flashes. */
+    val discoverLocationLoaded: Boolean = false,
+>>>>

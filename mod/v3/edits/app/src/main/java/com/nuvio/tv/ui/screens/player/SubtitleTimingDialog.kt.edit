@@ -1,0 +1,7 @@
+<<<< Arc
+    val focusedContainer = com.nuvio.tv.ui.v2.components.arcControlFocusFill(MaterialTheme.colorScheme.secondary.copy(alpha = 0.9f))
+    val focusedTextColor = com.nuvio.tv.ui.v2.components.arcControlFocusContent(MaterialTheme.colorScheme.onSecondary)
+==== ours
+    val focusedContainer = com.nuvio.tv.ui.v2.components.modFocusFill(com.nuvio.tv.ui.v2.components.arcControlFocusFill(MaterialTheme.colorScheme.secondary.copy(alpha = 0.9f))) // Nuvio Mod
+    val focusedTextColor = com.nuvio.tv.ui.v2.components.modFocusContent(com.nuvio.tv.ui.v2.components.arcControlFocusContent(MaterialTheme.colorScheme.onSecondary)) // Nuvio Mod
+>>>>

@@ -1,0 +1,5 @@
+<<<< Arc
+    const val MarkWidth = 318
+==== ours
+    const val MarkWidth = 150 // Nuvio Mod: PG Prime's pigeon is smaller (about 1.15x the text), the text starts at 165
+>>>>

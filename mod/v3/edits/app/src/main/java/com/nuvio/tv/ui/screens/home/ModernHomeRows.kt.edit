@@ -1,0 +1,96 @@
+<<<< Arc
+internal fun Modifier.rowFocusRing(focused: Boolean, shape: Shape): Modifier {
+==== ours
+internal fun Modifier.rowFocusRing(focused: Boolean, shape: Shape): Modifier {
+    // Nuvio Mod: no focus ring at all; the card itself grows (see NuvioCard).
+    if (true) return this
+>>>>
+<<<< Arc
+internal fun Modifier.rowFocusRing(focused: State<Boolean>, shape: Shape): Modifier {
+==== ours
+internal fun Modifier.rowFocusRing(focused: State<Boolean>, shape: Shape): Modifier {
+    if (true) return this // Nuvio Mod: no focus ring at all; the card itself grows (see NuvioCard)
+>>>>
+<<<< Arc
+internal fun rowOwnFocusEdge(focused: State<Boolean>, shape: Shape): OwnFocusEdge? {
+==== ours
+internal fun rowOwnFocusEdge(focused: State<Boolean>, shape: Shape): OwnFocusEdge? {
+    if (true) return null // Nuvio Mod: no focus ring at all; the card itself grows (see NuvioCard)
+>>>>
+<<<< Arc
+private fun RowFocusRing(glide: RowFocusGlide, startPaddingPx: Int) {
+==== ours
+private fun RowFocusRing(glide: RowFocusGlide, startPaddingPx: Int) {
+    if (true) return // Nuvio Mod: no focus ring
+>>>>
+<<<< Arc
+                horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
+==== ours
+                // Nuvio Mod: Apple TV-like spacing, so a focused card grows without touching its neighbours.
+                horizontalArrangement = Arrangement.spacedBy(28.dp)
+>>>>
+<<<< Arc
+                            val openComingUp = remember(onNavigateToDetail) {
+==== ours
+                            val openComingUp = remember(onNavigateToDetail, onContinueWatchingClick) {
+>>>>
+<<<< Arc
+                                    (cw as? ContinueWatchingItem.NextUp)?.info?.let { onNavigateToDetail(it.contentId, it.contentType, "") }
+==== ours
+                                    (cw as? ContinueWatchingItem.NextUp)?.let {
+                                        // Nuvio Mod: Home opens the episode (its streams if it's out, else the show's page on it).
+                                        onContinueWatchingClick(it)
+                                    }
+>>>>
+<<<< Arc
+                            val prevCatalogItem = row.items.list.getOrNull(index - 1)?.metaPreview
+==== ours
+                            val prevCatalogItem = row.items.list.getOrNull(index - 1)?.metaPreview
+                            val modNext2 = row.items.list.getOrNull(index + 2)?.metaPreview // Nuvio Mod: two cards on each side ready
+                            val modPrev2 = row.items.list.getOrNull(index - 2)?.metaPreview
+                            val modNext3 = row.items.list.getOrNull(index + 3)?.metaPreview // Nuvio Mod: and a third ahead
+                            // Nuvio Mod: the neighbours' big pictures queued as soon as this card takes focus (the rest waits to settle).
+                            val modContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+                            val modOnFocused = remember(onFocused, nextCatalogItem, prevCatalogItem, modNext2, modPrev2, modNext3) {
+                                {
+                                    onFocused()
+                                    for (p in listOf(modPrev2, modNext3, modNext2, prevCatalogItem, nextCatalogItem)) { // farthest first: newest goes first
+                                        if (p != null) modQueueHeroPicture(modContext, enrichedPreviews.value.map[p.id] ?: p)
+                                    }
+                                }
+                            }
+>>>>
+<<<< Arc
+                                isCatalogItemWatched = isCatalogItemWatched,
+                                onFocused = onFocused,
+==== ours
+                                isCatalogItemWatched = isCatalogItemWatched,
+                                onFocused = modOnFocused, // Nuvio Mod (was onFocused)
+>>>>
+<<<< Arc
+                                onPreloadAdjacentItem = remember(nextCatalogItem, prevCatalogItem, onPreloadAdjacentItem) {
+                                     {
+==== ours
+                                onPreloadAdjacentItem = remember(nextCatalogItem, prevCatalogItem, modNext2, modPrev2, modNext3, onPreloadAdjacentItem) { // Nuvio Mod: + 2nd/3rd neighbours
+                                     {
+                                         // Nuvio Mod: farthest first: the newest is prepared first (ModHomePrepare.picture), so the next card leads.
+                                         modPrev2?.let(onPreloadAdjacentItem)
+                                         modNext3?.let(onPreloadAdjacentItem)
+                                         modNext2?.let(onPreloadAdjacentItem)
+                                         prevCatalogItem?.let(onPreloadAdjacentItem)
+>>>>
+<<<< Arc
+                                         prevCatalogItem?.let(onPreloadAdjacentItem)
+==== ours
+>>>>
+<<<< Arc
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+==== ours
+                            return@onPreviewKeyEvent true
+                        }
+                        // Nuvio Mod: OK opens on press, not on release (the options menu stays on the Menu key).
+                        if (isSelectKey(native.keyCode) && native.repeatCount == 0) { com.nuvio.tv.ui.navigation.ModOpenOnPress.opened(); onClick(); return@onPreviewKeyEvent true }
+                    }
+>>>>

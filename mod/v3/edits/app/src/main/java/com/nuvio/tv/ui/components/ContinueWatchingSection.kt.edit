@@ -1,0 +1,5 @@
+<<<< Arc
+                if (!isV2 && textBelowArtwork) {
+==== ours
+                if (false && !isV2 && textBelowArtwork) { // Nuvio Mod: no focus border
+>>>>

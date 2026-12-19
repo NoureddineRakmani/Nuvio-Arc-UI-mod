@@ -1,0 +1,28 @@
+<<<< Arc
+
+    fun recall(url: String, width: Int, height: Int): T? =
+==== ours
+
+    /** Nuvio Mod: the kept image with the address it was loaded from. */
+    fun lastWithUrl(): Pair<String, T>? = entry?.let { e -> e.image.get()?.let { e.url to it } }
+
+    /** Nuvio Mod: the kept image whatever its address, for the first frame when coming back to Home. */
+    fun last(width: Int, height: Int): T? =
+        entry?.takeIf { it.width == width && it.height == height }?.image?.get()
+
+    fun recall(url: String, width: Int, height: Int): T? =
+>>>>
+<<<< Arc
+)
+
+==== ours
+)
+
+/** Nuvio Mod: the title Home's hero is asked to show; it keeps showing the previous one until this one's picture is ready. */
+internal object ModHeroRequested {
+    @Volatile var owner: (() -> String?)? = null
+    /** When Back on Home last stopped the trailer (same title stays: its picture shows at once). */
+    @Volatile var backStopAtMs = 0L
+}
+
+>>>>

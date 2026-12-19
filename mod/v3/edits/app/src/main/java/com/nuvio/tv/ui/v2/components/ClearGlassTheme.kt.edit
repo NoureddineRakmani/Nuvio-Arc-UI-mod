@@ -1,0 +1,13 @@
+<<<< Arc
+/**
+ * Clear Glass, a neutral optical material separate from White's accent treatment: Silver on Frosted Glass at Frost
+ * Clear, which is where the old Glass colour theme on Cinematic Glass moved.
+ */
+==== ours
+/** Glass is a neutral optical material, separate from White's accent treatment. */
+>>>>
+<<<< Arc
+    theme == AppTheme.SILVER && style == VisualStyle.CINEMATIC_GLASS && preset == GlassPreset.CLEAR
+==== ours
+    style == VisualStyle.CINEMATIC_GLASS // Nuvio Mod: every colour theme gets Glass's look; the theme only sets the accent colour
+>>>>

@@ -1,0 +1,123 @@
+<<<< Arc
+        modifier = Modifier.fillMaxWidth(),
+==== ours
+        modifier = (Modifier.fillMaxWidth()).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false),
+>>>>
+<<<< Arc
+                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                shape = RoundedCornerShape(NuvioTheme.radii.md)
+            )
+        ),
+        shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
+        scale = CardDefaults.scale(focusedScale = 1.02f)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+==== ours
+                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                shape = RoundedCornerShape(NuvioTheme.radii.md)
+            )
+        ),
+        shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
+        scale = CardDefaults.scale(focusedScale = (if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) 1f else 1.02f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+>>>>
+<<<< Arc
+        onClick = { onToggle(!checked) },
+        modifier = Modifier
+==== ours
+        onClick = { onToggle(!checked) },
+        modifier = (Modifier
+>>>>
+<<<< Arc
+            },
+==== ours
+            }).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false),
+>>>>
+<<<< Arc
+        ),
+        shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
+        scale = CardDefaults.scale(focusedScale = 1.02f)
+    ) {
+        Row(
+==== ours
+        ),
+        shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
+        scale = CardDefaults.scale(focusedScale = (if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) 1f else 1.02f))
+    ) {
+        Row(
+>>>>
+<<<< Arc
+) {
+    var isFocused by remember { mutableStateOf(false) }
+
+    Card(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { isFocused = it.isFocused },
+        colors = CardDefaults.colors(
+            containerColor = Color.Black.copy(alpha = 0.85f),
+            focusedContainerColor = Color.White.copy(alpha = 0.14f)
+==== ours
+) {
+    var isFocused by remember { mutableStateOf(false) }
+
+    Card(
+        onClick = onClick,
+        modifier = (Modifier
+            .fillMaxWidth()
+            .onFocusChanged { isFocused = it.isFocused }).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false),
+        colors = CardDefaults.colors(
+            containerColor = Color.Black.copy(alpha = 0.85f),
+            focusedContainerColor = Color.White.copy(alpha = 0.14f)
+>>>>
+<<<< Arc
+                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                shape = RoundedCornerShape(NuvioTheme.radii.md)
+            )
+        ),
+        shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
+        scale = CardDefaults.scale(focusedScale = 1.02f)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp)
+==== ours
+                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                shape = RoundedCornerShape(NuvioTheme.radii.md)
+            )
+        ),
+        shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
+        scale = CardDefaults.scale(focusedScale = (if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) 1f else 1.02f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp)
+>>>>
+<<<< Arc
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { isFocused = it.isFocused },
+        colors = CardDefaults.colors(
+            containerColor = Color.Black.copy(alpha = 0.85f),
+            focusedContainerColor = Color.White
+==== ours
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { isFocused = it.isFocused }.modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.sm), fill = false) /* Nuvio Mod: the highlight */,
+        colors = CardDefaults.colors(
+            containerColor = Color.Black.copy(alpha = 0.85f),
+            focusedContainerColor = modFocusFill(Color.White),
+            focusedContentColor = modFocusContent(contentColorFor(Color.White)) /* Nuvio Mod */
+>>>>

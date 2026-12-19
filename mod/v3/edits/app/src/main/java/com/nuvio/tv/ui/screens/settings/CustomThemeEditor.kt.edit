@@ -1,0 +1,5 @@
+<<<< Arc
+        else NuvioTheme.focusRing.border(1.dp)
+==== ours
+        else com.nuvio.tv.ui.v2.components.modSelectionRing(1.dp) // Nuvio Mod: selection mark
+>>>>

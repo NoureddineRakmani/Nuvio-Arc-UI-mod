@@ -1,0 +1,12 @@
+<<<< Arc
+        "war & politics" -> context.getString(R.string.genre_war_politics)
+==== ours
+        "war & politics" -> context.getString(R.string.genre_war_politics)
+        // Nuvio Mod: TVDB's (series info from the addon)
+        "food" -> context.getString(R.string.mod_genre_food)
+        "travel" -> context.getString(R.string.mod_genre_travel)
+        "sport" -> context.getString(R.string.mod_genre_sport)
+        "indie" -> context.getString(R.string.mod_genre_indie)
+        "martial arts" -> context.getString(R.string.mod_genre_martial_arts)
+        "podcast" -> context.getString(R.string.mod_genre_podcast)
+>>>>

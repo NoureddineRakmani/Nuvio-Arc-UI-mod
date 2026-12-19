@@ -1,0 +1,52 @@
+<<<< Arc
+) {
+==== ours
+) {
+    // Nuvio Mod: Apple TV style focus. The focused card grows a little and casts a soft shadow;
+    // no border, ring or glow. For a sheen, use Arc's "Card depth effect" setting.
+    val modFocused = remember { androidx.compose.runtime.mutableStateOf(false) }
+    val modV2 = com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null
+    val modScale = androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (modFocused.value && !modV2) MOD_FOCUSED_CARD_SCALE else 1f, // Nuvio Mod: in v2 modFocusLift grows it (one rule, one timing)
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 420f),
+        label = "modCardFocusScale"
+    )
+    val modFocusModifier = Modifier
+        .modFocusLift(shape, MOD_FOCUSED_CARD_SCALE) // Nuvio Mod: the one card shadow (Android's own elevation shadow was too faint to see)
+        .onFocusChanged { modFocused.value = it.isFocused }
+        .graphicsLayer {
+            val scale = modScale.value
+            scaleX = scale
+            scaleY = scale
+            this.shape = shape
+            clip = true
+            ambientShadowColor = Color.Black
+            spotShadowColor = Color.Black
+        }
+>>>>
+<<<< Arc
+            modifier = modifier,
+            focusedBorder = focusedBorder,
+            focusedGlow = focusedGlow,
+==== ours
+            modifier = modifier.then(modFocusModifier),
+            focusedBorder = Border.None,
+            focusedGlow = Glow.None,
+>>>>
+<<<< Arc
+        modifier = modifier
+==== ours
+        modifier = modifier
+            .then(modFocusModifier)
+>>>>
+<<<< Arc
+    )
+}
+
+==== ours
+    )
+}
+
+private const val MOD_FOCUSED_CARD_SCALE = com.nuvio.tv.ui.v2.components.ModLook.GROW
+
+>>>>

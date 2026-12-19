@@ -1,0 +1,18 @@
+<<<< Arc
+                },
+==== ours
+                }.modFocusLift(CircleShape) /* Nuvio Mod: the posters' lift */,
+>>>>
+<<<< Arc
+            border = CardDefaults.border(
+==== ours
+            border = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) CardDefaults.border(border = Border.None, focusedBorder = Border.None) else CardDefaults.border( // Nuvio Mod: no coloured ring
+>>>>
+<<<< Arc
+                )
+            )
+==== ours
+                )
+            ),
+            scale = CardDefaults.scale(focusedScale = com.nuvio.tv.ui.v2.components.modPictureScale(1.1f)) // Nuvio Mod: same growth as posters
+>>>>

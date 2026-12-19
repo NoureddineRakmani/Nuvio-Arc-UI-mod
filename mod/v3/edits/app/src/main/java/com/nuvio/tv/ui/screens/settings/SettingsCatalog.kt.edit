@@ -1,0 +1,6 @@
+<<<< Arc
+        SettingsCategory.PROFILES,
+==== ours
+        SettingsCategory.PROFILES,
+        SettingsCategory.TRACKING -> false // Nuvio Mod: not edited in the app (profile button stays in the top menu)
+>>>>

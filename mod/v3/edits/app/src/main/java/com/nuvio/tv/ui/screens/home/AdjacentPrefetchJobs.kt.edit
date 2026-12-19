@@ -1,0 +1,10 @@
+<<<< Arc
+internal class AdjacentPrefetchJobs {
+==== ours
+internal class AdjacentPrefetchJobs(private val limit: Int = 2) { // Nuvio Mod: [limit] (was 2)
+>>>>
+<<<< Arc
+        if (jobs.size >= 2) {
+==== ours
+        if (jobs.size >= limit) { // Nuvio Mod: was 2
+>>>>

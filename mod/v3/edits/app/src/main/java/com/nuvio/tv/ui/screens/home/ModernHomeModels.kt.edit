@@ -1,0 +1,27 @@
+<<<< Arc
+internal const val MODERN_HERO_FOCUS_DEBOUNCE_MS = 300L
+==== ours
+internal const val MODERN_HERO_FOCUS_DEBOUNCE_MS = 120L // Nuvio Mod: snappier background (was 300)
+>>>>
+<<<< Arc
+internal val MODERN_ROW_HEADER_FOCUS_INSET = 40.dp
+private val MODERN_ROW_CARD_BOTTOM_ROOM = 8.dp
+==== ours
+internal val MODERN_ROW_HEADER_FOCUS_INSET = 36.dp // Nuvio Mod: row title (24) + its 8 dp gap + 4 dp; the hero block sits 12 dp lower than with 48
+// Nuvio Mod: margin between the cards and the bottom edge of the screen.
+internal val MODERN_ROW_CARD_BOTTOM_ROOM = 28.dp
+>>>>
+<<<< Arc
+/** Rows keep their share of the screen, but grow into the hero when the tallest card would not fit below the header. */
+==== ours
+/** Nuvio Mod: the rows area is only as tall as one row, so a single row sits at the bottom and the hero gets the rest. */
+>>>>
+<<<< Arc
+    val base = screenHeight * fraction
+==== ours
+>>>>
+<<<< Arc
+    return maxOf(base, minOf(needed, screenHeight * MODERN_ROWS_VIEWPORT_MAX_FRACTION))
+==== ours
+    return minOf(needed, screenHeight * minOf(fraction, MODERN_ROWS_VIEWPORT_MAX_FRACTION))
+>>>>

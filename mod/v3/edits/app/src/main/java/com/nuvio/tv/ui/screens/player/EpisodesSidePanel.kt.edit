@@ -1,0 +1,5 @@
+<<<< Arc
+            .nuvioControlSurface(RoundedCornerShape(NuvioTheme.radii.xl))
+==== ours
+            .nuvioControlSurface(RoundedCornerShape(NuvioTheme.radii.xl), modPicture = true) // Nuvio Mod: no highlight on the picture
+>>>>
