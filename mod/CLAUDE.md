@@ -91,6 +91,8 @@ The one thing that still stops a release: Arc renamed/removed code ours uses (co
 PG Prime stays on its last release and the failure notice opens: adapt ours.
 **CI test run** (no release, failure issue untouched): `gh workflow run build-my-nuvio.yml --ref dev` (any branch but
 `main` is a test; on `main` tick "Test only"). Use it after changing the workflow, before publishing to `main`.
+A publish whose exact code (mod/v3, mod/dev, mod/brand) on the same Arc release already passed a test run skips the
+tests (~9 min; marker artifact `tested-<key>`, 30 days); a new Arc release is always tested.
 
 **Name and icons are not in mod/v3.** `mod/dev/brand.py` (run by `try.sh` at every build and by CI) writes
 `<work>/mod-brand/res`: every text that names the app, renamed, + the pictures from `mod/brand/res`; the build puts

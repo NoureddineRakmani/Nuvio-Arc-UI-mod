@@ -217,10 +217,23 @@ jobs:
         if: steps.arc.outputs.skip == 'false'
         uses: gradle/actions/setup-gradle@v6
 
+      - name: Already tested?
+        # The same PG Prime code (mod/v3, tools, pictures) on the same Arc release already passed the tests in a test
+        # run (dev): a publish of it skips them (~9 min). A new Arc release, or any other change, is tested again.
+        id: tested
+        if: steps.arc.outputs.skip == 'false'
+        run: |
+          set -euo pipefail
+          key=$( { echo "${{ steps.arc.outputs.tag }}"; for d in mod/v3 mod/dev mod/brand; do git -C mine rev-parse "HEAD:$d"; done; } | sha256sum | cut -c1-40)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tested-$key" --jq '[.artifacts[]|select(.expired|not)]|length' || echo 0)
+          if [ "$n" -gt 0 ]; then echo "done=true" >> "$GITHUB_OUTPUT"; echo "Already passed the tests in a test run: skipped."; else echo "done=false" >> "$GITHUB_OUTPUT"; fi
+
       - name: My tests
         # My own tests and Arc's tests of the files I edit (as "save" does on the PC): a merge with Arc's new code
         # that breaks something of mine stops here, before anything is published.
-        if: steps.arc.outputs.skip == 'false'
+        id: tests
+        if: steps.arc.outputs.skip == 'false' && steps.tested.outputs.done != 'true'
         working-directory: arc
         run: |
           set -euo pipefail
@@ -243,6 +256,18 @@ jobs:
             done
             [ -z "$still" ] || { echo "::error::tests failed:$still"; exit 1; }
           fi
+
+      - name: Remember that this code passed the tests
+        if: steps.tests.outcome == 'success'
+        run: echo "${{ steps.arc.outputs.tag }}" > tested.txt
+
+      - name: Remember that this code passed the tests (upload)
+        if: steps.tests.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tested-${{ steps.tested.outputs.key }}
+          path: tested.txt
+          retention-days: 30
 
       - name: Build
         if: steps.arc.outputs.skip == 'false'
