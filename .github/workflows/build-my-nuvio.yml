@@ -204,6 +204,16 @@ jobs:
           if [ "$key" = "${{ steps.arc.outputs.last_key }}" ] || [ "$MOD_CODE" -le "${{ steps.arc.outputs.last_code }}" ]; then
             echo "Nothing newer than the last release ($key): not published."; exit 0
           fi
+          # Same Arc and the same app code as the last release (only tools or notes changed): nothing new either.
+          last_key="${{ steps.arc.outputs.last_key }}"; last_sha="${last_key#*@}"
+          same_app=$([ "${last_key%@*}" = "${{ steps.build.outputs.built }}" ] && [ ${#last_sha} -eq 40 ] && echo yes || echo no)
+          for p in mod/v3 mod/brand mod/dev/brand.py; do
+            [ "$same_app" = yes ] || break
+            now=$(git -C ../mine rev-parse "HEAD:$p")
+            was=$(gh api "repos/$GITHUB_REPOSITORY/contents/$(dirname "$p")?ref=$last_sha" --jq ".[] | select(.path == \"$p\") | .sha" || true)
+            [ "$now" = "$was" ] || same_app=no
+          done
+          if [ "$same_app" = yes ]; then echo "Same app as the last release ($last_key): not published."; exit 0; fi
           # Notes shown by PG Prime's updater: Nuvio Arc's own changelog (every Arc release since my last one)
           # + my changes. Falls back to one line if that fails, so a release is never lost over its notes.
           if ! bash ../mine/mod/dev/release-notes.sh "${{ steps.build.outputs.built }}" "$MOD_CODE" \
