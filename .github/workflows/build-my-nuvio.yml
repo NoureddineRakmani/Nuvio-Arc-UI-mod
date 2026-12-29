@@ -3,8 +3,11 @@ name: Build my Nuvio
 # What this does, every 6 hours (or when I push a change, or press "Run workflow"):
 #   1. Finds the newest Nuvio Arc release.
 #   2. Downloads Arc's source for that release and puts my changes on it (mod/v3: my own files and small edits
-#      to Arc's files, combined by mod/v3/make.py). Mine always win: where Arc changed the same lines, mine are used
-#      and Arc's change waits for a look (a notice lists it). Then my tests run; a failing test stops the release.
+#      to Arc's files, combined by mod/v3/make.py), then runs my tests and builds (mod/dev/ci-build.sh).
+#      If that fails (Arc changed code mine needs), it does the same on the Arc release of PG Prime's last release,
+#      then on the one my changes are written for (mod/v3/arc-base): PG Prime still updates with my newest changes.
+#      No emails over and over: a combination (newest Arc + my code) is tried once; the schedule skips it after
+#      that, until Arc or my code changes. The notice issue is edited silently, never commented on.
 #   3. Builds it as a SEPARATE app: "PG Prime" (package com.nuvio.tv.test.mod),
 #      signed with my own key, with its built-in updater pointed at this repository.
 #   4. Publishes it as a release here, so the app updates itself on the TV.
@@ -74,137 +77,52 @@ jobs:
           set -euo pipefail
           releases=$(gh api "repos/${UPSTREAM_REPO}/releases?per_page=30")
           # Same rule as the app's updater: drafts ignored, highest version code wins.
-          best=$(jq -c '
+          tag=$(jq -r '
             [ .[] | select(.draft | not)
               | { tag: .tag_name,
                   code: ([ (.body // "") | capture("nuvio-fork-version-code: (?<c>[0-9]+)") | .c ][0] // "0" | tonumber) } ]
-            | sort_by(.code) | last // {}' <<<"$releases")
-          tag=$(jq -r '.tag // empty' <<<"$best")
-          code=$(jq -r '.code // 0' <<<"$best")
+            | sort_by(.code) | last // {} | .tag // empty' <<<"$releases")
           if [ -z "$tag" ]; then echo "::error::Could not find any Nuvio Arc release."; exit 1; fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
 
-          key="${tag}@$(git -C mine rev-parse HEAD)"
-          last_key=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=1" --jq '.[0].body // ""' \
-            | grep -oP 'mod-key: \K\S+' || true)
+          sha=$(git -C mine rev-parse HEAD)
+          key="${tag}@${sha}"
+          last=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=1" --jq '.[0].body // ""')
+          last_key=$(grep -oP 'mod-key: \K\S+' <<<"$last" || true)
+          last_code=$(grep -oP 'nuvio-fork-version-code: \K[0-9]+' <<<"$last" || echo 0)
+          base=$(tr -d '[:space:]' < mine/mod/v3/arc-base)
+          # Arc releases to try, in order: newest, the one PG Prime's last release was built on, the one my changes are written for.
+          tries=$(printf '%s\n' "$tag" "${last_key%@*}" "$base" | awk 'NF && !seen[$0]++' | tr '\n' ' ')
+          handled=$(printf '%s' "$key" | sha256sum | cut -c1-40)
+          seen=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=handled-$handled" --jq '[.artifacts[]|select(.expired|not)]|length' || echo 0)
 
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "key=$key" >> "$GITHUB_OUTPUT"
+          { echo "tag=$tag"; echo "key=$key"; echo "last_key=$last_key"; echo "last_code=${last_code:-0}"
+            echo "tries=$tries"; echo "handled=$handled"; } >> "$GITHUB_OUTPUT"
           if [ "$TEST_ONLY" = "true" ]; then
             echo "TEST RUN of $GITHUB_REF_NAME on Arc $tag: builds and checks, publishes nothing."
             echo "skip=false" >> "$GITHUB_OUTPUT"
-          elif [ "$key" = "$last_key" ] && [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
-            echo "Nothing new since the last build ($key). Stopping here."
+          elif [ "$GITHUB_EVENT_NAME" = "schedule" ] && { [ "$key" = "$last_key" ] || [ "${seen:-0}" -gt 0 ]; }; then
+            echo "Nothing new since the last try ($key). Stopping here."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Building Arc $tag with my changes."
+            echo "Building my changes on Arc $tag (if that fails, on: ${tries#"$tag "})."
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Download Arc's source for that release
+      - name: Download Arc's source
         if: steps.arc.outputs.skip == 'false'
         run: |
           set -euo pipefail
-          # Only Arc's release (and the one my changes are made on, mod/v3/arc-base): make.py reads them from git.
-          tag="${{ steps.arc.outputs.tag }}"; base=$(tr -d '[:space:]' < mine/mod/v3/arc-base)
+          # Only the Arc releases to try and the one my changes are made on: make.py reads them from git.
           git init -q --bare arc.git
           git -C arc.git remote add origin "https://github.com/${UPSTREAM_REPO}.git"
-          git -C arc.git fetch -q --depth 1 origin "refs/tags/$tag:refs/tags/$tag"
-          if [ "$base" != "$tag" ]; then
-            echo "My changes are made on Arc $base; merging them onto $tag."
-            git -C arc.git fetch -q --depth 1 origin "refs/tags/$base:refs/tags/$base" || echo "::warning::Could not download Arc $base; merging is limited."
-          fi
+          for t in ${{ steps.arc.outputs.tries }} $(tr -d '[:space:]' < mine/mod/v3/arc-base); do
+            git -C arc.git rev-parse -q --verify "refs/tags/$t" >/dev/null || git -C arc.git fetch -q --depth 1 origin "refs/tags/$t:refs/tags/$t" \
+              || echo "::warning::Could not download Arc $t."
+          done
           # The Arc versions whose changes have been looked at (mod/v3/caught-up), to show Arc's changes since.
           for t in $(awk '{print $1}' mine/mod/v3/caught-up | sort -u); do
             git -C arc.git rev-parse -q --verify "refs/tags/$t" >/dev/null || git -C arc.git fetch -q --depth 1 origin "refs/tags/$t:refs/tags/$t" || true
           done
-
-      - name: Put my changes on it (mod/v3)
-        if: steps.arc.outputs.skip == 'false'
-        run: |
-          set -euo pipefail
-          # Arc's code + my own files + my small edits to Arc's files, written to ./arc (mod/v3/make.py).
-          python3 mine/mod/v3/make.py arc.git arc "${{ steps.arc.outputs.tag }}"
-          # Mine always win (never Arc's file instead of mine, never a stop): Arc's changes that mine overrode, and
-          # Arc's changes to the screens I keep whole, are listed for the "waiting for a look" notice.
-          grep -E "^(ours|kept): |^Arc changed a file we replace|wait for a look|^new in Arc" arc/mod-report.txt > "$RUNNER_TEMP/waiting.txt" || true
-          sed 's/^/::warning::/' "$RUNNER_TEMP/waiting.txt" || true
-
-      - name: Turn it into a separate "PG Prime" app
-        if: steps.arc.outputs.skip == 'false'
-        working-directory: arc
-        run: |
-          set -euo pipefail
-          python3 - "$GITHUB_REPOSITORY" "${{ github.run_number }}" "$APP_LABEL" "${{ steps.arc.outputs.tag }}" "${{ steps.arc.outputs.code }}" <<'PY'
-          import pathlib, re, sys
-
-          repo_full, run, label = sys.argv[1], int(sys.argv[2]), sys.argv[3]
-          arc_tag, arc_code = sys.argv[4], int(sys.argv[5] or 0)
-          owner, repo = repo_full.split("/", 1)
-          gradle = pathlib.Path("app/build.gradle.kts")
-          s = gradle.read_text()
-
-          def sub(pattern, repl, what):
-              global s
-              s, n = re.subn(pattern, repl, s, flags=re.M)
-              if n != 1:
-                  sys.exit(f"Arc's build file changed: could not set {what} (matched {n} times).")
-
-          # The in-app updater must follow this repository, never Arc's.
-          for name, value in (("GITHUB_OWNER", owner), ("GITHUB_REPO", repo), ("GITHUB_REPO_NEW_NAME", repo)):
-              sub(rf'^(\s*)buildConfigField\("String",\s*"{name}",.*$',
-                  lambda m, n=name, v=value: f'{m.group(1)}buildConfigField("String", "{n}", "\\"{v}\\"")', name)
-
-          # Version: Arc's release version + a build number, always higher than the previous build.
-          # Arc's release number comes from its release notes (what its updater reads);
-          # the number written in the build file is only a fallback.
-          m = re.search(r'^\s*versionCode = (.+)$', s, re.M)
-          if not m:
-              sys.exit("Arc's build file changed: could not read its version.")
-          base = arc_code or int(re.findall(r'\d+', m.group(1))[-1])
-          code = base * 1000 + run % 1000
-          if code > 2_100_000_000:
-              sys.exit(f"Arc's version number ({base}) is too large for this numbering scheme.")
-          name = arc_tag + (".mod." if "-" in arc_tag else "-mod.") + str(run)
-          sub(r'^(\s*)versionCode = .+$', lambda x: f'{x.group(1)}versionCode = {code}', "versionCode")
-          sub(r'^(\s*)versionName = .+$', lambda x: f'{x.group(1)}versionName = "{name}"', "versionName")
-
-          if "nuvioAppIdSuffix" not in s:
-              sys.exit("Arc's build file changed: the package suffix option is gone, refusing to build.")
-          gradle.write_text(s)
-
-          with open(pathlib.Path.home() / "mod.env", "w") as out:
-              out.write(f"MOD_VERSION={name}\nMOD_CODE={code}\n")
-          print(f"PG Prime {name} (code {code}), updates from {owner}/{repo}")
-          PY
-          cat ~/mod.env >> "$GITHUB_ENV"
-          # Name and icons, in every language: an extra resource folder on top of Arc's (see mod/brand).
-          python3 ../mine/mod/dev/brand.py . ../mine/mod --name "$APP_LABEL"
-
-      - name: Signing key and app settings
-        if: steps.arc.outputs.skip == 'false'
-        working-directory: arc
-        env:
-          MOD_KEYSTORE_BASE64: ${{ secrets.MOD_KEYSTORE_BASE64 }}
-          MOD_KEYSTORE_PASSWORD: ${{ secrets.MOD_KEYSTORE_PASSWORD }}
-          MOD_LOCAL_PROPERTIES: ${{ secrets.MOD_LOCAL_PROPERTIES }}
-        run: |
-          set -euo pipefail
-          if [ -z "$MOD_KEYSTORE_BASE64" ] || [ -z "$MOD_KEYSTORE_PASSWORD" ]; then
-            echo "::error::The signing key secrets (MOD_KEYSTORE_BASE64, MOD_KEYSTORE_PASSWORD) are not set yet."
-            exit 1
-          fi
-          printf '%s' "$MOD_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/nuvio-mod.p12"
-          printf '%s\n' "$MOD_LOCAL_PROPERTIES" > local.properties
-          # Scout (Arc's assistant, "Ask") is on unless the secret says otherwise.
-          grep -q '^SCOUT_ENABLED=' local.properties || echo "SCOUT_ENABLED=true" >> local.properties
-          touch local.dev.properties
-          {
-            echo "NUVIO_RELEASE_STORE_FILE=$RUNNER_TEMP/nuvio-mod.p12"
-            echo "NUVIO_RELEASE_KEY_ALIAS=nuvio-mod"
-            echo "NUVIO_RELEASE_KEY_PASSWORD=$MOD_KEYSTORE_PASSWORD"
-            echo "NUVIO_RELEASE_STORE_PASSWORD=$MOD_KEYSTORE_PASSWORD"
-          } >> "$GITHUB_ENV"
 
       - name: Set up Java
         if: steps.arc.outputs.skip == 'false'
@@ -217,95 +135,81 @@ jobs:
         if: steps.arc.outputs.skip == 'false'
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Already tested?
-        # The same PG Prime code (mod/v3, tools, pictures) on the same Arc release already passed the tests in a test
-        # run (dev): a publish of it skips them (~9 min). A new Arc release, or any other change, is tested again.
-        id: tested
+      - name: Signing key and app settings
+        if: steps.arc.outputs.skip == 'false'
+        env:
+          MOD_KEYSTORE_BASE64: ${{ secrets.MOD_KEYSTORE_BASE64 }}
+          MOD_KEYSTORE_PASSWORD: ${{ secrets.MOD_KEYSTORE_PASSWORD }}
+          MOD_LOCAL_PROPERTIES: ${{ secrets.MOD_LOCAL_PROPERTIES }}
+        run: |
+          set -euo pipefail
+          if [ -z "$MOD_KEYSTORE_BASE64" ] || [ -z "$MOD_KEYSTORE_PASSWORD" ]; then
+            echo "::error::The signing key secrets (MOD_KEYSTORE_BASE64, MOD_KEYSTORE_PASSWORD) are not set yet."
+            exit 1
+          fi
+          printf '%s' "$MOD_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/nuvio-mod.p12"
+          # Copied into each attempt's ./arc by mod/dev/ci-build.sh.
+          printf '%s\n' "$MOD_LOCAL_PROPERTIES" > "$RUNNER_TEMP/local.properties"
+          # Scout (Arc's assistant, "Ask") is on unless the secret says otherwise.
+          grep -q '^SCOUT_ENABLED=' "$RUNNER_TEMP/local.properties" || echo "SCOUT_ENABLED=true" >> "$RUNNER_TEMP/local.properties"
+          {
+            echo "NUVIO_RELEASE_STORE_FILE=$RUNNER_TEMP/nuvio-mod.p12"
+            echo "NUVIO_RELEASE_KEY_ALIAS=nuvio-mod"
+            echo "NUVIO_RELEASE_KEY_PASSWORD=$MOD_KEYSTORE_PASSWORD"
+            echo "NUVIO_RELEASE_STORE_PASSWORD=$MOD_KEYSTORE_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: Build PG Prime (newest Arc first, then the last ones that worked)
+        id: build
         if: steps.arc.outputs.skip == 'false'
         run: |
-          set -euo pipefail
-          key=$( { echo "${{ steps.arc.outputs.tag }}"; for d in mod/v3 mod/dev mod/brand; do git -C mine rev-parse "HEAD:$d"; done; } | sha256sum | cut -c1-40)
-          echo "key=$key" >> "$GITHUB_OUTPUT"
-          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tested-$key" --jq '[.artifacts[]|select(.expired|not)]|length' || echo 0)
-          if [ "$n" -gt 0 ]; then echo "done=true" >> "$GITHUB_OUTPUT"; echo "Already passed the tests in a test run: skipped."; else echo "done=false" >> "$GITHUB_OUTPUT"; fi
-
-      - name: My tests
-        # My own tests and Arc's tests of the files I edit (as "save" does on the PC): a merge with Arc's new code
-        # that breaks something of mine stops here, before anything is published.
-        id: tests
-        if: steps.arc.outputs.skip == 'false' && steps.tested.outputs.done != 'true'
-        working-directory: arc
-        run: |
-          set -euo pipefail
-          args=()
-          for t in $(cd ../mine/mod/v3 && find files/app/src/test files/app/src/testFull edits/app/src/test edits/app/src/testFull -type f 2>/dev/null \
-                     | sed -E 's#^(files|edits)/##; s#\.edit$##; s#^app/src/test(Full)?/(java|kotlin)/##; s#\.(kt|java)$##; s#/#.#g' | sort -u); do
-            args+=(--tests "$t")
+          set -uo pipefail
+          for t in ${{ steps.arc.outputs.tries }}; do
+            bash mine/mod/dev/ci-build.sh "$t"; rc=$?
+            if [ $rc -eq 0 ]; then
+              cat "$RUNNER_TEMP/attempt.env" >> "$GITHUB_ENV"
+              built=$t; break
+            fi
+            [ $rc -eq 2 ] && exit 1  # wrong package: stop everything
+            echo "::warning::PG Prime does not build on Arc $t (log above); trying the next."
           done
-          echo "${#args[@]} test options"
-          results=app/build/test-results/testFullDebugUnitTest
-          if ! ./gradlew :app:testFullDebugUnitTest "-PnuvioAppIdSuffix=${APP_ID_SUFFIX}" --continue "${args[@]}"; then
-            failed=$(grep -l '<failure' "$results"/*.xml 2>/dev/null | sed 's#.*/TEST-##; s#\.xml$##' || true)
-            [ -n "$failed" ] || { echo "::error::the tests did not build"; exit 1; }
-            # Some of Arc's own tests fail only next to others (work left running by the test before; a different one
-            # each run, 2026-12-19). As on the PC (try.sh): a failing test is run again on its own; only a real failure stops.
-            still=""
-            for t in $failed; do
-              echo "Running $t again on its own"
-              ./gradlew :app:testFullDebugUnitTest "-PnuvioAppIdSuffix=${APP_ID_SUFFIX}" --rerun --tests "$t" || still="$still $t"
-            done
-            [ -z "$still" ] || { echo "::error::tests failed:$still"; exit 1; }
+          [ -n "${built:-}" ] || { echo "::error::PG Prime builds on none of: ${{ steps.arc.outputs.tries }}"; exit 1; }
+          echo "built=$built" >> "$GITHUB_OUTPUT"
+          sed 's/^/::warning::/' "$RUNNER_TEMP/waiting.txt" || true
+          if [ "$built" != "${{ steps.arc.outputs.tag }}" ]; then
+            msg="Built on Arc $built: Arc ${{ steps.arc.outputs.tag }} needs PG Prime adapted (tell Claude: \"adapt PG Prime to Arc ${{ steps.arc.outputs.tag }}\")."
+            echo "::warning::$msg"; echo "$msg" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Remember that this code passed the tests
-        if: steps.tests.outcome == 'success'
-        run: echo "${{ steps.arc.outputs.tag }}" > tested.txt
+        if: env.TESTED_KEY != ''
+        run: echo "${{ steps.build.outputs.built }}" > tested.txt
 
       - name: Remember that this code passed the tests (upload)
-        if: steps.tests.outcome == 'success'
+        if: env.TESTED_KEY != ''
         uses: actions/upload-artifact@v4
         with:
-          name: tested-${{ steps.tested.outputs.key }}
+          name: tested-${{ env.TESTED_KEY }}
           path: tested.txt
           retention-days: 30
 
-      - name: Build
-        if: steps.arc.outputs.skip == 'false'
-        working-directory: arc
-        run: |
-          # Test runs skip R8 (the slow optimizer, ~10 min): the PC's "keep fast" runs it before anything is published.
-          if [ "$TEST_ONLY" = "true" ]; then quick=(-PmodQuick=true); else quick=(); fi
-          ./gradlew :app:assembleFullRelease "-PnuvioAppIdSuffix=${APP_ID_SUFFIX}" "${quick[@]}" --stacktrace
-
-      - name: Safety check (must not replace Nuvio or Nuvio Arc)
-        if: steps.arc.outputs.skip == 'false'
-        working-directory: arc
-        run: |
-          set -euo pipefail
-          aapt2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
-          shopt -s nullglob
-          apks=(app/build/outputs/apk/full/release/*.apk)
-          [ ${#apks[@]} -gt 0 ] || { echo "::error::No APK was built."; exit 1; }
-          for apk in "${apks[@]}"; do
-            pkg=$("$aapt2" dump packagename "$apk")
-            echo "$(basename "$apk"): $pkg"
-            if [ "$pkg" != "$EXPECTED_PACKAGE" ]; then
-              echo "::error::$(basename "$apk") has package $pkg instead of $EXPECTED_PACKAGE. Not publishing."
-              exit 1
-            fi
-          done
-
       - name: Publish the release
-        if: steps.arc.outputs.skip == 'false' && env.TEST_ONLY != 'true'
+        if: steps.build.outcome == 'success' && env.TEST_ONLY != 'true'
         working-directory: arc
         run: |
           set -euo pipefail
+          sha=$(git -C ../mine rev-parse HEAD)
+          key="${{ steps.build.outputs.built }}@${sha}"
+          # A fallback that rebuilt exactly the last release (same Arc, same code) has nothing new to give.
+          if [ "$key" = "${{ steps.arc.outputs.last_key }}" ] || [ "$MOD_CODE" -le "${{ steps.arc.outputs.last_code }}" ]; then
+            echo "Nothing newer than the last release ($key): not published."; exit 0
+          fi
           # Notes shown by PG Prime's updater: Nuvio Arc's own changelog (every Arc release since my last one)
           # + my changes. Falls back to one line if that fails, so a release is never lost over its notes.
-          if ! bash ../mine/mod/dev/release-notes.sh "${{ steps.arc.outputs.tag }}" "$MOD_CODE" \
-               "${{ steps.arc.outputs.key }}" "$GITHUB_REPOSITORY" "$UPSTREAM_REPO" "$(git -C ../mine rev-parse HEAD)" > notes.md; then
+          if ! bash ../mine/mod/dev/release-notes.sh "${{ steps.build.outputs.built }}" "$MOD_CODE" \
+               "$key" "$GITHUB_REPOSITORY" "$UPSTREAM_REPO" "$sha" > notes.md; then
             printf 'Nuvio Arc %s + my changes.\n\n<!-- nuvio-fork-version-code: %s -->\n<!-- mod-key: %s -->\n' \
-              "${{ steps.arc.outputs.tag }}" "$MOD_CODE" "${{ steps.arc.outputs.key }}" > notes.md
+              "${{ steps.build.outputs.built }}" "$MOD_CODE" "$key" > notes.md
           fi
           gh release create "$MOD_VERSION" \
             --repo "$GITHUB_REPOSITORY" \
@@ -314,54 +218,58 @@ jobs:
             --notes-file notes.md \
             app/build/outputs/apk/full/release/*.apk
 
-      # A failed build used to go unnoticed (29 Nov - 3 Dec 2026: Arc 1.2.0-arc.4 needed a hand merge and no
-      # PG Prime update came out). Now a failure opens an issue here (GitHub sends a notification), or adds to the
-      # open one; the next successful build closes it.
-      - name: Tell me when the build fails
-        if: failure() && env.TEST_ONLY != 'true'
+      - name: Remember this try (the schedule does not repeat it)
+        if: always() && steps.arc.outputs.skip == 'false' && env.TEST_ONLY != 'true'
+        run: echo "${{ steps.arc.outputs.key }}" > handled.txt
+
+      - name: Remember this try (upload)
+        if: always() && steps.arc.outputs.skip == 'false' && env.TEST_ONLY != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: handled-${{ steps.arc.outputs.handled }}
+          path: handled.txt
+          retention-days: 90
+
+      # One notice, never a stream of emails: the issue is opened once (one notification), then only its text is
+      # updated (edits send nothing). It stays open while PG Prime is not on the newest Arc and closes silently after.
+      - name: Notice when PG Prime is not on the newest Arc
+        if: always() && steps.arc.outputs.skip == 'false' && env.TEST_ONLY != 'true'
         run: |
           set -uo pipefail
           title="Automatic build failed: PG Prime did not update"
+          arc="${{ steps.arc.outputs.tag }}"; built="${{ steps.build.outputs.built }}"
           run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          arc="${{ steps.arc.outputs.tag }}"
-          body="The automatic build failed, so no new PG Prime came out.
-          Nuvio Arc release: ${arc:-unknown}
-          Failed run: ${run_url}
-
-          PG Prime stays on its last release meanwhile. Usually Arc renamed or removed code mine uses (compile error) or a
-          test of mine failed: tell Claude: \"adapt PG Prime to Arc ${arc:-(the newest)}\"."
           num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
-          if [ -n "$num" ]; then
-            gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
-          else
-            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          if [ "$built" = "$arc" ]; then
+            [ -z "$num" ] || gh issue close "$num" --repo "$GITHUB_REPOSITORY"
+            exit 0
           fi
+          if [ -n "$built" ]; then
+            body="PG Prime still updates: built on Arc $built with all of my newest changes.
+          Arc $arc does not build with them yet (run: $run_url). Tell Claude: \"adapt PG Prime to Arc $arc\"."
+          else
+            body="PG Prime did not build on any of: ${{ steps.arc.outputs.tries }}(run: $run_url).
+          PG Prime stays on its last release. Tell Claude: \"PG Prime does not build\"."
+          fi
+          if [ -n "$num" ]; then gh issue edit "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
+          elif [ -z "$built" ]; then gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"; fi
 
       - name: Arc's changes waiting for a look
         # Not a failure: PG Prime has all of my changes. Arc changed lines mine override (or a screen I keep whole);
-        # its change reaches PG Prime once Claude brings it over (caught.py). One open notice, closed when none wait.
-        if: success() && env.TEST_ONLY != 'true'
+        # its change reaches PG Prime once Claude brings it over (caught.py). One notice, edited silently, closed when none wait.
+        if: steps.build.outcome == 'success' && env.TEST_ONLY != 'true'
         run: |
           set -uo pipefail
           title="Arc changes waiting for a look (PG Prime has all of mine)"
           num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
           if [ -s "$RUNNER_TEMP/waiting.txt" ]; then
-            body="Nuvio Arc ${{ steps.arc.outputs.tag }}: PG Prime was built with all of my changes. Where Arc changed the same lines, mine were used; Arc's change waits:
+            body="Nuvio Arc ${{ steps.build.outputs.built }}: PG Prime was built with all of my changes. Where Arc changed the same lines, mine were used; Arc's change waits:
 
           $(sed 's/^/- /' "$RUNNER_TEMP/waiting.txt")
 
           Tell Claude: \"look at Arc's waiting changes\"."
-            if [ -n "$num" ]; then gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
+            if [ -n "$num" ]; then gh issue edit "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
             else gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"; fi
           elif [ -n "$num" ]; then
-            gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "Nothing waits any more."
+            gh issue close "$num" --repo "$GITHUB_REPOSITORY"
           fi
-
-      - name: Close the failure notice once a build works again
-        if: success() && env.TEST_ONLY != 'true'
-        run: |
-          set -uo pipefail
-          title="Automatic build failed: PG Prime did not update"
-          for num in $(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[].number'); do
-            gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "Fixed: the build works again (run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})."
-          done
