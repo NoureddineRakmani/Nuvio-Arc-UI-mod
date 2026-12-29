@@ -165,7 +165,7 @@ jobs:
         run: |
           set -uo pipefail
           for t in ${{ steps.arc.outputs.tries }}; do
-            bash mine/mod/dev/ci-build.sh "$t"; rc=$?
+            rc=0; bash mine/mod/dev/ci-build.sh "$t" || rc=$?  # the step shell stops at a failure otherwise
             if [ $rc -eq 0 ]; then
               cat "$RUNNER_TEMP/attempt.env" >> "$GITHUB_ENV"
               built=$t; break
