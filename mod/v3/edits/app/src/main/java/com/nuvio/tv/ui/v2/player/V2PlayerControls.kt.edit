@@ -10,10 +10,10 @@
 >>>>
 <<<< Arc
         }.semantics { contentDescription = label }.nuvioV2Focus(focused, shape, hardwareShadow = false)
-        .nuvioGlass(GlassRole.CONTROL, focused, shape),
+        .nuvioGlass(GlassRole.CONTROL, focused, shape, overFilm = true),
 ==== ours
         }.semantics { contentDescription = label }.nuvioV2Focus(focused, shape, hardwareShadow = false, stationary = true /* Nuvio Mod: no grow in the player (her ask), highlight on/off at once */)
-        .nuvioGlass(GlassRole.CONTROL, focused, shape, bodyScale = if (focused) 1f else 0f), // Nuvio Mod: no glass until selected; set in the same frame as the highlight (an animated value lagged a frame: the old grey glass flashed on the button left)
+        .modGlass(GlassRole.CONTROL, focused, shape, null, false, bodyScale = if (focused) 1f else 0f), // Nuvio Mod: our glass, its body only when selected: no glass until selected; set in the same frame as the highlight (an animated value lagged a frame: the old grey glass flashed on the button left)
 >>>>
 <<<< Arc
         Icon(icon, null, Modifier.size(22.dp))
@@ -26,18 +26,17 @@
 >>>>
 <<<< Arc
     Column(modifier.size(42.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-==== ours
-    Column(modifier.size(com.nuvio.tv.ui.v2.components.ModLook.PLAYER_SMALL_BUTTON_SLOT), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) { // Nuvio Mod: was 42.dp
->>>>
-<<<< Arc
+        Button(onClick, enabled = enabled, onLongClick = onLongClick,
             modifier = Modifier.size(36.dp).then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
 ==== ours
+    Column(modifier.size(com.nuvio.tv.ui.v2.components.ModLook.PLAYER_SMALL_BUTTON_SLOT), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) { // Nuvio Mod: was 42.dp
+        Button(onClick, enabled = enabled, onLongClick = onLongClick,
             modifier = Modifier.size(com.nuvio.tv.ui.v2.components.ModLook.PLAYER_SMALL_BUTTON).then(if (focus != null) Modifier.focusRequester(focus) else Modifier) // Nuvio Mod: was 36.dp
 >>>>
 <<<< Arc
-                .nuvioV2Focus(focused, shape, hardwareShadow = false).nuvioGlass(GlassRole.CONTROL, focused, shape),
+                .nuvioV2Focus(focused, shape, hardwareShadow = false).nuvioGlass(GlassRole.CONTROL, focused, shape, overFilm = true),
 ==== ours
-                .nuvioV2Focus(focused, shape, hardwareShadow = false, stationary = true /* Nuvio Mod: no grow in the player (her ask), highlight on/off at once */).nuvioGlass(GlassRole.CONTROL, focused, shape, bodyScale = if (focused) 1f else 0f), // Nuvio Mod: no glass until selected; set in the same frame as the highlight (an animated value lagged a frame: the old grey glass flashed on the button left)
+                .nuvioV2Focus(focused, shape, hardwareShadow = false, stationary = true /* Nuvio Mod: no grow in the player (her ask), highlight on/off at once */).modGlass(GlassRole.CONTROL, focused, shape, null, false, bodyScale = if (focused) 1f else 0f), // Nuvio Mod: no glass until selected; set in the same frame as the highlight (an animated value lagged a frame: the old grey glass flashed on the button left)
 >>>>
 <<<< Arc
             Icon(icon, null, Modifier.size(18.dp))

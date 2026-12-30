@@ -29,8 +29,8 @@ internal fun modKeptHeroLogo(owner: String?, url: String?): coil3.Image? {
 }
 
 /** Nuvio Mod: the empty first scene, with the kept logo when it is this title's and the same logo. */
-internal fun ModernHeroSceneState.modReturnSeed(): ModernHeroSceneState {
-    val neutral = neutralHero()
+internal fun ModernHeroSceneState.modReturnSeed(base: ModernHeroSceneState = neutralHero()): ModernHeroSceneState { // base: Arc 10's returningHero (its last picture)
+    val neutral = base
     val kept = modShownHeroLogo ?: return neutral
     if (kept.owner != artwork.ownerKey || kept.url != preview?.logo) return neutral
     return neutral.copy(preparedLogo = kept.logo, logoPending = false)

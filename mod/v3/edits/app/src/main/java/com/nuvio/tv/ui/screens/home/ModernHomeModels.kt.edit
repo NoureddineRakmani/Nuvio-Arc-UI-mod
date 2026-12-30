@@ -5,9 +5,14 @@ internal const val MODERN_HERO_FOCUS_DEBOUNCE_MS = 120L // Nuvio Mod: snappier b
 >>>>
 <<<< Arc
 internal val MODERN_ROW_HEADER_FOCUS_INSET = 40.dp
-private val MODERN_ROW_CARD_BOTTOM_ROOM = 8.dp
+internal val MODERN_ROW_TITLE_BOTTOM = 14.dp
 ==== ours
 internal val MODERN_ROW_HEADER_FOCUS_INSET = 36.dp // Nuvio Mod: row title (24) + its 8 dp gap + 4 dp; the hero block sits 12 dp lower than with 48
+internal val MODERN_ROW_TITLE_BOTTOM = 8.dp // Nuvio Mod: title close to its posters (a focused card, 6 dp taller each way, still clears it)
+>>>>
+<<<< Arc
+private val MODERN_ROW_CARD_BOTTOM_ROOM = 8.dp
+==== ours
 // Nuvio Mod: margin between the cards and the bottom edge of the screen.
 internal val MODERN_ROW_CARD_BOTTOM_ROOM = 28.dp
 >>>>

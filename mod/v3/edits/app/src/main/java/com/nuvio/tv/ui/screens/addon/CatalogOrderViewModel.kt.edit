@@ -1,0 +1,27 @@
+<<<< Arc
+    private val _uiState = MutableStateFlow(CatalogOrderUiState())
+==== ours
+    private val _uiState = MutableStateFlow(ModCatalogOrderMemory.last ?: CatalogOrderUiState()) // Nuvio Mod: the list as last shown, on the first frame
+>>>>
+<<<< Arc
+                    if (!itemsUnchanged || !followUnchanged || current.isLoading) {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                items = itemsToApply,
+                                followAddonsOrder = followAddons
+                            )
+                        }
+                    }
+==== ours
+                    if (!itemsUnchanged || !followUnchanged || current.isLoading) {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                items = itemsToApply,
+                                followAddonsOrder = followAddons
+                            )
+                        }
+                    }
+                    ModCatalogOrderMemory.last = _uiState.value.copy(movingKey = null) // Nuvio Mod: kept for the next opening
+>>>>

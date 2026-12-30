@@ -1,0 +1,16 @@
+<<<< Arc
+fun arcControlFocusFill(fallback: Color): Color = when (arcLook()) {
+    ArcLook.PURE_BLACK -> pureBlackPill()
+==== ours
+fun arcControlFocusFill(fallback: Color): Color = when (arcLook()) {
+    ArcLook.FROSTED_GLASS -> NuvioTheme.colors.FocusBackground // Nuvio Mod: PG Prime's look (Cinematic Glass): its focus fill
+    ArcLook.PURE_BLACK -> pureBlackPill()
+>>>>
+<<<< Arc
+fun arcControlFocusContent(fallback: Color): Color = when (arcLook()) {
+    ArcLook.PURE_BLACK -> PureBlackLook.PillText
+==== ours
+fun arcControlFocusContent(fallback: Color): Color = when (arcLook()) {
+    ArcLook.FROSTED_GLASS -> NuvioTheme.colors.TextPrimary // Nuvio Mod: PG Prime's look: white on focus, never another colour
+    ArcLook.PURE_BLACK -> PureBlackLook.PillText
+>>>>

@@ -4,15 +4,6 @@ internal val SettingsHorizonRowShape = RoundedCornerShape(10.dp)
 internal val SettingsHorizonRowShape = RoundedCornerShape(12.dp)
 >>>>
 <<<< Arc
-                }
-            },
-        colors = CardDefaults.colors(
-==== ours
-                }
-            } /* Nuvio Mod: own focus look (gliding tab indicator) */,
-        colors = CardDefaults.colors(
->>>>
-<<<< Arc
                 NuvioTheme.colors.Secondary.copy(alpha = 0.18f)
 ==== ours
                 if (isV2Settings()) com.nuvio.tv.ui.v2.components.ModLook.Selected else NuvioTheme.colors.Secondary.copy(alpha = 0.18f)
@@ -37,11 +28,6 @@ internal fun Modifier.settingsPickerRow(focused: Boolean, selected: Boolean): Mo
     return if (isV2Settings() /* Nuvio Mod: no ring */ || !settingsPickerRowsPlain() || com.nuvio.tv.ui.v2.appearance.usesPureBlackLook()) {
 >>>>
 <<<< Arc
-        modifier = modifier,
-==== ours
-        modifier = modifier.modFocusHighlight(CircleShape, fill = false) /* Nuvio Mod: the highlight */,
->>>>
-<<<< Arc
                 zen && selected -> NuvioTheme.colors.Secondary.copy(alpha = 0.18f)
 ==== ours
                 zen && selected -> if (isV2Settings()) com.nuvio.tv.ui.v2.components.ModLook.Selected else NuvioTheme.colors.Secondary.copy(alpha = 0.18f)
@@ -54,4 +40,25 @@ internal fun Modifier.settingsPickerRow(focused: Boolean, selected: Boolean): Mo
             CardDefaults.border(
                 border = if (selected && !isV2Settings()) Border(
                     border = BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.FocusRing.copy(alpha = 0.6f)),
+>>>>
+<<<< Arc
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = NuvioTheme.spacing.xxl, vertical = NuvioTheme.spacing.xl)
+    ) {
+==== ours
+    content: @Composable ColumnScope.() -> Unit
+) {
+    if (ModSettingsPanes.inPane()) { // Nuvio Mod: in the settings pane, no frame or margin of its own
+        Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)) { content() }
+        return
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = NuvioTheme.spacing.xxl, vertical = NuvioTheme.spacing.xl)
+    ) {
 >>>>

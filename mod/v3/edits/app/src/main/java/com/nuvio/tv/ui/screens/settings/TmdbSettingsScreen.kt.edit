@@ -1,13 +1,37 @@
 <<<< Arc
-                    )
-                }
-
-                item(key = "tmdb_artwork") {
+                item(key = "tmdb_fills_in") {
+                    SettingsFoldRow(SettingsFold.TMDB_FILLS_IN, state = tmdbFillsInLabel(uiState)) {
+                        SettingsToggleRow(
+                            title = stringResource(R.string.tmdb_artwork_title),
+                            subtitle = stringResource(R.string.tmdb_artwork_subtitle),
+                            checked = uiState.useArtwork,
+                            enabled = uiState.enabled,
+                            onToggle = { viewModel.onEvent(TmdbSettingsEvent.ToggleArtwork(!uiState.useArtwork)) }
+                        )
+                        SettingsToggleRow(
+                            title = stringResource(R.string.tmdb_basic_info_title),
+                            subtitle = stringResource(R.string.tmdb_basic_info_subtitle),
+                            checked = uiState.useBasicInfo,
+                            enabled = uiState.enabled,
+                            onToggle = { viewModel.onEvent(TmdbSettingsEvent.ToggleBasicInfo(!uiState.useBasicInfo)) }
+                        )
 ==== ours
-                    )
-                }
-
                 modMetaSourceItems(uiState.enabled) // Nuvio Mod: where series'/films' information comes first from
 
-                item(key = "tmdb_artwork") {
+                item(key = "tmdb_fills_in") {
+                    SettingsFoldRow(SettingsFold.TMDB_FILLS_IN, state = tmdbFillsInLabel(uiState)) {
+                        SettingsToggleRow(
+                            title = stringResource(R.string.tmdb_artwork_title),
+                            subtitle = stringResource(R.string.tmdb_artwork_subtitle),
+                            checked = uiState.useArtwork,
+                            enabled = uiState.enabled,
+                            onToggle = { viewModel.onEvent(TmdbSettingsEvent.ToggleArtwork(!uiState.useArtwork)) }
+                        )
+                        SettingsToggleRow(
+                            title = stringResource(R.string.tmdb_basic_info_title),
+                            subtitle = stringResource(R.string.tmdb_basic_info_subtitle),
+                            checked = uiState.useBasicInfo,
+                            enabled = uiState.enabled,
+                            onToggle = { viewModel.onEvent(TmdbSettingsEvent.ToggleBasicInfo(!uiState.useBasicInfo)) }
+                        )
 >>>>

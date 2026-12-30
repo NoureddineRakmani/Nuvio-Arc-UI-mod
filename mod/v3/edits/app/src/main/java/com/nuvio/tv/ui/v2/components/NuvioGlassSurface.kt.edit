@@ -1,0 +1,10 @@
+<<<< Arc
+    overFilm: Boolean = false
+): Modifier {
+    val appearance = LocalV2Appearance.current
+==== ours
+    overFilm: Boolean = false
+): Modifier {
+    if (true) return modGlass(role, focused, shape, hazeState, neutralBackdrop) // Nuvio Mod: PG Prime's one glass (ModGlass.kt); Arc's looks below never run
+    val appearance = LocalV2Appearance.current
+>>>>

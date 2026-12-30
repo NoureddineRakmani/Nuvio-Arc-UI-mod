@@ -1,0 +1,6 @@
+<<<< Arc
+    private val permitted = mapOf(
+==== ours
+    private val permitted = mapOf(
+        "mod_sources_language_title" to "Nuvio Mod: one row per language in PG Prime's metadata sources; search finds that group",
+>>>>

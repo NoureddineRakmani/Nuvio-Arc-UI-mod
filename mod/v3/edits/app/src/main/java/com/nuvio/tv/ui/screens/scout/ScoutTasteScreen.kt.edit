@@ -3,8 +3,3 @@
 ==== ours
         colors = CardDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = NuvioTheme.colors.FocusBackground),
 >>>>
-<<<< Arc
-            modifier = modifier.size(size).onFocusChanged { focused = it.isFocused },
-==== ours
-            modifier = modifier.size(size).onFocusChanged { focused = it.isFocused } /* Nuvio Mod: own focus look (the avatar draws its own focus) */,
->>>>

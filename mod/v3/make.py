@@ -8,8 +8,7 @@ and nothing is ever written back to it. The work folder is thrown-away material:
   edits/*.edit     small changes to Arc's files, same paths (edits.py: ours always wins, also when Arc changes the same lines);
                    they never touch imports: imports.py adds the ones they need (an edit that needs a name Arc's file
                    already uses another way, like a Flow's map, says so on a first line: # import kotlinx.coroutines.flow.map)
-  look.py          our buttons are the default: in every file the TV library's Button/Card/Surface/IconButton mean ours
-                   (ui/v3/Controls.kt); only calls that draw a look of their own stay the library's
+  look.py          (empty since 2026-12-30: Arc's control body applies our focused look, ui/v3/LightControls.kt)
   app.gradle.kts   added at the end of Arc's app/build.gradle.kts
   gradle.properties  added at the end of Arc's gradle.properties (Arc's build switches, e.g. Usenet off)
   arc-base         the Arc version our files and edits are made on
@@ -92,5 +91,5 @@ def put(files, made):  # only what differs is written, so Gradle rebuilds only t
 n = put(out, '.mod-made')
 open(work + 'mod-buttons.txt', 'w').write('\n'.join(sorted(swapped)) + '\n')
 text = (f'Arc {tag} (ours made on {base}): {len(under("files"))} files of ours, {len(under("edits"))} files edited, '
-        f'our buttons in {len(swapped)} files; {n} files written\n' + '\n'.join(sorted(report)) + '\n')
+        f'{n} files written\n' + '\n'.join(sorted(report)) + '\n')
 open(work + 'mod-report.txt', 'w').write(text); print(text.rstrip())

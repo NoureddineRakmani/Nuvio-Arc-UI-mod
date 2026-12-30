@@ -1,0 +1,6 @@
+<<<< Arc
+    fun `the screens use the one draw and keep the old layers behind the switch`() {
+==== ours
+    @org.junit.Ignore("Nuvio Mod: reads Arc's exact line; PG Prime's details page background also fades while Home's block glides in (pageAlpha)")
+    fun `the screens use the one draw and keep the old layers behind the switch`() {
+>>>>

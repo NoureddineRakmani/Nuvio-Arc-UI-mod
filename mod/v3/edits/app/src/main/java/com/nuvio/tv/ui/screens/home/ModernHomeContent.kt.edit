@@ -23,9 +23,9 @@
                     ?: activeRowState.value?.heroSelectionAt(clampedActiveItemIndexState.value),
 >>>>
 <<<< Arc
-        }.settledModernHeroSelections(snapshotFlow { homeRowsMoving(verticalRowListState.isScrollInProgress, verticalMoveInFlight) })
+        }.onEach { if (it.selection != settledHeroSelection.value) latestOnHeroFocusMoved() }.settledModernHeroSelections(snapshotFlow { homeRowsMoving(verticalRowListState.isScrollInProgress, verticalMoveInFlight) })
 ==== ours
-        }.settledModernHeroSelections(snapshotFlow { heroFocusSettleDelayMs.longValue > 0L && homeRowsMoving(verticalRowListState.isScrollInProgress, verticalMoveInFlight) }) // Nuvio Mod: a single press doesn't wait for still rows
+        }.onEach { if (it.selection != settledHeroSelection.value) latestOnHeroFocusMoved() }.settledModernHeroSelections(snapshotFlow { heroFocusSettleDelayMs.longValue > 0L && homeRowsMoving(verticalRowListState.isScrollInProgress, verticalMoveInFlight) }) // Nuvio Mod: a single press doesn't wait for still rows
 >>>>
 <<<< Arc
                 val settledItem = activeRowState.value?.takeIf { it.key == selection.rowKey }
@@ -149,12 +149,10 @@
                     .padding(
 >>>>
 <<<< Arc
-                heroDescriptionScalePercent <= 95 -> 4
                 heroDescriptionScalePercent <= 100 -> 4
-                else -> 2
+                else -> 3
 ==== ours
                 // Nuvio Mod: the one-row home leaves room, so show the whole description.
-                heroDescriptionScalePercent <= 95 -> 8
                 heroDescriptionScalePercent <= 100 -> 8
                 else -> 6
 >>>>

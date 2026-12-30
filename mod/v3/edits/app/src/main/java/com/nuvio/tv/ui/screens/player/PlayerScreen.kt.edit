@@ -4,24 +4,22 @@
     if (false) PartyPlayerBinding(viewModel) // Nuvio Mod: watch party not used
 >>>>
 <<<< Arc
-        onDispose {
-            com.nuvio.tv.core.player.PlayerExitSlot.shared.runSoon(com.nuvio.tv.core.player.PlayerExitSlot.BY_SCREEN)
+    PlayerDisplayModeExitEffect(activity, uiState.frameRateMatchingMode)
 ==== ours
-        onDispose {
-            viewModel.controller.exitState.screenGone() // Nuvio Mod: the picture is cleared now that the screen is gone
-            com.nuvio.tv.core.player.PlayerExitSlot.shared.runSoon(com.nuvio.tv.core.player.PlayerExitSlot.BY_SCREEN)
+    PlayerDisplayModeExitEffect(activity, uiState.frameRateMatchingMode)
+    DisposableEffect(Unit) { onDispose { viewModel.controller.exitState.screenGone() } } // Nuvio Mod: the picture is cleared now that the screen is gone (disposed before Arc's release above)
 >>>>
 <<<< Arc
-internal fun PlayerControlsTimeTextHost(viewModel: PlayerViewModel) {
+internal fun PlayerControlsTimeTextHost(viewModel: PlayerViewModel, underMenu: Boolean = false) {
 ==== ours
-internal fun PlayerControlsTimeTextHost(viewModel: PlayerViewModel, modTogether: Boolean = false) { // Nuvio Mod: modTogether = both times side by side
+internal fun PlayerControlsTimeTextHost(viewModel: PlayerViewModel, underMenu: Boolean = false, modTogether: Boolean = false) { // Nuvio Mod: modTogether = both times side by side
 >>>>
 <<<< Arc
 
     Row(
 ==== ours
 
-    if (modTogether) { ModPlayerTimes(formatSeekTime(shownPosition), formatSeekTime(remainingMs)); return } // Nuvio Mod
+    if (modTogether) { Box(Modifier.graphicsLayer { alpha = shown.value }) { ModPlayerTimes(formatSeekTime(shownPosition), formatSeekTime(remainingMs)) }; return } // Nuvio Mod
     Row(
 >>>>
 <<<< Arc
@@ -29,13 +27,13 @@ internal fun PlayerControlsTimeTextHost(viewModel: PlayerViewModel, modTogether:
             },
 ==== ours
                 if (it.isFocused) onFocused?.invoke()
-            }.modFocusHighlight(CircleShape, fill = false) /* Nuvio Mod: the highlight */,
+            } /* Nuvio Mod: the highlight */,
 >>>>
 <<<< Arc
         shape = IconButtonDefaults.shape(shape = CircleShape)
 ==== ours
         shape = IconButtonDefaults.shape(shape = CircleShape),
-        scale = IconButtonDefaults.scale(focusedScale = modButtonScale(1.1f)), // Nuvio Mod: buttons don't grow
+        scale = IconButtonDefaults.scale(focusedScale = 1.1f), // Nuvio Mod: buttons don't grow
 >>>>
 <<<< Arc
                 .background(Color.White.copy(alpha = if (isFocused) 0.24f else 0.18f))
@@ -50,10 +48,10 @@ internal fun PlayerControlsTimeTextHost(viewModel: PlayerViewModel, modTogether:
 <<<< Arc
                 .chapterGaps(chapterFractions)
 ==== ours
-                .chapterGaps(chapterFractions) { animatedProgress } // Nuvio Mod: marks in the played part in dark glass
+                .chapterGaps(chapterFractions) { animatedProgress.value } // Nuvio Mod: marks in the played part in dark glass
 >>>>
 <<<< Arc
         scale = ButtonDefaults.scale()
 ==== ours
-        scale = ButtonDefaults.scale(focusedScale = modButtonScale(1.1f)) /* Nuvio Mod: buttons don't grow */
+        scale = ButtonDefaults.scale(focusedScale = 1.1f) /* Nuvio Mod: buttons don't grow */
 >>>>

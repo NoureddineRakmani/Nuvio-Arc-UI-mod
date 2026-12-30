@@ -6,9 +6,9 @@ internal fun Modifier.rowFocusRing(focused: Boolean, shape: Shape): Modifier {
     if (true) return this
 >>>>
 <<<< Arc
-internal fun Modifier.rowFocusRing(focused: State<Boolean>, shape: Shape): Modifier {
+internal fun Modifier.rowFocusRing(focused: State<Boolean>, shape: Shape, width: State<Dp>? = null): Modifier {
 ==== ours
-internal fun Modifier.rowFocusRing(focused: State<Boolean>, shape: Shape): Modifier {
+internal fun Modifier.rowFocusRing(focused: State<Boolean>, shape: Shape, width: State<Dp>? = null): Modifier {
     if (true) return this // Nuvio Mod: no focus ring at all; the card itself grows (see NuvioCard)
 >>>>
 <<<< Arc
@@ -30,17 +30,18 @@ private fun RowFocusRing(glide: RowFocusGlide, startPaddingPx: Int) {
                 horizontalArrangement = Arrangement.spacedBy(28.dp)
 >>>>
 <<<< Arc
-                            val openComingUp = remember(onNavigateToDetail) {
+                            val openComingUp = remember(onNavigateToDetail) { comingUpOpener(onNavigateToDetail) }
 ==== ours
                             val openComingUp = remember(onNavigateToDetail, onContinueWatchingClick) {
->>>>
-<<<< Arc
-                                    (cw as? ContinueWatchingItem.NextUp)?.info?.let { onNavigateToDetail(it.contentId, it.contentType, "") }
-==== ours
+                                { cw: ContinueWatchingItem ->
                                     (cw as? ContinueWatchingItem.NextUp)?.let {
+                                        HeroBackdropState.updateForCard(it) // Arc 10: the page keeps Home's picture
                                         // Nuvio Mod: Home opens the episode (its streams if it's out, else the show's page on it).
                                         onContinueWatchingClick(it)
                                     }
+                                    Unit
+                                }
+                            }
 >>>>
 <<<< Arc
                             val prevCatalogItem = row.items.list.getOrNull(index - 1)?.metaPreview

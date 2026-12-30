@@ -1,0 +1,11 @@
+<<<< Arc
+            IntegrationSettingsSection.Tmdb, IntegrationSettingsSection.MdbList -> SettingsCategory.TRACKING
+==== ours
+            IntegrationSettingsSection.Tmdb, IntegrationSettingsSection.MdbList -> SettingsCategory.CONTENT_DISCOVERY // Nuvio Mod: Tracking is hidden
+>>>>
+<<<< Arc
+        SettingsCategory.MY_ACCOUNT, SettingsCategory.PROFILES, SettingsCategory.BACKUP -> SettingsCategory.ACCOUNT
+==== ours
+        SettingsCategory.MY_ACCOUNT, SettingsCategory.PROFILES -> SettingsCategory.ACCOUNT
+        SettingsCategory.BACKUP -> SettingsCategory.BACKUP // Nuvio Mod: its own menu entry, as before (Account is hidden)
+>>>>

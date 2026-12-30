@@ -1,10 +1,10 @@
 <<<< Arc
     val settings = currentTmdbSettings
-    item.copy(
+    val filmScore = filmScore(
 ==== ours
     val settings = currentTmdbSettings
     val modPick = com.nuvio.tv.core.metadata.MetaPick.of(item.progress.contentType, settings, item.progress.contentId) // Nuvio Mod: sources in the policy's order (core/metadata)
-    item.copy(
+    val filmScore = filmScore(
 >>>>
 <<<< Arc
             name = if (settings.useBasicInfo) tmdbData?.name ?: meta.name else meta.name,

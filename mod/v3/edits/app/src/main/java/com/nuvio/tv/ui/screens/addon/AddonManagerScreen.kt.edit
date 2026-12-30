@@ -1,0 +1,69 @@
+<<<< Arc
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(NuvioTheme.colors.Background)
+    ) {
+        SettingsPageAtmosphere()
+==== ours
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(if (com.nuvio.tv.ui.screens.settings.ModSettingsPanes.inPane()) Color.Transparent else NuvioTheme.colors.Background) // Nuvio Mod: see-through in the settings pane
+    ) {
+        SettingsPageAtmosphere()
+>>>>
+<<<< Arc
+                            Text(
+                                text = stringResource(R.string.addon_install_title),
+==== ours
+                            if (false) Text( // Nuvio Mod: no title, the Install button says it (her ask: no wasted space)
+                                text = stringResource(R.string.addon_install_title),
+>>>>
+<<<< Arc
+                            Spacer(modifier = Modifier.height(NuvioTheme.spacing.md))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
+==== ours
+                            if (false) Spacer(modifier = Modifier.height(NuvioTheme.spacing.md)) // Nuvio Mod: with the title
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
+>>>>
+<<<< Arc
+                            Text(
+                                text = stringResource(R.string.addon_install_notice),
+==== ours
+                            if (false) Text( // Nuvio Mod: no explanation under the address bar (her ask)
+                                text = stringResource(R.string.addon_install_notice),
+>>>>
+<<<< Arc
+                    ManageFromPhoneCard(
+                    subtitle = manageFromPhoneSubtitle,
+==== ours
+                    if (false) ManageFromPhoneCard( // Nuvio Mod: in ModAddonActionsRow below
+                    subtitle = manageFromPhoneSubtitle,
+>>>>
+<<<< Arc
+                    RefreshAddonsEntryCard(
+                        subtitle = refreshAddonsSubtitle,
+==== ours
+                    // Nuvio Mod (her ask): the secondary actions on one line, short labels (ModAddonActions.kt)
+                    ModAddonActionsRow(
+                        onManageFromPhone = { viewModel.startQrMode(webConfigMode) },
+                        manageFromPhoneFocus = manageFromPhoneFocusRequester,
+                        onManageFromPhoneFocus = { isFocused ->
+                            if (!isFocused && !uiState.isQrModeActive && uiState.pendingChange == null) restoreManageFromPhoneFocus = false
+                        },
+                        onRefresh = {
+                            viewModel.requestAddonSyncNow()
+                            refreshAddonsSubtitle = refreshedAddonsSubtitle
+                        },
+                        refreshed = refreshAddonsSubtitle == refreshedAddonsSubtitle,
+                        refreshModifier = Modifier.focusRequester(refreshAddonsFocusRequester)
+                            .then(if (firstAddonToggleRequester != null) Modifier.focusProperties { down = firstAddonToggleRequester } else Modifier)
+                    )
+                    if (false) RefreshAddonsEntryCard(
+                        subtitle = refreshAddonsSubtitle,
+>>>>

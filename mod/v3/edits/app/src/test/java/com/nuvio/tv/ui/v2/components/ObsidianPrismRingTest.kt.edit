@@ -1,0 +1,6 @@
+<<<< Arc
+    fun `a sweeping ring copies no paths per frame and redraws without the card under it`() {
+==== ours
+    @org.junit.Ignore("Nuvio Mod: reads Arc's own code in NuvioFocusSurface.kt, which PG Prime draws its own way (no press swell, its own highlight); Arc's change waits in caught-up")
+    fun `a sweeping ring copies no paths per frame and redraws without the card under it`() {
+>>>>

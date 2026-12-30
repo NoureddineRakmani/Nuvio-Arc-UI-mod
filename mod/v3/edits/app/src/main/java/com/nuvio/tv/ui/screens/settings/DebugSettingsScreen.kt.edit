@@ -1,7 +1,7 @@
 <<<< Arc
         modifier = Modifier.fillMaxWidth(),
 ==== ours
-        modifier = (Modifier.fillMaxWidth()).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false),
+        modifier = (Modifier.fillMaxWidth()),
 >>>>
 <<<< Arc
                 border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
@@ -38,7 +38,7 @@
 <<<< Arc
             },
 ==== ours
-            }).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false),
+            }),
 >>>>
 <<<< Arc
         ),
@@ -73,7 +73,7 @@
         onClick = onClick,
         modifier = (Modifier
             .fillMaxWidth()
-            .onFocusChanged { isFocused = it.isFocused }).modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.md), fill = false),
+            .onFocusChanged { isFocused = it.isFocused }),
         colors = CardDefaults.colors(
             containerColor = Color.Black.copy(alpha = 0.85f),
             focusedContainerColor = Color.White.copy(alpha = 0.14f)
@@ -115,9 +115,9 @@
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .onFocusChanged { isFocused = it.isFocused }.modFocusHighlight(RoundedCornerShape(NuvioTheme.radii.sm), fill = false) /* Nuvio Mod: the highlight */,
+            .onFocusChanged { isFocused = it.isFocused } /* Nuvio Mod: the highlight */,
         colors = CardDefaults.colors(
             containerColor = Color.Black.copy(alpha = 0.85f),
-            focusedContainerColor = modFocusFill(Color.White),
-            focusedContentColor = modFocusContent(contentColorFor(Color.White)) /* Nuvio Mod */
+            focusedContainerColor = Color.White,
+            focusedContentColor = contentColorFor(Color.White) /* Nuvio Mod */
 >>>>

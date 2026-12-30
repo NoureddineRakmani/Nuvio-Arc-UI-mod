@@ -110,10 +110,10 @@
 
 >>>>
 <<<< Arc
-                        items(SEARCH_SKELETON_ROW_COUNT, key = { "search_skeleton_$it" }) { index ->
+                        items(SEARCH_SKELETON_ROW_COUNT, key = { "search_skeleton_$it" }, contentType = { "catalog_row" }) { index ->
 ==== ours
                         // Nuvio Mod: no grey rows while waiting (the field's loading sweep shows it).
-                        if (!ModSearchOnConfirm.noPlaceholders) items(SEARCH_SKELETON_ROW_COUNT, key = { "search_skeleton_$it" }) { index ->
+                        if (!ModSearchOnConfirm.noPlaceholders) items(SEARCH_SKELETON_ROW_COUNT, key = { "search_skeleton_$it" }, contentType = { "catalog_row" }) { index ->
 >>>>
 <<<< Arc
                                 upFocusRequester = if (index == 0) lastInputFocusRequester else null,
@@ -122,14 +122,16 @@
 >>>>
 <<<< Arc
                         if (uiState.isSearching || hasPendingUnsubmittedQuery) {
+                            item(key = "search_loading_more", contentType = "catalog_row") {
 ==== ours
                         if (!ModSearchOnConfirm.noPlaceholders /* Nuvio Mod: no grey row under the results */ && (uiState.isSearching || hasPendingUnsubmittedQuery)) {
+                            item(key = "search_loading_more", contentType = "catalog_row") {
 >>>>
 <<<< Arc
                 shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
 ==== ours
                 shape = ButtonDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
-                scale = ButtonDefaults.scale(focusedScale = modButtonScale(1.1f)), // Nuvio Mod: buttons don't grow
+                scale = ButtonDefaults.scale(focusedScale = 1.1f), // Nuvio Mod: buttons don't grow
 >>>>
 <<<< Arc
     isScreenActive: Boolean = true
@@ -147,7 +149,10 @@
                     contentAlignment = Alignment.Center,
 >>>>
 <<<< Arc
-                        .nuvioControlSurface(RoundedCornerShape(NuvioTheme.radii.md))
+                        .then(
+                            if (isVoiceListening) Modifier.nuvioControlSurface(RoundedCornerShape(NuvioTheme.radii.md))
+                            else Modifier.searchButtonShell(isV2)
+                        )
 ==== ours
                         .then(if (isV2) Modifier
                             .nuvioGlass(com.nuvio.tv.ui.v2.components.GlassRole.CONTROL, false, RoundedCornerShape(50) /* Nuvio Mod: pill */)
@@ -193,7 +198,8 @@
             shape = RoundedCornerShape(50) /* Nuvio Mod: pill */,
 >>>>
 <<<< Arc
-    if (focused && !isV2) arcControlFocusContent(NuvioTheme.colors.TextPrimary) else NuvioTheme.colors.TextPrimary
+    if (focused && searchButtonTakesArcControl(isV2, arcLook())) arcControlFocusContent(NuvioTheme.colors.TextPrimary)
+    else NuvioTheme.colors.TextPrimary
 
 ==== ours
     if (focused && !isV2) arcControlFocusContent(NuvioTheme.colors.TextPrimary) else NuvioTheme.colors.TextPrimary

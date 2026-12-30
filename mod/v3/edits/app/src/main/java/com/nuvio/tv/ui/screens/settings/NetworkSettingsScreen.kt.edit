@@ -1,0 +1,12 @@
+<<<< Arc
+        item(key = "device_ui_diagnostics") {
+            UiDiagnosticsSettingsRow()
+        }
+==== ours
+        item(key = "device_ui_diagnostics") {
+            // Nuvio Mod: on a settings card like every other row (rows are see-through: the card is their glass)
+            SettingsGroupCard(modifier = Modifier.fillMaxWidth(), title = if (IssueReports.available) null else stringResource(R.string.advanced_section_diagnostics)) {
+                UiDiagnosticsSettingsRow()
+            }
+        }
+>>>>

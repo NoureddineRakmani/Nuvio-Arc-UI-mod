@@ -20,8 +20,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
+import com.nuvio.tv.ui.light.Button
+import com.nuvio.tv.ui.light.ButtonDefaults
 import androidx.tv.material3.Text
 import com.nuvio.tv.R
 import com.nuvio.tv.ui.theme.NuvioTheme
@@ -41,11 +41,11 @@ internal fun ModRecentSearchPills(
     upFocusRequester: FocusRequester,
     modifier: Modifier = Modifier
 ) {
-    val pillShape = RoundedCornerShape(50)
+    val pillShape = com.nuvio.tv.ui.v2.components.ModLook.Pill // Nuvio Mod: the one pill (ModLook)
     val pillColors = ButtonDefaults.colors(
-        containerColor = Color.White.copy(alpha = 0.08f),
+        containerColor = com.nuvio.tv.ui.v2.components.ModLook.PillFill,
         contentColor = NuvioTheme.colors.TextSecondary,
-        focusedContainerColor = if (LocalV2Appearance.current != null) Color.White.copy(alpha = 0.08f) else NuvioTheme.colors.FocusBackground, // Nuvio Mod: v2 = the highlight; classic = Arc's focus fill + ring
+        focusedContainerColor = if (LocalV2Appearance.current != null) com.nuvio.tv.ui.v2.components.ModLook.PillFill else NuvioTheme.colors.FocusBackground, // Nuvio Mod: v2 = the highlight; classic = Arc's focus fill + ring
         focusedContentColor = NuvioTheme.colors.TextPrimary
     )
     val pillBorder = ButtonDefaults.border(focusedBorder = androidx.tv.material3.Border(NuvioTheme.focusRing.border(2.dp), shape = pillShape)) // Nuvio Mod: Arc's ring (invisible in v2)
@@ -64,12 +64,11 @@ internal fun ModRecentSearchPills(
                     onClick = { onSearchSelected(recentQuery) },
                     modifier = (if (index == 0) Modifier.focusRequester(firstPillFocusRequester) else Modifier)
                         .focusProperties { up = upFocusRequester } // Nuvio Mod: Up from any pill goes to the mic (field when there is none)
-                        .onFocusChanged { pillFocused = it.isFocused }
-                        .modPillHighlight(pillFocused, pillShape),
+                        .onFocusChanged { pillFocused = it.isFocused },
                     shape = ButtonDefaults.shape(pillShape),
                     colors = pillColors,
                     border = pillBorder,
-                    scale = ButtonDefaults.scale(focusedScale = modButtonScale(1.1f)), // Nuvio Mod: buttons don't grow
+                    scale = ButtonDefaults.scale(focusedScale = 1.1f), // Nuvio Mod: buttons don't grow
                 ) {
                     Text(text = recentQuery, maxLines = 1)
                 }
@@ -80,12 +79,11 @@ internal fun ModRecentSearchPills(
             onClick = onClearHistory,
             modifier = Modifier.focusRequester(clearHistoryFocusRequester)
                 .focusProperties { up = upFocusRequester } // Nuvio Mod: Up goes to the mic
-                .onFocusChanged { clearFocused = it.isFocused }
-                .modPillHighlight(clearFocused, pillShape),
+                .onFocusChanged { clearFocused = it.isFocused },
             shape = ButtonDefaults.shape(pillShape),
             colors = pillColors,
             border = pillBorder,
-            scale = ButtonDefaults.scale(focusedScale = modButtonScale(1.1f)), // Nuvio Mod: buttons don't grow
+            scale = ButtonDefaults.scale(focusedScale = 1.1f), // Nuvio Mod: buttons don't grow
         ) {
             Text(text = stringResource(R.string.search_recent_clear), maxLines = 1)
         }

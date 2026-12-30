@@ -1,0 +1,7 @@
+<<<< Arc
+    backgroundColor: Color? = null
+): Modifier = drawWithCache {
+==== ours
+    backgroundColor: Color? = null
+): Modifier = if (true) this else drawWithCache { // Nuvio Mod: no placeholder cards for rows still loading (her rule 2026-12-30)
+>>>>

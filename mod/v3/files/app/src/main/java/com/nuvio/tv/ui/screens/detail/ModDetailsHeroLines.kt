@@ -49,10 +49,8 @@ import com.nuvio.tv.ui.v2.components.NuvioActionPill
 
 /** IMDb/TMDB on the first line stay hidden until the page's final details are in, then fade in (they popped in). */
 @Composable
-internal fun modLineFinalAlpha(id: String): Float {
-    val a by animateFloatAsState(if (ModDetailsComplete.isComplete(id)) 1f else 0f, tween(380), label = "modLineRatings")
-    return a
-}
+internal fun modLineFinalAlpha(id: String): androidx.compose.runtime.State<Float> = // a State, read while drawing (Arc's rule)
+    animateFloatAsState(if (ModDetailsComplete.isComplete(id)) 1f else 0f, tween(380), label = "modLineRatings")
 
 /**
  * The first line's start, in Apple's order: date, duration, genres (IMDb/TMDB follow in Arc's code). Every "•" travels
@@ -61,7 +59,7 @@ internal fun modLineFinalAlpha(id: String): Float {
  */
 @Composable
 internal fun RowScope.ModMetaLineStart(meta: Meta, yearText: String?, runtimeText: String?, maxGenres: Int,
-    afterGenres: Boolean, finalAlpha: Float, divider: @Composable () -> Unit) {
+    afterGenres: Boolean, finalAlpha: androidx.compose.runtime.State<Float>, divider: @Composable () -> Unit) {
     val context = LocalContext.current
     val style = MaterialTheme.typography.labelLarge
     val colour = NuvioTheme.extendedColors.textSecondary
@@ -93,7 +91,7 @@ internal fun RowScope.ModMetaLineStart(meta: Meta, yearText: String?, runtimeTex
             if (i > 0) divider()
             Text(text = genre, style = style, color = colour, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (afterGenres) Box(Modifier.graphicsLayer { alpha = finalAlpha }) { divider() } // with the IMDb/TMDB after it
+        if (afterGenres) Box(Modifier.graphicsLayer { alpha = finalAlpha.value }) { divider() } // with the IMDb/TMDB after it
     }
 }
 

@@ -1,6 +1,10 @@
 <<<< Arc
-            it.category in visibleCategories && it.shownIn(isV2) && it.fitsBox(room) && it.connectedFor(simklConnected)
+            it.category in visibleCategories && it.shownIn(isV2) && it.fitsBox(room) &&
+                it.connectedFor(simklConnected) && it.onThisHomeScreen(tvHomeRows) && it.inThisBuild(SpeechRelease.available) &&
+                it.fitsStyle(customStyle) && it.withServers(anyAllowedServer)
 ==== ours
-            it.category in visibleCategories && it.shownIn(isV2) && it.fitsBox(room) && it.connectedFor(simklConnected) &&
+            it.category in visibleCategories && it.shownIn(isV2) && it.fitsBox(room) &&
+                it.connectedFor(simklConnected) && it.onThisHomeScreen(tvHomeRows) && it.inThisBuild(SpeechRelease.available) &&
+                it.fitsStyle(customStyle) && it.withServers(anyAllowedServer) &&
                 ModHiddenSettings.searchable(it) // Nuvio Mod: ModHiddenSettings
 >>>>

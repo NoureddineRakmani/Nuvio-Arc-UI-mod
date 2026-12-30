@@ -1,10 +1,8 @@
 <<<< Arc
     if (part == V2PreferencePart.EXPERIENCE) SettingsGroupCard(title = stringResource(R.string.v2_experience_title)) {
-        V2ChoiceRow(
 ==== ours
-    if (part == V2PreferencePart.EXPERIENCE) SettingsGroupCard(title = stringResource(R.string.v2_experience_title)) {
+    if (part == V2PreferencePart.EXPERIENCE && ModHiddenSettings.experienceCard()) SettingsGroupCard(title = stringResource(R.string.v2_experience_title)) { // Nuvio Mod: no empty card
         if (ModHiddenSettings.shown(R.string.v2_experience_title)) // Nuvio Mod: PG Prime's interface only (ModFixedAppearance)
-        V2ChoiceRow(
 >>>>
 <<<< Arc
         if (appearance != null) {
@@ -15,10 +13,13 @@
 <<<< Arc
             )
             SettingsToggleRow(
+                title = stringResource(R.string.profile_picker_posters_title),
 ==== ours
             )
             } // Nuvio Mod
-            SettingsToggleRow(
+            if (ModHiddenSettings.shown(R.string.profile_picker_posters_title)) SettingsToggleRow( // Nuvio Mod: posters always on (ModFixedAppearance)
+                title = stringResource(R.string.profile_picker_posters_title),
+                modifier = if (initialFocusRequester != null && !ModHiddenSettings.shown(R.string.v2_experience_title)) Modifier.focusRequester(initialFocusRequester) else Modifier, // Nuvio Mod: the page's first row now (Experience hidden)
 >>>>
 <<<< Arc
     if (appearance != null && part == V2PreferencePart.QUALITY) {
@@ -26,8 +27,19 @@
     if (appearance != null && part == V2PreferencePart.QUALITY && ModHiddenSettings.shown(R.string.v2_quality_title)) { // Nuvio Mod: quality fixed (ModFixedAppearance)
 >>>>
 <<<< Arc
-                title = stringResource(R.string.profile_picker_posters_title),
+        val intro = appearance ?: stored
+        if (intro != null) {
 ==== ours
-                title = stringResource(R.string.profile_picker_posters_title),
-                modifier = if (initialFocusRequester != null && !ModHiddenSettings.shown(R.string.v2_experience_title)) Modifier.focusRequester(initialFocusRequester) else Modifier, // Nuvio Mod: the page's first row now (Experience hidden)
+        val intro = appearance ?: stored
+        if (intro != null && ModHiddenSettings.shown(R.string.v2_intro_animation_title)) { // Nuvio Mod: the intro is off (ModFixedAppearance)
+>>>>
+<<<< Arc
+        SettingsGroupCard(title = stringResource(R.string.ui_scale_title)) {
+            V2ChoiceRow(
+                title = stringResource(R.string.ui_scale_title),
+==== ours
+        SettingsGroupCard(title = stringResource(R.string.ui_scale_title)) {
+            V2ChoiceRow(
+                initialFocusRequester = initialFocusRequester, // Nuvio Mod: the page's first row when the Experience card is hidden
+                title = stringResource(R.string.ui_scale_title),
 >>>>

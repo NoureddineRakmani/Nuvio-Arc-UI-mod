@@ -1,0 +1,6 @@
+<<<< Arc
+    fun `no copy in tunnelled playback, a switch to keep the smoke, and the panels read the frost`() {
+==== ours
+    @org.junit.Ignore("Nuvio Mod: reads Arc's own code in NuvioGlassSurface.kt, which PG Prime draws its own way (files/); Arc's change waits in caught-up")
+    fun `no copy in tunnelled playback, a switch to keep the smoke, and the panels read the frost`() {
+>>>>

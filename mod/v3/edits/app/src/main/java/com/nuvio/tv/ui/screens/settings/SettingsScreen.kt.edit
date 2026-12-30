@@ -7,3 +7,79 @@
                 else Modifier.background(NuvioTheme.colors.FocusBackground)
             )
 >>>>
+<<<< Arc
+                    link(SettingsCategory.SOURCE_CARDS, R.string.settings_source_cards, R.string.layout_section_streams_desc, Icons.AutoMirrored.Filled.ViewList)
+                ),
+                returnTo = returnTo
+==== ours
+                    link(SettingsCategory.SOURCE_CARDS, R.string.settings_source_cards, R.string.layout_section_streams_desc, Icons.AutoMirrored.Filled.ViewList)
+                ),
+                // Nuvio Mod: TMDB and ratings open from here (Arc 10 put them under Tracking, which PG Prime hides)
+                modInfo = listOf(
+                    link(SettingsCategory.INTEGRATION, 0, R.string.tmdb_subtitle, Icons.Default.Description, IntegrationSettingsSection.Tmdb, "TMDB"),
+                    link(SettingsCategory.INTEGRATION, R.string.mdblist_title, R.string.mdblist_subtitle, Icons.Default.Star, IntegrationSettingsSection.MdbList)
+                ),
+                returnTo = returnTo
+>>>>
+<<<< Arc
+            pages.firstOrNull { it.name == startPage }
+                ?: visibleSections.firstOrNull { it.category != SettingsCategory.SEARCH }?.category ?: SettingsCategory.APPEARANCE
+==== ours
+            pages.firstOrNull { it.name == startPage }
+                ?: SettingsCategory.SEARCH.takeIf { it in pages } // Nuvio Mod: opens on Search (the rail starts there; Appearance showed first)
+                ?: visibleSections.firstOrNull { it.category != SettingsCategory.SEARCH }?.category ?: SettingsCategory.APPEARANCE
+>>>>
+<<<< Arc
+            showPlugins = AppFeaturePolicy.pluginsEnabled && !isEssentialMode,
+==== ours
+            showPlugins = false, // Nuvio Mod: no Plugins row (she gets her sources from AIOStreams)
+>>>>
+<<<< Arc
+                where = listOfNotNull(
+                    link(SettingsCategory.INTEGRATION, R.string.debrid_title, R.string.debrid_subtitle, Icons.Default.Link, IntegrationSettingsSection.Debrid),
+==== ours
+                where = listOfNotNull(
+                    // Nuvio Mod: no Debrid and no P2P rows (her sources come from AIOStreams)
+                    if (false) link(SettingsCategory.INTEGRATION, R.string.debrid_title, R.string.debrid_subtitle, Icons.Default.Link, IntegrationSettingsSection.Debrid) else null,
+>>>>
+<<<< Arc
+                    link(SettingsCategory.TORRENTS, R.string.settings_p2p_title, R.string.settings_p2p_subtitle, Icons.Default.Hub)
+                ),
+==== ours
+                    if (false) link(SettingsCategory.TORRENTS, R.string.settings_p2p_title, R.string.settings_p2p_subtitle, Icons.Default.Hub) else null
+                ),
+>>>>
+<<<< Arc
+    val paneFocus = contentFocusRequesters[selectedCategory].takeIf { allowDetailAutofocus }
+==== ours
+    val paneFocus = contentFocusRequesters[selectedCategory].takeIf { allowDetailAutofocus }
+    ModSettingsPanes.shown(selectedCategory)?.let { ModSettingsPanes.Draw(it); return } // Nuvio Mod: Addons, catalogue order, Collections open here
+>>>>
+<<<< Arc
+            val order = SettingsLink(stringResource(R.string.addon_reorder_title), stringResource(R.string.addon_reorder_subtitle), Icons.Default.Reorder) { onLeave(null); onNavigateToCatalogOrder() }
+            val folders = SettingsLink(stringResource(R.string.collections_card_title), stringResource(R.string.collections_card_subtitle), Icons.Default.FolderOpen) { onLeave(LeavingRow.COLLECTIONS); onNavigateToCollections() }
+==== ours
+            // Nuvio Mod: both open in the settings pane (ModSettingsPanes), not as screens of their own
+            val order = SettingsLink(stringResource(R.string.addon_reorder_title), stringResource(R.string.addon_reorder_subtitle), Icons.Default.Reorder) { onLeave(null); ModSettingsPanes.open(SettingsCategory.LAYOUT, ModSettingsPane.CATALOG_ORDER) }
+            val folders = SettingsLink(stringResource(R.string.collections_card_title), stringResource(R.string.collections_card_subtitle), Icons.Default.FolderOpen) { onLeave(LeavingRow.COLLECTIONS); ModSettingsPanes.open(SettingsCategory.LAYOUT, ModSettingsPane.COLLECTIONS) }
+>>>>
+<<<< Arc
+        SettingsCategory.CONTENT_DISCOVERY -> ContentDiscoverySettingsContent(
+            onNavigateToAddons = onNavigateToAddons,
+==== ours
+        SettingsCategory.CONTENT_DISCOVERY -> ContentDiscoverySettingsContent(
+            onNavigateToAddons = { ModSettingsPanes.open(SettingsCategory.CONTENT_DISCOVERY, ModSettingsPane.ADDONS) }, // Nuvio Mod: in the settings pane
+>>>>
+<<<< Arc
+                after = { SettingsLinkRows(listOf(animeSkip, party), paneFocus.takeIf { back != null }, back) },
+==== ours
+                after = { SettingsLinkRows(listOfNotNull( // Nuvio Mod: no Anime-Skip, no Watch Party (ModHiddenSettings)
+                    animeSkip.takeIf { ModHiddenSettings.shownBySubtitle(R.string.animeskip_enable_subtitle) },
+                    party.takeIf { ModHiddenSettings.shown(R.string.party_title) }
+                ), paneFocus.takeIf { back != null }, back) },
+>>>>
+<<<< Arc
+                            item(key = "integration_hub_animeskip") {
+==== ours
+                            if (ModHiddenSettings.shownBySubtitle(R.string.settings_animeskip_subtitle)) item(key = "integration_hub_animeskip") { // Nuvio Mod: no Anime-Skip
+>>>>

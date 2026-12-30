@@ -5,14 +5,13 @@
 >>>>
 <<<< Arc
             border = CardDefaults.border(
+                focusedBorder = if (isV2) Border.None else Border(
 ==== ours
             border = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) CardDefaults.border(border = Border.None, focusedBorder = Border.None) else CardDefaults.border( // Nuvio Mod: no coloured ring
+                focusedBorder = Border(
 >>>>
 <<<< Arc
-                )
-            )
+                .nuvioV2Focus(isFocused, CircleShape)
 ==== ours
-                )
-            ),
-            scale = CardDefaults.scale(focusedScale = com.nuvio.tv.ui.v2.components.modPictureScale(1.1f)) // Nuvio Mod: same growth as posters
+                /* Nuvio Mod: no highlight on the photos, the lift shows focus (as before Arc 1.2.0-arc.9) */
 >>>>
