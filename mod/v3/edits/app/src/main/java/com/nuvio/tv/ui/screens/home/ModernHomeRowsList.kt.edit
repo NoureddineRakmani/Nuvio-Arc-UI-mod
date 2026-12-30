@@ -27,14 +27,16 @@ private const val MOD_HELD_DPAD_SETTLE_MS = 250L
     fun logColumnMove(from: String?, centerPx: Int?, to: String, index: Int, reason: String) {
 >>>>
 <<<< Arc
-    val rowRestInsetPx = with(density) { MODERN_ROW_HEADER_FOCUS_INSET.roundToPx() }
+    }
+    val context = LocalContext.current
 ==== ours
-    val rowRestInsetPx = with(density) { MODERN_ROW_HEADER_FOCUS_INSET.roundToPx() }
+    }
     val rowGapPx = with(density) { ModHomeRowGlide.ROW_GAP.toPx() } // Nuvio Mod
     val holdSpeedPx = with(density) { 2000.dp.toPx() } // Nuvio Mod: Arc's held Up/Down speed (verticalVelocityDpPerSec below)
     // Nuvio Mod: where a row rests if no press taught it yet: its cards' bottom at the area's bottom less the card room.
     fun modRestFallbackPx(): Float =
         verticalRowListState.layoutInfo.viewportEndOffset - with(density) { MODERN_ROW_CARD_BOTTOM_ROOM.toPx() }
+    val context = LocalContext.current
 >>>>
 <<<< Arc
 
@@ -127,11 +129,6 @@ private const val MOD_HELD_DPAD_SETTLE_MS = 250L
                     modifier = with(ModHomeRowGlide) { Modifier.fillMaxWidth().heightIn(min = rowsViewportHeight - MODERN_ROW_CARD_BOTTOM_ROOM).modRowFade(verticalRowListState, rowIndex) },
                     contentAlignment = Alignment.BottomStart
                 ) {
->>>>
-<<<< Arc
-                    rowTitleBottom = 14.dp, // rowTitleBottom
-==== ours
-                    rowTitleBottom = 8.dp, // Nuvio Mod: title close to its posters (a focused card, 6 dp taller each way, still clears it)
 >>>>
 <<<< Arc
                 }

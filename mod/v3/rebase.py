@@ -15,6 +15,9 @@ M = os.path.dirname(os.path.abspath(__file__)) + '/'
 sys.path.insert(0, M); import edits as E, caught as C
 arc, tag = sys.argv[1], sys.argv[2]
 base = open(M + 'arc-base').read().strip()
+for ref in (tag, base):  # a tag missing from the clone would read as "Arc removed every file"
+    if subprocess.run(['git', '-C', arc, 'rev-parse', '--verify', '-q', ref + '^{commit}'], capture_output=True).returncode:
+        sys.exit(f'Arc {ref} is not in the clone {arc}: fetch it first. Nothing written.')
 
 def show(ref, f):
     r = subprocess.run(['git', '-C', arc, 'show', f'{ref}:{f}'], capture_output=True)

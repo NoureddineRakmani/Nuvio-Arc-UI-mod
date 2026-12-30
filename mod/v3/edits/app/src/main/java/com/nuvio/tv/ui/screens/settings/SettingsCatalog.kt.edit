@@ -4,3 +4,10 @@
         SettingsCategory.PROFILES,
         SettingsCategory.TRACKING -> false // Nuvio Mod: not edited in the app (profile button stays in the top menu)
 >>>>
+<<<< Arc
+    SettingsCategory.PICTURE, SettingsCategory.SCOUT, SettingsCategory.TRACKING, SettingsCategory.HELP, SettingsCategory.DEBUG
+==== ours
+    SettingsCategory.PICTURE, SettingsCategory.SCOUT, SettingsCategory.TRACKING,
+    SettingsCategory.BACKUP, // Nuvio Mod: its own entry for the main profile, as before (Arc 10 put it under Account, hidden in PG Prime)
+    SettingsCategory.HELP, SettingsCategory.DEBUG
+>>>>

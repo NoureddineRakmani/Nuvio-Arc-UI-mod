@@ -30,12 +30,13 @@ class ModFixedAppearanceTest {
         assertEquals(GlassPreset.FROSTED, fixed.glassPreset)
         assertFalse(fixed.introAnimationEnabled)
         assertFalse(fixed.introSoundEnabled)
+        assertTrue(fixed.profilePickerPosters) // her ask 2026-12-30: Who's watching posters always on
     }
 
     @Test fun `choices the mod keeps stay as saved`() {
         val chosen = V2AppearancePreferences(profilePickerPosters = false, originalObsidian = true)
         val fixed = chosen.modFixed()
-        assertFalse(fixed.profilePickerPosters)
+        assertTrue(fixed.profilePickerPosters) // fixed on since 2026-12-30 (row hidden)
         assertTrue(fixed.originalObsidian)
     }
 

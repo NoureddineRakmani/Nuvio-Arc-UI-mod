@@ -1,19 +1,19 @@
 <<<< Arc
-/** Adds shared V2 decoration to an existing control without replacing its key/click handling. */
+ * [overFilm] is for the player's own buttons.
 ==== ours
-/**
- * Adds shared V2 decoration to an existing control without replacing its key/click handling.
+ * [overFilm] is for the player's own buttons.
  * Nuvio Mod: [modPicture] = the control shows a picture: the highlight lies on its glass, under the picture.
- */
 >>>>
 <<<< Arc
-fun Modifier.nuvioControlSurface(shape: Shape, hasLabel: Boolean = false): Modifier {
+fun Modifier.nuvioControlSurface(shape: Shape, hasLabel: Boolean = false, stone: Boolean = false, overFilm: Boolean = false): Modifier {
 ==== ours
-fun Modifier.nuvioControlSurface(shape: Shape, hasLabel: Boolean = false, modPicture: Boolean = false): Modifier {
+fun Modifier.nuvioControlSurface(shape: Shape, hasLabel: Boolean = false, stone: Boolean = false, overFilm: Boolean = false, modPicture: Boolean = false): Modifier {
 >>>>
 <<<< Arc
-    var focused by remember { mutableStateOf(false) }
+    }
+    // Pure Black: a control with a text label is its own pale pill when focused, with no ring; icon-only controls keep the ring.
 ==== ours
-    var focused by remember { mutableStateOf(false) }
-    if (modPicture) return nuvioGlass(GlassRole.CONTROL, focused, shape).modFocusHighlight(shape, behind = true).onFocusChanged { focused = it.isFocused } // Nuvio Mod
+    }
+    if (modPicture) return tracked.modFocusHighlight(shape, behind = true).nuvioGlass(GlassRole.CONTROL, focused, shape, overFilm = overFilm) // Nuvio Mod: highlight first, so the glass sees it and draws it once
+    // Pure Black: a control with a text label is its own pale pill when focused, with no ring; icon-only controls keep the ring.
 >>>>

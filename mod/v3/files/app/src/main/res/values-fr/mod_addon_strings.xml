@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nuvio Mod: the Addons page's one line of short actions (ui/screens/addon/ModAddonActions.kt). -->
+<resources>
+    <string name="mod_addon_from_phone">Téléphone</string>
+    <string name="mod_addon_catalogs">Catalogues</string>
+    <string name="mod_addon_refresh">Actualiser</string>
+    <string name="mod_addon_refreshed">Actualisé</string>
+</resources>

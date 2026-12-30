@@ -1,0 +1,23 @@
+<<<< Arc
+        for (page in SettingsCategory.entries - SettingsCategory.EXPERIENCE - SettingsCategory.DEBUG - SettingsCategory.SCOUT) {
+==== ours
+        // Nuvio Mod: minus the pages PG Prime hides (Account and its pages but Backup, Tracking)
+        for (page in SettingsCategory.entries - SettingsCategory.EXPERIENCE - SettingsCategory.DEBUG - SettingsCategory.SCOUT -
+            SettingsCategory.ACCOUNT - SettingsCategory.MY_ACCOUNT - SettingsCategory.PROFILES - SettingsCategory.TRACKING) {
+>>>>
+<<<< Arc
+        for (entry in SETTINGS_SEARCH_ENTRIES.filter { it.category != SettingsCategory.SCOUT }) {
+==== ours
+        // Nuvio Mod: search shows only results whose menu entry is shown (Account and Tracking are hidden in PG Prime)
+        for (entry in SETTINGS_SEARCH_ENTRIES.filter { it.category != SettingsCategory.SCOUT && it.page(false).menuEntry(it.pageSection(false), false) in menu }) {
+>>>>
+<<<< Arc
+        assertEquals(SettingsCategory.TRACKING, ratings.page(false).menuEntry(ratings.pageSection(false), isEssentialMode = false))
+==== ours
+        assertEquals(SettingsCategory.CONTENT_DISCOVERY, ratings.page(false).menuEntry(ratings.pageSection(false), isEssentialMode = false)) // Nuvio Mod: under Content Discovery (Tracking is hidden)
+>>>>
+<<<< Arc
+        assertTrue(SettingsCategory.PROFILES in essential && SettingsCategory.ABOUT in essential && SettingsCategory.INTEGRATION in essential)
+==== ours
+        assertTrue(SettingsCategory.ABOUT in essential && SettingsCategory.INTEGRATION in essential) // Nuvio Mod: no Profiles (hidden in PG Prime)
+>>>>

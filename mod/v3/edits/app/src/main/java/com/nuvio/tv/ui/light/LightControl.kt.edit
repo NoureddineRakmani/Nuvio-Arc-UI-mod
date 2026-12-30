@@ -1,0 +1,30 @@
+<<<< Arc
+private class ControlBodyNode(var body: ControlBodyElement) : DrawModifierNode, Modifier.Node() {
+==== ours
+// Nuvio Mod: paints PG Prime's focused fill in place of Arc's (ModLook.kt modPaintControlFill), with the timing of a
+// highlight a screen put on it (ModHighlightSlot), and hides that one from controls inside this one.
+private class ControlBodyNode(var body: ControlBodyElement) : DrawModifierNode, Modifier.Node(),
+    androidx.compose.ui.modifier.ModifierLocalModifierNode {
+    override val providedValues = com.nuvio.tv.ui.v2.components.modHighlightStop()
+>>>>
+<<<< Arc
+        if (fill.alpha > 0f) drawOutline(outline, fill)
+
+        drawContent()
+==== ours
+        // Nuvio Mod: PG Prime's focused fill (its theme highlight) is painted here in place of Arc's (ModLook.kt)
+        if (!com.nuvio.tv.ui.v2.components.modPaintControlFill(this, outline, fill, com.nuvio.tv.ui.v2.components.modHighlightOf(this@ControlBodyNode), focused || pressed, enabled))
+            if (fill.alpha > 0f) drawOutline(outline, fill)
+
+        drawContent()
+>>>>
+<<<< Arc
+    content: @Composable BoxScope.() -> Unit
+) {
+    val source = interactionSource ?: remember { MutableInteractionSource() }
+==== ours
+    content: @Composable BoxScope.() -> Unit
+) {
+    @Suppress("NAME_SHADOWING") val look = com.nuvio.tv.ui.v3.light.modControlLook(look) // Nuvio Mod: PG Prime's focused look for every control (ui/v3/LightControls.kt)
+    val source = interactionSource ?: remember { MutableInteractionSource() }
+>>>>

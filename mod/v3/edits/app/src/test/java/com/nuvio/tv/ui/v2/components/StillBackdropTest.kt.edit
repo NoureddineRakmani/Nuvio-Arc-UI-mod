@@ -1,0 +1,18 @@
+<<<< Arc
+    fun `the glass keeps its frosted body and tint and only swaps the blur for the still`() {
+==== ours
+    @org.junit.Ignore("Nuvio Mod: reads Arc's own code in NuvioGlassSurface.kt, which PG Prime draws its own way (files/); Arc's change waits in caught-up")
+    fun `the glass keeps its frosted body and tint and only swaps the blur for the still`() {
+>>>>
+<<<< Arc
+    fun `the family is off, so boxes without live blur keep their plain cards and near-solid pop-ups`() {
+==== ours
+    @org.junit.Ignore("Nuvio Mod: reads Arc's own code in NuvioGlassSurface.kt, which PG Prime draws its own way (files/); Arc's change waits in caught-up")
+    fun `the family is off, so boxes without live blur keep their plain cards and near-solid pop-ups`() {
+>>>>
+<<<< Arc
+    fun `the family keeps today's solid pop-up until the page has softened, and the bevel only on Liquid cards`() {
+==== ours
+    @org.junit.Ignore("Nuvio Mod: reads Arc's own code in NuvioGlassSurface.kt, which PG Prime draws its own way (files/); Arc's change waits in caught-up")
+    fun `the family keeps today's solid pop-up until the page has softened, and the bevel only on Liquid cards`() {
+>>>>

@@ -1,0 +1,16 @@
+<<<< Arc
+    textHeight: Dp? = null
+) {
+    LazyColumn(
+==== ours
+    textHeight: Dp? = null
+) {
+    if (true) return // Nuvio Mod: no loading placeholders anywhere (her rule 2026-12-30): the source list arrives whole
+    LazyColumn(
+>>>>
+<<<< Arc
+fun Modifier.shimmerFill(fill: ShimmerFill): Modifier = drawBehind { drawRect(fill.brush()) }
+==== ours
+// Nuvio Mod: every skeleton bar and box is drawn with this: none shows (her rule 2026-12-30, no loading placeholders anywhere)
+fun Modifier.shimmerFill(fill: ShimmerFill): Modifier = if (true) this else drawBehind { drawRect(fill.brush()) }
+>>>>

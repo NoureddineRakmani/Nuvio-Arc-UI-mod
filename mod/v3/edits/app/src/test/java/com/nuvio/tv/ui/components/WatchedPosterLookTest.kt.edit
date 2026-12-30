@@ -1,0 +1,6 @@
+<<<< Arc
+    fun `under Noir the hero's title logo and its trailer are black and white too`() {
+==== ours
+    @org.junit.Ignore("Nuvio Mod: reads Arc's own code in ModernHomeHero.kt, which PG Prime draws its own way (files/); Noir is not offered (ModFixedAppearance)")
+    fun `under Noir the hero's title logo and its trailer are black and white too`() {
+>>>>

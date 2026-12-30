@@ -5,3 +5,8 @@
                     // Nuvio Mod: selected = faint white pane (like the menu's current page), focus = soft highlight
                     .background(if (selected) ModLook.Selected else Color.Transparent, shape))
 >>>>
+<<<< Arc
+    val shape = remember { RoundedCornerShape(12.dp) }
+==== ours
+    val shape = ModLook.Pill // Nuvio Mod: the one pill (search history's)
+>>>>

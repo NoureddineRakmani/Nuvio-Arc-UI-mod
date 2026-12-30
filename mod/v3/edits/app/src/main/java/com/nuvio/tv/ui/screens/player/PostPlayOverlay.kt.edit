@@ -20,6 +20,5 @@
                 ),
 ==== ours
                     }
-                ).then(if (modV2) Modifier.background(modCardColor, RoundedCornerShape(14.dp)) else Modifier)
-                .modFocusHighlight(RoundedCornerShape(14.dp), fill = true, behind = true) /* Nuvio Mod: the highlight, under the picture */,
+                ).then(if (modV2) Modifier.background(modCardColor, RoundedCornerShape(14.dp)) else Modifier) /* Nuvio Mod: the highlight, under the picture */,
 >>>>

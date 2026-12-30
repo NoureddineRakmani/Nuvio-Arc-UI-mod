@@ -1,6 +1,8 @@
 package com.nuvio.tv.ui.v2.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.ui.modifier.modifierLocalProvider
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -31,9 +33,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonColors
-import androidx.tv.material3.ButtonDefaults
+import com.nuvio.tv.ui.light.Button
+import com.nuvio.tv.ui.light.ButtonDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import com.nuvio.tv.ui.v2.appearance.LocalV2Appearance
 
@@ -49,8 +50,9 @@ object ModLook {
     /** Nuvio Mod: a gradient colour theme's highlight: its colours at this strength (normal blending), and a white light. */
     const val GRADIENT_HIGHLIGHT = 0.90f // her ask: the purple was a bit muted at 0.70
     const val GRADIENT_SHEEN = 0.12f
-    /** Selected but not focused (current page, chosen option): flat white pane. */
-    const val SELECTED = 0.03f
+    /** Selected but not focused (current page, chosen tab or option): the search history pill's white pane, one look for
+     *  all of them (her ask 2026-12-30; was 0.03, nearly invisible). */
+    const val SELECTED = 0.08f
     /** Arc's fill (FocusBackground: Arc's chosen/selected items, and under a focused button's highlight): the theme's
      *  colour, fainter than the highlight's [FILL] (her ask 2026-12-10: "the highlighted colour but more muted"). */
     const val ARC_FILL = 0.06f
@@ -110,10 +112,16 @@ object ModLook {
     val GlassTint = Color(0xFF0A0A0C) // NuvioTV uses 0xFF161618; blacker by her choice 2026-11-27
     const val GLASS_FROSTED = 0.80f // NuvioTV uses 0.65; darker by her choice 2026-11-27
     const val GLASS_PLAIN = 0.94f
+    /** A glass layer [alpha] opaque over a page also dimmed by [dim] (a pop-up's dialog dim): one layer, the same darkness. */
+    fun dimmed(alpha: Float, dim: Float): Float = 1f - (1f - alpha) * (1f - dim)
     /** The blur under the glass: Maximum's size, worked at Enhanced's low resolution (about 4x cheaper than 0.66;
      *  under GLASS_FROSTED the softer result looks the same). */
     val GLASS_BLUR = androidx.compose.ui.unit.Dp(26f)
     const val GLASS_INPUT_SCALE = 0.33f
+
+    /** An item on a glass panel (a source in the streams list): its own darker layer of [GlassTint], so items stand
+     *  apart instead of text floating on one glass (her ask 2026-12-30: "layered glass, items darker than the background"). */
+    const val ITEM_LAYER = 0.5f
 
     /** Nuvio Mod: player buttons: no glass until selected (fades in over this), and their sizes (her ask: 10% bigger). */
     val PLAYER_BUTTON = androidx.compose.ui.unit.Dp(46f) // was 42
@@ -159,6 +167,8 @@ object ModLook {
     }
 
     val Selected: Color = Color.White.copy(alpha = SELECTED)
+    /** A pill at rest (search history): the same pane as [Selected]. */
+    val PillFill: Color get() = Selected
     /**
      * Arc's fill ([com.nuvio.tv.ui.theme.NuvioColorScheme.FocusBackground]) in the v2 interface: the Colour theme's colour
      * at [ARC_FILL], fainter than the highlight, so a chosen item stays distinct from the focused one. Under a focused
@@ -169,8 +179,18 @@ object ModLook {
         return (if (stops.size > 1) stops.first() else palette.secondary).copy(alpha = ARC_FILL) // a gradient theme: its first colour
     }
 
+    /** A context menu (long press on a poster or a Keep watching card): a secondary pop-up, smaller than Arc's 520 dp
+     *  box with 24 dp padding and 16 dp between rows (her ask 2026-12-30: "slightly more compact"). */
+    val MENU_WIDTH = androidx.compose.ui.unit.Dp(440f)
+    val MENU_PADDING = androidx.compose.ui.unit.Dp(18f)
+    val MENU_SPACING = androidx.compose.ui.unit.Dp(8f)
+
     /** Corner used by buttons, rows, tabs and option cards. */
     val Corner = RoundedCornerShape(12.dp)
+    /** A focused control's fill in Arc's control body: "PG Prime's highlight here" ([modPaintControlFill]). Never a
+     *  colour Arc chooses (Unspecified). */
+    val HighlightFill: Color = Color.Unspecified
+    /** Tabs and pills (search history, details tabs, season tabs, source tabs, top menu): fully rounded. */
     val Pill = RoundedCornerShape(50)
 }
 
@@ -190,7 +210,7 @@ internal val modHighlightColors = mutableStateOf(listOf(Color.White))
 fun ModHighlightAccent() {
     val accents = com.nuvio.tv.ui.v2.appearance.v2AccentColors()
     val accent = accents.first()
-    androidx.compose.runtime.SideEffect { modHighlightColor.value = accent; modHighlightColors.value = accents }
+    androidx.compose.runtime.SideEffect { modHighlightColor.value = accent; modHighlightColors.value = accents; modControlsOurs = true }
 }
 
 internal fun DrawScope.drawModSoftHighlight(outline: Outline, amount: Float = 1f, fill: Boolean = true) {
@@ -223,14 +243,7 @@ internal fun DrawScope.drawModSoftHighlight(outline: Outline, amount: Float = 1f
     )
 }
 
-/** Nuvio Mod: a button's focus fill: in v2 the highlight's fill (Arc's focus fill, see [ModLook.focusFillFor]) instead of
- *  Arc's own colour (often the accent); elsewhere Arc's colour. Pair with the sheen ([modFocusHighlight] fill = false). */
-@Composable
-fun modFocusFill(arc: Color): Color = if (LocalV2Appearance.current != null) com.nuvio.tv.ui.theme.NuvioTheme.colors.FocusBackground else arc
 
-/** Nuvio Mod: the focused text and icon colour going with [modFocusFill] (white text on the highlight in v2). */
-@Composable
-fun modFocusContent(arc: Color): Color = if (LocalV2Appearance.current != null) com.nuvio.tv.ui.theme.NuvioTheme.colors.TextPrimary else arc
 
 /** Nuvio Mod: a picture card's library grow: none in v2, where [modFocusLift] grows it (one rule, one timing); Arc's [arc] elsewhere. */
 @Composable
@@ -243,26 +256,103 @@ fun modButtonScale(arc: Float): Float = if (LocalV2Appearance.current != null) 1
 /** Highlight behind the content, for items that already know whether they are focused. Nothing outside the v2 interface
  *  (the classic theme keeps Arc's own ring and fill). */
 @Composable
-fun Modifier.modPillHighlight(focused: Boolean, shape: Shape, fill: Boolean = true): Modifier =
-    if (!focused || LocalV2Appearance.current == null) this else drawBehind {
-        drawModSoftHighlight(shape.createOutline(size, layoutDirection, this), fill = fill)
+fun Modifier.modPillHighlight(focused: Boolean, shape: Shape, fill: Boolean = true): Modifier {
+    if (LocalV2Appearance.current == null) return this
+    // Nuvio Mod: an owner like the others (ModHighlightSlot): an Arc control body or glass after it draws it once, nearer
+    // the content; without one it was drawn twice (her report 2026-12-30: settings rows too light).
+    val slot = androidx.compose.runtime.remember { ModHighlightSlot() }
+    val on = androidx.compose.runtime.rememberUpdatedState(focused)
+    slot.amount = { if (on.value) 1f else 0f }
+    slot.fill = fill
+    return modHighlightOwner(slot).drawBehind {
+        if (on.value && !slot.claimed) drawModSoftHighlight(shape.createOutline(size, layoutDirection, this), fill = fill)
     }
+}
+
+/** Nuvio Mod: the highlight of an item that is not focused and keeps nothing (a stationary item's early exit): what
+ *  follows it never keeps reading a highlight that went away. */
+internal val ModHighlightOff = ModHighlightSlot()
 
 /**
- * Highlight for an existing card or button that draws its own background: it tracks focus by itself
- * and draws the highlight over the item. Does nothing outside the Nuvio v2 interface.
- * [behind]: for a card with a picture in it: the highlight lies under the content, so the picture keeps its colours (the
- * card's own focused background must then be see-through).
+ * Nuvio Mod: the one rule of the highlight (her ask 2026-12-30: "highlight colours affect the background only; text and
+ * icons keep their colours"): it is drawn UNDER a focused item's content, never over its text, icons or pictures.
+ * A glass body later in the same item's modifiers would cover it, so that glass draws it on its body instead ([ModHighlightSlot]).
+ */
+internal class ModHighlightSlot {
+    /** How much of the highlight shows now (0 = none), read while drawing. */
+    var amount: () -> Float = { 0f }
+    /** False when the item's own fill is already Arc's (fainter) fill: see [drawModSoftHighlight]. */
+    var fill: Boolean = true
+    /** A visible glass body after the owner draws it on its body (NuvioGlassSurface.kt). */
+    var byGlass: Boolean = false
+    /** Arc's control body draws it between its fill and its content (ui/light/LightControl.kt): it comes first. */
+    var byBody: Boolean = false
+    /** Somebody after the owner draws it: the owner does not. */
+    val claimed: Boolean get() = byGlass || byBody
+}
+
+/** Nuvio Mod: what a control's body gives what is inside it: not its own highlight (an Arc control inside has its own;
+ *  a glass inside does not draw the outer control's). */
+internal val ModInsideControl = ModHighlightSlot()
+
+internal fun modHighlightStop(): androidx.compose.ui.modifier.ModifierLocalMap =
+    androidx.compose.ui.modifier.modifierLocalMapOf(ModHighlightLocal to ModInsideControl)
+
+/** Nuvio Mod: the highlight of the control [node] belongs to, or null. */
+internal fun modHighlightOf(node: androidx.compose.ui.modifier.ModifierLocalModifierNode): ModHighlightSlot? =
+    with(node) { ModHighlightLocal.current }.takeUnless { it === ModInsideControl }
+
+/** Nuvio Mod: true once the Nuvio v2 interface is drawn ([ModHighlightAccent]): Arc's controls then take our highlight
+ *  (not in Arc's previews and tests, which keep Arc's own look). */
+@Volatile internal var modControlsOurs = false
+
+/**
+ * Nuvio Mod: Arc's focused fill replaced by PG Prime's (like a CSS variable): [ui.v3.light.modControlLook] sets a focused
+ * control's fill to [ModLook.HighlightFill], and Arc's control body (ui/light/LightControl.kt), at the one spot where it
+ * paints its fill, calls this: the theme highlight is painted there instead of Arc's colour. A colour a control keeps when
+ * focused (an accent button, a colour swatch) is painted as Arc does, with the highlight's light on it. [slot]: a
+ * highlight a screen put on the control (its timing, or 0 for "none here"). Returns false outside the Nuvio v2 interface
+ * (Arc's previews and tests): Arc paints its own fill.
+ */
+internal fun modPaintControlFill(scope: DrawScope, outline: Outline, fill: Color, slot: ModHighlightSlot?, on: Boolean, enabled: Boolean): Boolean {
+    if (!modControlsOurs) return false
+    slot?.byBody = true
+    val amount = slot?.amount() ?: if (on) (if (enabled) 1f else ModLook.DISABLED_HIGHLIGHT) else 0f
+    if (fill == ModLook.HighlightFill) {
+        if (amount > 0f) scope.drawModSoftHighlight(outline, amount)
+    } else {
+        if (fill.alpha > 0f) scope.drawOutline(outline, fill)
+        if (amount > 0f) scope.drawModSoftHighlight(outline, amount, fill = false)
+    }
+    return true
+}
+
+/** Nuvio Mod: the highlight owner of an item, seen by the glass (and other modifiers) that follow it. */
+internal val ModHighlightLocal = androidx.compose.ui.modifier.modifierLocalOf<ModHighlightSlot?> { null }
+
+/** Nuvio Mod: makes [slot] the highlight of this item for the modifiers after it ([ModHighlightLocal]). */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+internal fun Modifier.modHighlightOwner(slot: ModHighlightSlot): Modifier =
+    modifierLocalProvider(ModHighlightLocal) { slot }
+
+/**
+ * Highlight for an existing card or button: it tracks focus by itself and draws the highlight under the item's
+ * content ([ModHighlightSlot]: Arc's control body or a glass body after it draws it instead, on that body). Does nothing
+ * outside the Nuvio v2 interface.
+ * [behind] is kept for callers written before the rule: the highlight is always behind now.
  */
 @Composable
-fun Modifier.modFocusHighlight(shape: Shape = ModLook.Corner, fill: Boolean = true, enabled: Boolean = true, behind: Boolean = false): Modifier {
+fun Modifier.modFocusHighlight(shape: Shape = ModLook.Corner, fill: Boolean = true, enabled: Boolean = true,
+    @Suppress("UNUSED_PARAMETER") behind: Boolean = true): Modifier {
     if (LocalV2Appearance.current == null) return this
     var focused by remember { mutableStateOf(false) }
     val amount = if (enabled) 1f else ModLook.DISABLED_HIGHLIGHT // a focused button that can't act now (Arc: a faint ring)
-    return onFocusChanged { focused = it.isFocused }.drawWithContent {
-        if (!behind) drawContent()
-        if (focused) drawModSoftHighlight(shape.createOutline(size, layoutDirection, this), amount, fill)
-        if (behind) drawContent()
+    val slot = remember { ModHighlightSlot() }
+    slot.amount = { if (focused) amount else 0f }
+    slot.fill = fill
+    return onFocusChanged { focused = it.isFocused }.modHighlightOwner(slot).drawWithContent {
+        if (focused && !slot.claimed) drawModSoftHighlight(shape.createOutline(size, layoutDirection, this), amount, fill)
+        drawContent()
     }
 }
 
@@ -284,17 +374,21 @@ fun ModPlainButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    colors: ButtonColors? = null,
+    colors: com.nuvio.tv.ui.light.ButtonColors? = null, // Arc 1.2.0-arc.9+: Arc's own button types
     content: @Composable RowScope.() -> Unit
 ) {
     if (LocalV2Appearance.current != null) {
         NuvioActionPill(onClick = onClick, modifier = modifier, enabled = enabled, stationary = true, content = content)
     } else if (colors != null) {
-        Button(onClick = onClick, modifier = modifier /* Nuvio Mod: own focus look (classic branch) */, enabled = enabled, colors = colors, content = content)
+        com.nuvio.tv.ui.light.Button(onClick = onClick, modifier = modifier /* Nuvio Mod: own focus look (classic branch) */, enabled = enabled, colors = colors, content = content)
     } else {
-        Button(onClick = onClick, modifier = modifier /* Nuvio Mod: own focus look (classic branch) */, enabled = enabled, content = content)
+        com.nuvio.tv.ui.light.Button(onClick = onClick, modifier = modifier /* Nuvio Mod: own focus look (classic branch) */, enabled = enabled, content = content)
     }
 }
+
+/** Nuvio Mod: the darker layer of an item on a glass panel ([ModLook.ITEM_LAYER]). Put it before the item's highlight,
+ *  so the highlight lies on it. */
+fun Modifier.modItemLayer(shape: Shape): Modifier = background(ModLook.GlassTint.copy(alpha = ModLook.ITEM_LAYER), shape)
 
 /** Nuvio Mod: the one blur setting for every glass surface (values in [ModLook]). */
 fun dev.chrisbanes.haze.HazeEffectScope.modGlassBlur() {

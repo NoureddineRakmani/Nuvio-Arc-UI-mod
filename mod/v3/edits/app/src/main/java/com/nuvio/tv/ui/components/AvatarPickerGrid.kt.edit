@@ -1,7 +1,14 @@
 <<<< Arc
-                border = if (isSelected || isFocused) {
+    val standard = com.nuvio.tv.ui.v2.components.arcLook() == com.nuvio.tv.ui.v2.components.ArcLook.STANDARD
 ==== ours
-                border = if (isSelected) {
-                    com.nuvio.tv.ui.v2.components.modSelectionRing(borderWidth) // Nuvio Mod: selection mark (focus rings are off in v2)
-                } else if (isFocused) {
+    val standard = com.nuvio.tv.ui.v2.components.arcLook() == com.nuvio.tv.ui.v2.components.ArcLook.STANDARD
+    val modIdle = NuvioTheme.colors.Border // Nuvio Mod
+    val modHair = NuvioTheme.spacing.hairline // Nuvio Mod
+>>>>
+<<<< Arc
+                .then(if (isFocused) Modifier.paintedLine(RoundedCornerShape(20.dp), { ring }) { borderWidth.value }
+                    else Modifier.paintedLine(RoundedCornerShape(20.dp), { SolidColor(borderColor.value) }) { borderWidth.value })
+==== ours
+                .then(if (isSelected) Modifier.paintedLine(RoundedCornerShape(20.dp), { ring }) { borderWidth.value } // Nuvio Mod: selection mark (focus rings are off in v2)
+                    else Modifier.paintedLine(RoundedCornerShape(20.dp), { SolidColor(modIdle) }) { modHair })
 >>>>

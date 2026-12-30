@@ -4,9 +4,11 @@
     val focusRingStyle = remember(palette, appearance != null) { createFocusRingStyle(palette, modFocusRingsOff = appearance != null) } // Nuvio Mod: no focus ring in v2
 >>>>
 <<<< Arc
-    val typography = remember(appFont) { buildNuvioTypography(getFontFamily(appFont)) }
+            if (smallerText) buildSmallerArcTypography(it) else if (arc) buildArcTypography(it) else buildNuvioTypography(it)
+        }
 ==== ours
-    val typography = remember(appFont, appearance != null) { buildNuvioTypography(getFontFamily(appFont)).let { if (appearance != null) com.nuvio.tv.ui.v2.components.ModLook.readable(it) else it } } // Nuvio Mod: every text readable on the pictures
+            if (smallerText) buildSmallerArcTypography(it) else if (arc) buildArcTypography(it) else buildNuvioTypography(it)
+        }.let { if (arc) com.nuvio.tv.ui.v2.components.ModLook.readable(it) else it } // Nuvio Mod: every text readable on the pictures
 >>>>
 <<<< Arc
         error = colorScheme.Error

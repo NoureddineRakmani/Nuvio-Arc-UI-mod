@@ -3,3 +3,19 @@
 ==== ours
                 if (false && !isV2 && textBelowArtwork) { // Nuvio Mod: no focus border
 >>>>
+<<<< Arc
+    NuvioDialog(
+        onDismiss = onDismiss,
+        title = title,
+        subtitle = stringResource(R.string.cw_dialog_subtitle)
+    ) {
+==== ours
+    NuvioDialog( // Nuvio Mod: a context menu: compact, no explanation line (her ask 2026-12-30; sizes in ModLook)
+        onDismiss = onDismiss,
+        title = title,
+        subtitle = null,
+        width = com.nuvio.tv.ui.v2.components.ModLook.MENU_WIDTH,
+        contentPadding = com.nuvio.tv.ui.v2.components.ModLook.MENU_PADDING,
+        contentSpacing = com.nuvio.tv.ui.v2.components.ModLook.MENU_SPACING
+    ) {
+>>>>

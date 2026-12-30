@@ -1,9 +1,10 @@
 <<<< Arc
-        generation++
+        val shown = state.value
+        if (!keepLine || shown?.uiKey != key) {
 ==== ours
-        generation++
+        val shown = state.value
         // Nuvio Mod: ranking the same title again (reopened page, cached sources) keeps its shown result
         // instead of flashing back to "searching" for a moment.
-        val shown = state.value
         if (shown?.uiKey == key && (shown.phase == SourcePrefetchPhase.RANKED || shown.phase == SourcePrefetchPhase.READY)) return generation
+        if (!keepLine || shown?.uiKey != key) {
 >>>>

@@ -50,18 +50,21 @@ TV box adb: `192.168.1.10:5555`. The old patch-system folders were deleted 2026-
 ## How the mod is kept: `mod/v3` (since 2026-12-18; her design: Arc never edited, ours always wins, no clash stops anything)
 Arc's code is never edited or copied into the repo. `mod/v3/make.py <arc.git> <work> [tag]` takes Arc from its
 release tag and writes the app's code to a thrown-away folder, from:
-- `files/` — our own whole files at their place in Arc's tree (`Mod*.kt`, `ModLook.kt`, `ui/v3/Controls.kt`…), and the
-  3 Arc screens we redesigned whole (`ModernHomeHero.kt`, `NuvioGlassSurface.kt`, `V2TopNavigation.kt`: Arc's changes to
-  those do not reach us by themselves). `caught-up` lists every file where Arc's changes wait for a look (those 3
-  screens, and edited files where ours won over Arc's change to the same lines) with the Arc version looked at;
-  `make.py` reports, `caught.py <arc.git>` writes every Arc change since as one diff, `caught.py done <tag>` records it.
+- `files/` — our own whole files at their place in Arc's tree (`Mod*.kt`, `ModLook.kt`, `ModGlass.kt`…), and the
+  2 Arc screens we redesigned whole (`ModernHomeHero.kt`, `V2TopNavigation.kt`: Arc's changes to those do not reach us
+  by themselves). The glass is Arc's own file again since 2026-12-30: one edit line at the start of `nuvioGlass` sends
+  every glass to our `ModGlass.kt`, so options Arc adds never break the build. `caught-up` lists every file where Arc's
+  changes wait for a look (those 2 screens, and edited files where ours won over Arc's change to the same lines) with
+  the Arc version looked at; `make.py` reports, `caught.py <arc.git>` writes every Arc change since as one diff,
+  `caught.py done <tag>` records it.
 - `edits/<same path>.edit` — small changes to Arc's files (`<<<< Arc` lines / `==== ours` lines / `>>>>`), put on Arc's
   current file at each build (`edits.py`). They never touch Arc's import lines: `imports.py` adds what our lines need on
   the package line (an edit naming a Flow's `map` etc. says `# import kotlinx.coroutines.flow.map` on a first line).
   **Ours always wins** (`edits.place`): fits → 3-way merge → where Arc changed the same lines, ours is used there and
   Arc's other changes to the file come in; Arc's change waits in `caught-up`. Never Arc's file instead, never a stop.
-- `look.py` — every TV-library `Button/Card/Surface/IconButton` in every file means ours (`ui/v3/Controls.kt`): no
-  per-button look edits. Calls that draw their own look stay the library's.
+- Focus look (her rule: Arc's classes, our values): one hook in Arc's control body (`ui/light/LightControl.kt` edit →
+  `modControlLook` in `ui/v3/LightControls.kt`, `modPaintControlFill` in `ModLook.kt`) gives every Arc Button/Card/
+  Surface/IconButton PG Prime's focused look; `look.py` swaps nothing any more (`PAIRS = ()`, since 2026-12-30).
 - `app.gradle.kts` (appended to Arc's), `arc-base` (Arc version the edits are written against; `update` changes it).
 - `rebase.py` moves every edit onto another Arc tag with the same ladder (never refuses; where ours won, the file goes in
   `caught-up`; a file Arc removed becomes one of our whole files); `pack.py open|close` opens an Arc file whole in
@@ -119,10 +122,12 @@ would make the edit clash with Arc's next edit of them.
   `adb logcat -d -v time -s NuvioDetails:V MetaDetailsViewModel:V StreamScreenViewModel:V`.
 - Prefer a log over reasoning about what *might* happen.
 
-## Where things stand (2026-12-18, evening)
-`main` = PG Prime 1.2.0-arc.6.1.mod.103, the first release built from `mod/v3` (published 2026-12-18 17:52 UTC).
-`dev` has more, not on `main` yet (her OK first): English + French only, no built-in Usenet, poster decode fix, update
-install feedback + one-install-at-a-time guard (`ModUpdateInstallGuard`). Newest notes: `notes/addendum.md`.
+## Where things stand (2026-12-30)
+`main` = PG Prime on Arc 1.2.0-arc.10.2 (published 2026-12-30 on her word), with the focus-look rework (one hook in
+Arc's control body), the glass back on Arc's file, round 1/2 UI fixes (add-ons page, stream list, long-press menu,
+hidden settings) and Settings catalogue/collection pages shown on their first frame. Newest notes: `notes/addendum.md`.
+Before: main sat on Arc 6.1 from 18 to 30 Dec (Arc 8 to 10.2 did not build: issue #3).
+Known, not done: 1.0 s black between profile screen and Home; 0.55 s black between idle-slideshow pictures.
 CI: releases (main) and test runs (any other branch, every push to dev) queue apart; notes/READMEs/voice pushes build nothing.
 
 ## Settled — do not propose again (checked 2026-12-18)

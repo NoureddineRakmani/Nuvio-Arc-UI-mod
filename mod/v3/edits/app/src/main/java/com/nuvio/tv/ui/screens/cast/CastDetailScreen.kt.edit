@@ -10,7 +10,7 @@
 ==== ours
                 )
             ),
-            scale = CardDefaults.scale(focusedScale = com.nuvio.tv.ui.v2.components.modPictureScale(1.1f)) // Nuvio Mod: grows like a poster
+            scale = CardDefaults.scale(focusedScale = 1.1f) // Nuvio Mod: grows like a poster
         ) {
 >>>>
 <<<< Arc
@@ -18,9 +18,9 @@
                     focusedContentColor = NuvioTheme.colors.OnSecondaryVariant
                 )
 ==== ours
-                    focusedContainerColor = modFocusFill(NuvioTheme.colors.SecondaryVariant),
-                    focusedContentColor = modFocusContent(NuvioTheme.colors.OnSecondaryVariant)
+                    focusedContainerColor = NuvioTheme.colors.SecondaryVariant,
+                    focusedContentColor = NuvioTheme.colors.OnSecondaryVariant
                 ),
-                scale = ButtonDefaults.scale(focusedScale = modButtonScale(1.1f)), // Nuvio Mod: buttons don't grow
-                modifier = Modifier.modFocusHighlight(CircleShape, fill = false), // Nuvio Mod: the highlight
+                scale = ButtonDefaults.scale(focusedScale = 1.1f), // Nuvio Mod: buttons don't grow
+                modifier = Modifier, // Nuvio Mod: the highlight
 >>>>

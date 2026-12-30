@@ -21,3 +21,11 @@ internal fun settingsFocusFill(own: Color? = null): Color {
 internal fun settingsFocusFill(own: Color? = null): Color {
     if (own == null && isV2Settings()) return Color.Transparent // Nuvio Mod: the highlight is drawn instead (settingsItemFocus)
 >>>>
+<<<< Arc
+internal fun SettingsPageAtmosphere() {
+    LocalV2Appearance.current?.let {
+==== ours
+internal fun SettingsPageAtmosphere() {
+    if (ModSettingsPanes.inPane()) return // Nuvio Mod: in the settings pane the page's own backdrop is already behind it
+    LocalV2Appearance.current?.let {
+>>>>

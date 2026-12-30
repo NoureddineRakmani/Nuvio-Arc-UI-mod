@@ -1,0 +1,6 @@
+<<<< Arc
+    fun `pop-ups open with today's body and only then ease, and the lens middle follows the rule`() {
+==== ours
+    @org.junit.Ignore("Nuvio Mod: reads Arc's own code in NuvioGlassSurface.kt, which PG Prime draws its own way (files/); Arc's change waits in caught-up")
+    fun `pop-ups open with today's body and only then ease, and the lens middle follows the rule`() {
+>>>>

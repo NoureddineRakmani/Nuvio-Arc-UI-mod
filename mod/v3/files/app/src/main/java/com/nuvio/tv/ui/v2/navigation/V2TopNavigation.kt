@@ -23,8 +23,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
+import com.nuvio.tv.ui.light.Button
+import com.nuvio.tv.ui.light.ButtonDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import com.nuvio.tv.ui.components.BrandWordmark
 import androidx.compose.foundation.lazy.LazyRow
@@ -263,8 +263,7 @@ fun V2TopNavigation(
                                 .focusProperties { down = contentFocus; canFocus = modMenuCanFocus() }
                                 .onFocusChanged { itemFocused = it.isFocused; if (it.isFocused) lastRoute = item.route }
                                 .semantics { selected = isSelected }
-                                .height(MOD_NAV_ITEM_HEIGHT)
-                                .modPillHighlight(itemFocused, ModLook.Pill),
+                                .height(MOD_NAV_ITEM_HEIGHT),
                                 shape = ButtonDefaults.shape(RoundedCornerShape(50)),
                                 scale = ButtonDefaults.scale(focusedScale = 1f),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
@@ -289,8 +288,7 @@ fun V2TopNavigation(
                         var profileFocused by remember { mutableStateOf(false) }
                         Button(onSwitchProfile, Modifier.focusProperties { down = contentFocus; canFocus = modMenuCanFocus() }
                             .onFocusChanged { profileFocused = it.isFocused }
-                                .height(MOD_NAV_ITEM_HEIGHT)
-                                .modPillHighlight(profileFocused, ModLook.Pill),
+                                .height(MOD_NAV_ITEM_HEIGHT),
                             shape = ButtonDefaults.shape(RoundedCornerShape(50)),
                             contentPadding = PaddingValues(horizontal = 14.dp), // Nuvio Mod: same left/right padding as the other items
                             scale = ButtonDefaults.scale(focusedScale = 1f),

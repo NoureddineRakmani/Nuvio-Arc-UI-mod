@@ -111,3 +111,11 @@ Both alternatives rejected — do not propose again: bottom-left oval; full-heig
 
 ## Poster sources
 Home/Search: Top Posters through PG Dex. Details rows: Arc's plain TMDB posters (Arc setting Paramètres → Disposition → Source d'affiches personnalisée, per screen, could change that — offered).
+
+## 2026-12-30 — Arc 10.2, focus look on Arc's control body, glass on Arc's file
+- Focus look: one hook in Arc's `LightControl` body (fill painted from ModLook) instead of per-site wrappers; per-site look calls 77 → 13; edits 650 → 442 hunks. `modFocusFill`/`modFocusContent` gone; `ArcSurface.kt` edit maps Arc's focus helpers to our theme colour.
+- Highlight drawn once (slot handshake); stuck highlights fixed (glass no longer self-draws on Arc's `focused` = selected).
+- Glass: Arc's `NuvioGlassSurface.kt` back + one line → `ModGlass.kt`. Player buttons call `modGlass(..., bodyScale=)`.
+- Settings: catalogue order + collections pages show their list on the first frame (`ModCatalogOrderMemory`, `ModSearchCollections.last`); first catalogue-order opening per app start still ~0.3 s.
+- Measured on TV, not fixed: 1.0 s black profile → Home; 0.55 s black between idle-slideshow pictures.
+- She rejected: pinning Arc; "set aside tweaks that don't fit a new Arc" (her rule: ours never gives way).

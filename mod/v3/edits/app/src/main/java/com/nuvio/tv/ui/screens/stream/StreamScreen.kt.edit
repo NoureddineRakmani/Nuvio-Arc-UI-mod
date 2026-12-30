@@ -1,8 +1,28 @@
 <<<< Arc
+
+import com.nuvio.tv.ui.components.PageDialog
+==== ours
+
+import com.nuvio.tv.ui.v2.components.modItemLayer
+import com.nuvio.tv.ui.components.PageDialog
+>>>>
+<<<< Arc
     viewModel: StreamScreenViewModel = hiltViewModel(),
 ==== ours
     viewModel: StreamScreenViewModel = hiltViewModel(),
     modPicture: coil3.Image? = null, // Nuvio Mod: Home's picture of this title, shown while the loading screen loads its own
+>>>>
+<<<< Arc
+            viewModel = viewModel,
+==== ours
+            viewModel = viewModel,
+            modPicture = modPicture, // Nuvio Mod
+>>>>
+<<<< Arc
+    viewModel: StreamScreenViewModel,
+==== ours
+    viewModel: StreamScreenViewModel,
+    modPicture: coil3.Image?, // Nuvio Mod
 >>>>
 <<<< Arc
     val streamHazeState = remember {
@@ -28,19 +48,18 @@
                 backdropUrl = uiState.backdrop ?: uiState.poster,
                 logoUrl = uiState.logo,
                 title = uiState.title,
-                message = if (uiState.directAutoPlayMessage != null) {
+                message = uiState.directAutoPlayMessage,
 ==== ours
                 backdropUrl = uiState.backdrop ?: uiState.poster,
                 logoUrl = uiState.logo,
-                modPicture = modPicture,
+                modPicture = modPicture, // Nuvio Mod
                 title = uiState.title,
-                message = if (uiState.directAutoPlayMessage != null) {
+                message = uiState.directAutoPlayMessage,
 >>>>
 <<<< Arc
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val backgroundColor = NuvioTheme.colors.Background
 ==== ours
     modifier: Modifier = Modifier
 ) {
@@ -49,12 +68,16 @@
         return
     }
     val context = LocalContext.current
-    val backgroundColor = NuvioTheme.colors.Background
 >>>>
 <<<< Arc
                                 noiseFactor = 0.04f
 ==== ours
                                 noiseFactor = 0f // Nuvio Mod: no grain in the frosted glass
+>>>>
+<<<< Arc
+        verticalArrangement = Arrangement.spacedBy(if (tidyCards) NuvioTheme.spacing.xs else NuvioTheme.spacing.md),
+==== ours
+        verticalArrangement = Arrangement.spacedBy(if (tidyCards) NuvioTheme.spacing.sm else NuvioTheme.spacing.md), // Nuvio Mod: tidy cards xs -> sm, each source its own layer
 >>>>
 <<<< Arc
     val streamName = remember(stream, unknownStreamLabel) { stream.getDisplayNameOrNull() ?: unknownStreamLabel }
@@ -74,4 +97,10 @@
         val shape = remember { RoundedCornerShape(18.dp) }
 ==== ours
         val shape = remember { RoundedCornerShape(12.dp) } // Nuvio Mod: same corners as other buttons
+>>>>
+<<<< Arc
+            modifier.nuvioV2Focus(focused, shape, stationary = true)
+==== ours
+            modifier.modItemLayer(shape) // Nuvio Mod: each source on its own darker layer, under its highlight
+                .nuvioV2Focus(focused, shape, stationary = true)
 >>>>

@@ -17,10 +17,30 @@
             },
 ==== ours
                 this.selected = isSelected
-            }).modFocusHighlight(cardShape, fill = true),
+            }),
 >>>>
 <<<< Arc
                 border = NuvioTheme.focusRing.border(NuvioTheme.spacing.hairline),
 ==== ours
                 border = com.nuvio.tv.ui.v2.components.modSelectionRing(NuvioTheme.spacing.hairline), // Nuvio Mod: selection mark
+>>>>
+<<<< Arc
+            item(key = "v2_experience") {
+                V2PreferenceControls(
+                    V2PreferencePart.EXPERIENCE,
+                    initialFocusRequester.takeIf { experienceRowTakesEntryFocus(isV2, returnToAtmosphere) }
+                )
+            }
+            if (isV2) item(key = "v2_scale") { V2PreferenceControls(V2PreferencePart.SCALE) }
+==== ours
+            if (ModHiddenSettings.experienceCard()) item(key = "v2_experience") { // Nuvio Mod: its rows are all hidden in PG Prime
+                V2PreferenceControls(
+                    V2PreferencePart.EXPERIENCE,
+                    initialFocusRequester.takeIf { experienceRowTakesEntryFocus(isV2, returnToAtmosphere) }
+                )
+            }
+            if (isV2) item(key = "v2_scale") {
+                V2PreferenceControls(V2PreferencePart.SCALE, // Nuvio Mod: takes the page's entry focus when the Experience card is hidden
+                    initialFocusRequester.takeIf { !ModHiddenSettings.experienceCard() && experienceRowTakesEntryFocus(isV2, returnToAtmosphere) })
+            }
 >>>>

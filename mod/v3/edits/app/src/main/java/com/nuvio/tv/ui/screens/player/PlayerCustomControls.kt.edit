@@ -4,7 +4,7 @@
     val gap = if (true) com.nuvio.tv.ui.v2.components.ModLook.PLAYER_BAR_TO_BUTTONS else if (band != null && band >= 64.dp && rowHeight > 0 && // Nuvio Mod: buttons right under the bar (were pushed down into a black band)
 >>>>
 <<<< Arc
-            if (hasSeekTimeline) PlayerControlsTimeTextHost(viewModel)
+            if (hasSeekTimeline) PlayerControlsTimeTextHost(viewModel, underMenu = state.showMoreDialog)
 ==== ours
-            if (hasSeekTimeline) PlayerControlsTimeTextHost(viewModel, modTogether = true) // Nuvio Mod: drawn right of the buttons
+            if (hasSeekTimeline) PlayerControlsTimeTextHost(viewModel, underMenu = state.showMoreDialog, modTogether = true) // Nuvio Mod: drawn right of the buttons
 >>>>

@@ -25,11 +25,25 @@ internal object ModHiddenSettings {
         R.string.v2_cut_edges_title, R.string.v2_navigation_title, R.string.v2_accent_title, R.string.v2_glass_tint,
         R.string.v2_glass_preset, R.string.v2_glass_transparency, R.string.v2_glass_blur_strength,
         R.string.v2_focus_style_title, R.string.v2_player_chrome, R.string.v2_settings_background,
-        R.string.v2_settings_presentation
+        R.string.v2_settings_presentation,
+        // Her ask 2026-12-30: Who's watching posters always on (ModFixedAppearance); no Plugins (sources from AIOStreams);
+        // no Anime-Skip
+        R.string.profile_picker_posters_title, R.string.plugin_title,
+        R.string.animeskip_enable_title, R.string.animeskip_client_id_title, R.string.animeskip_title
     )
+
+    /** Rows named by their subtitle (Arc gives them a literal title, not a string): Anime-Skip's link. */
+    private val bySubtitle: Set<Int> = setOf(R.string.settings_animeskip_subtitle, R.string.animeskip_enable_subtitle)
+
+    /** False for a link row the mod removes, named by its subtitle's string. */
+    fun shownBySubtitle(subtitle: Int): Boolean = subtitle !in bySubtitle
+
+    /** Appearance's "Experience" card: shown only while one of its rows is. */
+    fun experienceCard(): Boolean = shown(R.string.v2_experience_title) || shown(R.string.v2_intro_animation_title) ||
+        shown(R.string.profile_picker_posters_title)
 
     /** False for a row the mod removes ([title]: its title's string). */
     fun shown(title: Int): Boolean = title !in rows
 
-    fun searchable(entry: SettingsSearchEntry): Boolean = entry.title !in rows
+    fun searchable(entry: SettingsSearchEntry): Boolean = entry.title !in rows && entry.explanation !in bySubtitle
 }

@@ -1,10 +1,28 @@
 <<<< Arc
-    }?.let { return it.toHeroSeriesFacts(ref.season, ref.episode) }
-    return types.firstNotNullOfOrNull { type -> metaRepository.getCachedMeta(type, ref.contentId) }
+/** Off the main thread: building Continue watching holds the same lock. */
+private suspend fun HomeViewModel.cachedHeroSeriesFacts(ref: HeroSeriesRef): HeroSeriesFacts? =
+    withContext(Dispatchers.Default) {
+        val types = listOf(ref.contentType, "series", "tv").distinct()
+        val saved = synchronized(cwMetaCache) {
+            types.firstNotNullOfOrNull { cwMetaCache["$it:${ref.contentId}"] }
+        }
+        saved?.toHeroSeriesFacts(ref.season, ref.episode)
+            ?: types.firstNotNullOfOrNull { type -> metaRepository.getCachedMeta(type, ref.contentId) }
+                ?.toHeroSeriesFacts(ref.season, ref.episode)
+    }
 ==== ours
-    }?.let { return it.modWithKeptWords(ref.contentId).toHeroSeriesFacts(ref.season, ref.episode) } // Nuvio Mod: + its words
-    return types.firstNotNullOfOrNull { type -> metaRepository.getCachedMeta(type, ref.contentId) }
-        ?.let { with(com.nuvio.tv.core.metadata.ModTitleWords) { it.withWords(peekOwn(ref.contentId, it.id)) } } // Nuvio Mod: + its words
+/** Off the main thread: building Continue watching holds the same lock. */
+private suspend fun HomeViewModel.cachedHeroSeriesFacts(ref: HeroSeriesRef): HeroSeriesFacts? =
+    withContext(Dispatchers.Default) {
+        val types = listOf(ref.contentType, "series", "tv").distinct()
+        val saved = synchronized(cwMetaCache) {
+            types.firstNotNullOfOrNull { cwMetaCache["$it:${ref.contentId}"] }
+        }
+        saved?.modWithKeptWords(ref.contentId)?.toHeroSeriesFacts(ref.season, ref.episode) // Nuvio Mod: + its words
+            ?: types.firstNotNullOfOrNull { type -> metaRepository.getCachedMeta(type, ref.contentId) }
+                ?.let { with(com.nuvio.tv.core.metadata.ModTitleWords) { it.withWords(peekOwn(ref.contentId, it.id)) } } // Nuvio Mod: + its words
+                ?.toHeroSeriesFacts(ref.season, ref.episode)
+    }
 >>>>
 <<<< Arc
                 state.continueWatchingItems.asSequence()

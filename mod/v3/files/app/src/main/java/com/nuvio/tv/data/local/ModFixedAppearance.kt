@@ -30,6 +30,7 @@ internal fun V2AppearancePreferences.modFixed(): V2AppearancePreferences = copy(
     playerChromeStyle = PlayerChromeStyle.INVISIBLE,
     introAnimationEnabled = false,
     introSoundEnabled = false,
+    profilePickerPosters = true, // her ask 2026-12-30: posters always on Who's watching (row hidden)
     glassPreset = GlassPreset.FROSTED
 )
 

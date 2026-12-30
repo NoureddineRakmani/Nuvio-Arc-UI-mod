@@ -1,7 +1,7 @@
 <<<< Arc
                 compact -> 8.dp
 ==== ours
-                compact -> 12.dp // Nuvio Mod
+                compact -> 100.dp // Nuvio Mod: a pill (ModLook.Pill; corners stop at half the height)
 >>>>
 <<<< Arc
                 .nuvioV2Focus(isFocused, tabShape)
@@ -9,12 +9,12 @@
                 .nuvioV2Focus(isFocused, tabShape, wash = !isPosterMode) // Nuvio Mod: a season poster is a picture: it grows, nothing over it
 >>>>
 <<<< Arc
-                    if (compact && !isPosterMode && (isFocused || isSelected)) {
+                    if (compact && !isPosterMode && isHighlighted) {
 ==== ours
                     if (compact && !isPosterMode && isFocused) { // Nuvio Mod: selected shows the faint pane instead
 >>>>
 <<<< Arc
-                    if (compact && !isPosterMode && isSelected && !isFocused) {
+                    if (compact && !isPosterMode && isHighlighted && !isFocused) {
 ==== ours
                     if (false) { // Nuvio Mod: no underline; selected = faint pane like everywhere else
 >>>>
@@ -31,9 +31,13 @@
                     } else NuvioTheme.colors.Secondary
 >>>>
 <<<< Arc
-                        compact && isSelected -> Color.Transparent
+                        !isHighlighted -> Color.White.copy(alpha = 0.08f)
+                        compact -> Color.Transparent
+                        else -> accent
 ==== ours
                         compact && isSelected -> com.nuvio.tv.ui.v2.components.ModLook.Selected // Nuvio Mod
+                        isSelected -> accent
+                        else -> Color.White.copy(alpha = 0.08f)
 >>>>
 <<<< Arc
                     focusedContainerColor = if (compact) accent.copy(alpha = if (v2Cinematic) .16f else .24f) else accent
@@ -41,16 +45,23 @@
                     focusedContainerColor = if (compact) Color.Transparent else accent // Nuvio Mod: soft highlight drawn instead
 >>>>
 <<<< Arc
-                        compact && isSelected -> accent
+                        !isHighlighted -> Color(0xFFE8E8EC)
+                        compact -> NuvioTheme.colors.TextPrimary
+                        else -> NuvioTheme.colors.OnSecondary
 ==== ours
+                        compact && isFocused -> NuvioTheme.colors.TextPrimary
                         compact && isSelected -> NuvioTheme.colors.TextPrimary // Nuvio Mod
+                        isFocused || isSelected -> NuvioTheme.colors.OnSecondary
+                        else -> Color(0xFFE8E8EC)
 >>>>
 <<<< Arc
-    }
-    val lazyListState = rememberLazyListState(
-        initialFirstVisibleItemIndex = initialEpisodeIndex,
+    val initialEpisodeScrollOffset = remember(initialEpisodeIndex, restoreEpisodeId, cardMetrics, density) {
+        if (restoreEpisodeId != null && dedupedEpisodes.indexOfFirst { it.id == restoreEpisodeId } > 0) {
+            with(density) { (cardMetrics.cardWidth / 3f + cardMetrics.itemSpacing * 2f).roundToPx() }
+        } else {
+            0
+        }
 ==== ours
-    }
     // Nuvio Mod: with a target, the row starts where focusing that episode puts it: the page's own focus rule
     // (LocalBringIntoViewSpec) is asked where the card goes, so focus has nothing left to move (it used to slide the
     // row ~90 px right after the page appeared, log 2026-12-11).
@@ -73,8 +84,11 @@
     val modFirstFrame = remember(dedupedEpisodes, restoreEpisodeId, scrollToEpisodeId, cardMetrics, density) {
         val target = dedupedEpisodes.indexOfFirst { it.id == (restoreEpisodeId ?: scrollToEpisodeId) }
         if (target <= 0) null else modFocusedPlace(target)
-    }
-    val lazyListState = rememberLazyListState(
+>>>>
+<<<< Arc
+        initialFirstVisibleItemIndex = initialEpisodeIndex,
+        initialFirstVisibleItemScrollOffset = initialEpisodeScrollOffset,
+==== ours
         initialFirstVisibleItemIndex = modFirstFrame?.first ?: initialEpisodeIndex,
         initialFirstVisibleItemScrollOffset = modFirstFrame?.second ?: 0, // Nuvio Mod
 >>>>

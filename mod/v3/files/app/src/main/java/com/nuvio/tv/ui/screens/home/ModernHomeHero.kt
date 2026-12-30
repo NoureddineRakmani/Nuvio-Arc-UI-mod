@@ -83,7 +83,6 @@ import com.nuvio.tv.ui.util.recompositionHighlighter
 import coil3.request.transitionFactory
 import com.nuvio.tv.R
 import kotlinx.coroutines.delay
-import com.nuvio.tv.ui.components.ImdbRatingSourceLabel
 import com.nuvio.tv.ui.components.TrailerPlayer
 import com.nuvio.tv.ui.components.AutoScrollingText
 
@@ -483,6 +482,7 @@ internal fun HeroTitleBlock(
     mdbListRatingOrder: List<String> = com.nuvio.tv.domain.model.MDBListSettings.DEFAULT_RATING_ORDER,
     trailerPlaying: () -> Boolean = { false },
     descriptionAutoScrollEnabled: Boolean = false,
+    logoHeight: androidx.compose.ui.unit.Dp = 100.dp, // Arc 10.2: smaller where the text area is short
     modifier: Modifier = Modifier
 ) {
     // The providers read hero state that is rewritten on every focus move, often with an equal
@@ -531,7 +531,8 @@ internal fun HeroTitleBlock(
             mdbListShowOnHero = mdbListShowOnHero,
             mdbListRatingOrder = mdbListRatingOrder,
             trailerPlaying = trailerPlaying,
-            descriptionAutoScrollEnabled = descriptionAutoScrollEnabled
+            descriptionAutoScrollEnabled = descriptionAutoScrollEnabled,
+            logoHeight = logoHeight
         )
     }
 }
@@ -547,7 +548,8 @@ private fun HeroTitleContent(
     mdbListShowOnHero: Boolean = false,
     mdbListRatingOrder: List<String> = com.nuvio.tv.domain.model.MDBListSettings.DEFAULT_RATING_ORDER,
     trailerPlaying: () -> Boolean = { false },
-    descriptionAutoScrollEnabled: Boolean = false
+    descriptionAutoScrollEnabled: Boolean = false,
+    logoHeight: androidx.compose.ui.unit.Dp = 100.dp // Arc 10.2
 ) {
     val highlighterEnabled = LocalRecompositionHighlighterEnabled.current
     val descriptionScale = if (portraitMode) 0.90f else 1f
@@ -609,7 +611,7 @@ private fun HeroTitleContent(
         // Text remains readable on logo failure/timeout; both choices occupy the same slot.
         // Nuvio Mod: the logo sits on the lines under it (bottom of its slot), in a frame of its own shape.
         val asText = com.nuvio.tv.ui.components.titlesAsText()
-        val titleSlot = if (asText) Modifier.heightIn(min = 100.dp) else Modifier.height(100.dp)
+        val titleSlot = if (asText) Modifier.heightIn(min = logoHeight) else Modifier.height(logoHeight) // Arc 10.2: was 100 dp
         Box(titleSlot.fillMaxWidth(), contentAlignment = Alignment.BottomStart) {
             if (preparedLogo != null && !asText) {
                 Image(
@@ -742,6 +744,7 @@ private fun HeroTitleContent(
             if (reserveImdbInPrimaryWithHighlight) Box(modLeaving) {
                 HeroImdbMeta(
                     imdbText = preview.imdbText.orEmpty(),
+                    source = preview.scoreSource, // Nuvio Mod: Arc 10's right logo for each score
                     textStyle = labelMedium,
                     textColor = NuvioTheme.colors.TextSecondary,
                     logoSize = NuvioTheme.spacing.xl * metaScale,
@@ -760,7 +763,7 @@ private fun HeroTitleContent(
                 text = description,
                 style = scaledDescriptionStyle.copy(textDirection = description.contentTextDirection()),
                 color = NuvioTheme.colors.TextPrimary,
-                maxLines = descriptionMaxLines,
+                maxLines = heroDescriptionLines(descriptionMaxLines, secondaryHighlightText != null), // Nuvio Mod: Arc 8: one line less with Scout's line
                 autoScrollEnabled = descriptionAutoScrollEnabled,
                 paused = trailerPlaying,
                 modifier = Modifier.weight(1f, fill = false).graphicsLayer { alpha = metaAlpha; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha } // Nuvio Mod: no offscreen layer (the gliding description was cut to it)
@@ -769,8 +772,23 @@ private fun HeroTitleContent(
             )
         }
         Column(with(ModHeroFlight) { Modifier.modFlightHomeText() }, verticalArrangement = Arrangement.spacedBy(titleSpacing)) { // Nuvio Mod: leaves with the logo
+        // Nuvio Mod (Arc 8): Scout's reason has a line of its own, above the badges (in their row it was left a few
+        // letters); it leaves at the start of a glide (the title page has no such line).
+        secondaryHighlightText?.let { text ->
+            val semiBoldLabelMedium = remember(labelMedium) { labelMedium.copy(fontWeight = FontWeight.SemiBold) }
+            Text(
+                text = text,
+                modifier = Modifier.fillMaxWidth()
+                    .graphicsLayer { alpha = metaAlpha; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha }
+                    .then(with(ModHeroFlight) { Modifier.modFlightHomeLeaving() }),
+                style = semiBoldLabelMedium,
+                color = NuvioTheme.colors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
         // Nuvio Mod: the rating line comes before the genre line (her choice).
-        if (secondaryHighlightText != null || ageRatingBadge != null || reserveImdbInSecondary || statusBadge != null || secondaryDetails.isNotEmpty() || hasMdbListRatings) {
+        if (ageRatingBadge != null || reserveImdbInSecondary || statusBadge != null || secondaryDetails.isNotEmpty() || hasMdbListRatings) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -780,28 +798,11 @@ private fun HeroTitleContent(
             ) {
                 // Nuvio Mod: everything but the ratings and the age/status badge leaves at the start of a glide; those glide to the page's.
                 val modLeave = with(ModHeroFlight) { Modifier.modFlightHomeLeaving() }
-                if (secondaryHighlightText != null || ageRatingBadge != null || statusBadge != null || reserveImdbInSecondary || secondaryDetails.isNotEmpty()) Row(
+                if (ageRatingBadge != null || statusBadge != null || reserveImdbInSecondary || secondaryDetails.isNotEmpty()) Row(
                     modifier = Modifier.weight(1f, fill = false),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(metaSpacing)
                 ) {
-                    val semiBoldLabelMedium = remember(labelMedium) { labelMedium.copy(fontWeight = FontWeight.SemiBold) }
-            secondaryHighlightText?.let { text ->
-                        Text(
-                            text = text,
-                            modifier = Modifier.weight(1f, fill = false).then(modLeave),
-                            style = semiBoldLabelMedium,
-                            color = NuvioTheme.colors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (secondaryHighlightText != null && (hasSecondaryBadge || reserveImdbInSecondary || secondaryDetails.isNotEmpty() || hasMdbListRatings)) {
-                        Box(modLeave) { HeroMetaDivider(
-                            scale = metaScale,
-                            visible = hasSecondaryBadge || showImdbInSecondary || secondaryDetails.isNotEmpty() || hasMdbListRatings
-                        ) }
-                    }
                     if (ageRatingBadge != null || statusBadge != null) Row(with(ModHeroFlight) { Modifier.modFlightHomePiece(ModHeroFlight.Piece.BADGE, movesWithLogo = true, text = ageRatingBadge, fullText = statusBadge) }, // Nuvio Mod: glides to the page's badge, with the "•" after it
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(metaSpacing)) {
                     Box(with(ModHeroFlight) { Modifier.modFlightHomeBadgeOnly() }) {
@@ -839,6 +840,7 @@ private fun HeroTitleContent(
                     if (reserveImdbInSecondary) Box(modLeave) {
                         HeroImdbMeta(
                             imdbText = preview.imdbText.orEmpty(),
+                            source = preview.scoreSource, // Nuvio Mod: Arc 10's right logo for each score
                             textStyle = labelMedium,
                             textColor = NuvioTheme.colors.TextSecondary,
                             logoSize = NuvioTheme.spacing.xl * metaScale,
@@ -890,6 +892,10 @@ private fun HeroTitleContent(
     }
 }
 
+/** With Scout's line shown, the description gives up a line, so the rows below stay where they were. */
+internal fun heroDescriptionLines(maxLines: Int, scoutLine: Boolean): Int =
+    if (scoutLine) (maxLines - 1).coerceAtLeast(1) else maxLines
+
 /** The hero's status badge: a known status in the app's words for a series or a film, anything else as given. */
 internal fun heroStatusLabel(statusText: String?, isSeries: Boolean, string: (Int) -> String): String? {
     val id = when (statusText?.trim()?.lowercase()) {
@@ -932,6 +938,7 @@ private fun HeroLogoRow(logos: List<String>, scale: Float, modifier: Modifier = 
 @Composable
 private fun HeroImdbMeta(
     imdbText: String,
+    source: com.nuvio.tv.domain.model.ScoreSource,
     textStyle: androidx.compose.ui.text.TextStyle,
     textColor: Color,
     logoSize: androidx.compose.ui.unit.Dp,
@@ -945,7 +952,8 @@ private fun HeroImdbMeta(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(spacing)
     ) {
-        ImdbRatingSourceLabel(
+        com.nuvio.tv.ui.components.ScoreSourceLabel( // Nuvio Mod: Arc 10 (was always the IMDb logo)
+            source = source,
             logoModifier = Modifier.size(logoSize),
             textStyle = textStyle,
             textColor = textColor

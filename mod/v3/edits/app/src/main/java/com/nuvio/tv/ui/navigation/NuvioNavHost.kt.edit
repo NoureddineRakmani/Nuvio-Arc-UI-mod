@@ -17,11 +17,11 @@
     ModHomeLayer.Host(navController, if (Screen.Home.route in com.nuvio.tv.LocalRootRoutes.current) com.nuvio.tv.LocalRootContentInset.current else 0.dp) // Nuvio Mod: Home kept alive behind navigation
 >>>>
 <<<< Arc
-            if ((isStreamToPlayer(from, to) && isAutoPlayNav) ||
+            if (homeReturn.cut || (isStreamToPlayer(from, to) && isAutoPlayNav) ||
                 (v2 && (from.startsWith("detail/") || to.startsWith("detail/")))) {
                 EnterTransition.None
 ==== ours
-            if ((isStreamToPlayer(from, to) && isAutoPlayNav) ||
+            if (homeReturn.cut || (isStreamToPlayer(from, to) && isAutoPlayNav) ||
                 (v2 && (from.startsWith("detail/") || to.startsWith("detail/"))) ||
                 from.startsWith("player/")) { // Nuvio Mod: leaving the player is a cut to any screen (a video can't fade: black frames)
                 EnterTransition.None
@@ -30,7 +30,7 @@
             val isAutoPlayNav = targetState.arguments
                 ?.getString("autoPlayNav")
                 ?.toBooleanStrictOrNull() == true
-            if ((isStreamToPlayer(from, to) && isAutoPlayNav) ||
+            if (homeReturn.cut || (isStreamToPlayer(from, to) && isAutoPlayNav) ||
                 (v2 && (from.startsWith("detail/") || to.startsWith("detail/")))) {
                 ExitTransition.None
 ==== ours
@@ -38,35 +38,35 @@
                 ?.getString("autoPlayNav")
                 ?.toBooleanStrictOrNull() == true
             com.nuvio.tv.ui.screens.home.ModHeroFlight.homeHold(from, to, Screen.Home.route) ?: // Nuvio Mod: Home stays under an opening title page
-            if ((isStreamToPlayer(from, to) && isAutoPlayNav) ||
+            if (homeReturn.cut || (isStreamToPlayer(from, to) && isAutoPlayNav) ||
                 (v2 && (from.startsWith("detail/") || to.startsWith("detail/"))) ||
                 from.startsWith("player/")) { // Nuvio Mod: leaving the player is a cut to any screen (a video can't fade: black frames)
                 ExitTransition.None
 >>>>
 <<<< Arc
-            if ((isPlayerToStream(from, to) && isAutoPlayNav) ||
+            if (homeReturn.cut || (isPlayerToStream(from, to) && isAutoPlayNav) ||
                 (v2 && (from.startsWith("detail/") || to.startsWith("detail/")))) {
                 EnterTransition.None
 ==== ours
-            if ((isPlayerToStream(from, to) && isAutoPlayNav) ||
+            if (homeReturn.cut || (isPlayerToStream(from, to) && isAutoPlayNav) ||
                 (v2 && (from.startsWith("detail/") || to.startsWith("detail/"))) ||
                 from.startsWith("player/")) { // Nuvio Mod: leaving the player is a cut to any screen (a video can't fade: black frames)
                 EnterTransition.None
 >>>>
 <<<< Arc
-            if ((isPlayerToStream(from, to) && isAutoPlayNav) ||
+            if (homeReturn.cut || (isPlayerToStream(from, to) && isAutoPlayNav) ||
                 (v2 && (from.startsWith("detail/") || to.startsWith("detail/")))) {
                 ExitTransition.None
 ==== ours
-            if ((isPlayerToStream(from, to) && isAutoPlayNav) ||
+            if (homeReturn.cut || (isPlayerToStream(from, to) && isAutoPlayNav) ||
                 (v2 && (from.startsWith("detail/") || to.startsWith("detail/"))) ||
                 from.startsWith("player/")) { // Nuvio Mod: leaving the player is a cut to any screen (a video can't fade: black frames)
                 ExitTransition.None
 >>>>
 <<<< Arc
-        rootComposable(Screen.Home.route) {
+        rootComposable(Screen.Home.route, homeReturn) {
 ==== ours
-        rootComposable(Screen.Home.route) { modHomeEntry -> ModHomeLayer.Slot(modHomeEntry) { // Nuvio Mod: Home is drawn behind navigation (ModHomeLayer)
+        rootComposable(Screen.Home.route, homeReturn) { modHomeEntry -> ModHomeLayer.Slot(modHomeEntry) { // Nuvio Mod: Home is drawn behind navigation (ModHomeLayer)
 >>>>
 <<<< Arc
 
@@ -85,8 +85,10 @@
                     val modHeroUrl = modOfferHeroToDetail(itemId, itemType) // Nuvio Mod: Home's picture goes with it
 >>>>
 <<<< Arc
+                            addonBaseUrl = addonBaseUrl,
                             heroBackdropUrl = heroArtwork?.backdropUrl,
 ==== ours
+                            addonBaseUrl = addonBaseUrl,
                             heroBackdropUrl = modHeroUrl ?: heroArtwork?.backdropUrl, // Nuvio Mod: the picture Home shows first (the card's stored one can be another)
 >>>>
 <<<< Arc
@@ -163,18 +165,17 @@
             if (modPageClosedBeforeBuilt(navController, backStackEntry)) { com.nuvio.tv.ui.screens.home.ModHeroFlight.Host(detailArgs?.getString("itemId")); return@composable } // Nuvio Mod: Back came first: don't build the page
 >>>>
 <<<< Arc
-            val manualSelection = detailArgs?.getString("manualSelection")?.toBooleanStrictOrNull() == true
+            )
+            DetailChildHost(parentNavController = navController) { childNav ->
+            MetaDetailsScreen(
 ==== ours
-            val manualSelection = detailArgs?.getString("manualSelection")?.toBooleanStrictOrNull() == true
+            )
             // Nuvio Mod: the picture Home was showing for this title, drawn until the page's own backdrop loads.
             val modSeedImage = androidx.compose.runtime.remember(detailArgs) {
                 com.nuvio.tv.ui.screens.home.ModDetailSeed.take(detailArgs?.getString("itemId"), detailArgs?.getString("itemType"))
             }
             com.nuvio.tv.ui.screens.home.ModHeroFlight.Host(detailArgs?.getString("itemId"), closed = modPageClosed(navController, backStackEntry)) // Nuvio Mod: logo and text glide in from Home
->>>>
-<<<< Arc
-            MetaDetailsScreen(
-==== ours
+            DetailChildHost(parentNavController = navController) { childNav ->
             MetaDetailsScreen(
                 modSeedImage = modSeedImage,
 >>>>
@@ -226,4 +227,10 @@
                 onNavigateToFolderDetail = { collectionId, folderId ->
                     navController.navigate(Screen.FolderDetail.createRoute(collectionId, folderId))
                 }
+>>>>
+<<<< Arc
+        rootComposable(Screen.Settings.route, homeReturn) { backStackEntry ->
+==== ours
+        rootComposable(Screen.Settings.route, homeReturn) { backStackEntry ->
+            com.nuvio.tv.ui.screens.settings.ModSettingsPanes.openCollectionEditor = { id -> navController.navigate(Screen.CollectionEditor.createRoute(id)) } // Nuvio Mod: Collections opens in the settings pane
 >>>>

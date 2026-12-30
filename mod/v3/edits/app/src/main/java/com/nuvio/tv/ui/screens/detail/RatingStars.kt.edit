@@ -1,16 +1,15 @@
 <<<< Arc
-        targetValue = if (focused) NuvioTheme.colors.FocusBackground.copy(alpha = 0.32f) else Color.Transparent,
-==== ours
-        targetValue = if (focused) com.nuvio.tv.ui.v2.components.modFocusFill(NuvioTheme.colors.FocusBackground.copy(alpha = 0.32f)) else Color.Transparent, // Nuvio Mod
->>>>
-<<<< Arc
+    val border = animateColorAsState(
         targetValue = if (focused) NuvioTheme.colors.FocusRing else Color.Transparent,
 ==== ours
+    val border = animateColorAsState(
         targetValue = if (focused) NuvioTheme.focusRing.modRingColor else Color.Transparent, // Nuvio Mod: no ring in v2
 >>>>
 <<<< Arc
-                .border(NuvioTheme.spacing.xxs, border, shape)
+                .paintedFill(shape) { container.value }
+                .paintedLine(NuvioTheme.spacing.xxs, shape) { border.value }
 ==== ours
-                .border(NuvioTheme.spacing.xxs, border, shape)
+                .paintedFill(shape) { container.value }
+                .paintedLine(NuvioTheme.spacing.xxs, shape) { border.value }
                 .modPillHighlight(focused, shape, fill = false) // Nuvio Mod: the highlight
 >>>>

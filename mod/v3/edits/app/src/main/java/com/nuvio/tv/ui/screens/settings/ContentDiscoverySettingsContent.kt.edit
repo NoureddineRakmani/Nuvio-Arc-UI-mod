@@ -1,14 +1,35 @@
 <<<< Arc
-            )
-            SettingsActionRow(
+                )
+                SettingsActionRow(
 ==== ours
-            )
-            if (ModHiddenSettings.shown(R.string.settings_media_servers)) SettingsActionRow( // Nuvio Mod: not used
+                )
+                if (ModHiddenSettings.shown(R.string.settings_media_servers)) SettingsActionRow( // Nuvio Mod: not used
 >>>>
 <<<< Arc
-            }
-            SettingsActionRow(
+            if (sources == null) SettingsGroupCard(modifier = Modifier.fillMaxWidth()) {
 ==== ours
-            }
-            if (ModHiddenSettings.shown(R.string.party_title)) SettingsActionRow( // Nuvio Mod: not used
+            if (sources == null && ModHiddenSettings.shown(R.string.party_title)) SettingsGroupCard(modifier = Modifier.fillMaxWidth()) { // Nuvio Mod: not used
+>>>>
+<<<< Arc
+internal data class SourcesLinks(val where: List<SettingsLink>, val picks: List<SettingsLink>, val returnTo: OpenedPage?)
+==== ours
+internal data class SourcesLinks(val where: List<SettingsLink>, val picks: List<SettingsLink>, val returnTo: OpenedPage?,
+    val modInfo: List<SettingsLink> = emptyList()) // Nuvio Mod: TMDB and ratings (Tracking is hidden in PG Prime)
+>>>>
+<<<< Arc
+    val returnLink = sources?.let { it.where + it.picks }?.firstOrNull { it.opens != null && it.opens == sources.returnTo }
+==== ours
+    val returnLink = sources?.let { it.where + it.picks + it.modInfo }?.firstOrNull { it.opens != null && it.opens == sources.returnTo } // Nuvio Mod: + modInfo
+>>>>
+<<<< Arc
+                SettingsGroupCard(modifier = Modifier.fillMaxWidth(), title = stringResource(R.string.settings_group_picks)) {
+                    SettingsLinkRows(it.picks, initialFocusRequester, returnLink)
+                }
+==== ours
+                SettingsGroupCard(modifier = Modifier.fillMaxWidth(), title = stringResource(R.string.settings_group_picks)) {
+                    SettingsLinkRows(it.picks, initialFocusRequester, returnLink)
+                }
+                if (it.modInfo.isNotEmpty()) SettingsGroupCard(modifier = Modifier.fillMaxWidth(), title = stringResource(R.string.mod_settings_group_info)) { // Nuvio Mod
+                    SettingsLinkRows(it.modInfo, initialFocusRequester, returnLink)
+                }
 >>>>

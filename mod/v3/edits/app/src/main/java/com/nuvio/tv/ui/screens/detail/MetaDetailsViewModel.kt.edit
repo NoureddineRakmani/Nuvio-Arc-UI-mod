@@ -1,14 +1,4 @@
 <<<< Arc
-        .map { heroSourceLineOn(it.speculativeStreamSearchEnabled, it.streamAutoPlayMode) }
-==== ours
-        .map { ModHeroReserve.sourceLine(context, heroSourceLineOn(it.speculativeStreamSearchEnabled, it.streamAutoPlayMode)) } // Nuvio Mod: kept for next time
->>>>
-<<<< Arc
-        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, false)
-==== ours
-        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, ModHeroReserve.sourceLineStart(context)) // Nuvio Mod: was false
->>>>
-<<<< Arc
     init {
 ==== ours
     init {
@@ -41,10 +31,10 @@
     }
 >>>>
 <<<< Arc
-
+            tmdbEpisodesLoading = false
             val metaLookupId = resolveMetaLookupId(itemId = itemId, itemType = itemType)
 ==== ours
-
+            tmdbEpisodesLoading = false
             // Nuvio Mod: ask for the ratings now (often already cached by Home), not after the TMDB step.
             if (isMdbListActive && !isServerItem) launch { loadMDBListRatingsEarly() }
 
@@ -97,8 +87,8 @@
         if (isServerItem) return
         val type = resolveTmdbContentType(meta)
         if (type != ContentType.SERIES && type != ContentType.TV) return
-        val tmdbId = tmdbService.cachedTmdbId(meta.id, type.toApiString(), fallbackImdbId = meta.imdbId)
-            ?: tmdbService.cachedTmdbId(itemId, itemType, fallbackImdbId = meta.imdbId) ?: return
+        val tmdbId = tmdbService.peekTmdbId(meta.id, type.toApiString(), fallbackImdbId = meta.imdbId)?.toIntOrNull() // Arc 10: peekTmdbId (was ours)
+            ?: tmdbService.peekTmdbId(itemId, itemType, fallbackImdbId = meta.imdbId)?.toIntOrNull() ?: return
         val kept = imdbEpisodeRatingsRepository.cachedEpisodeRatings(
             tmdbId, meta.videos.map { AddonEpisodeAirDate(it.season, it.episode, it.released) }
         ) ?: return
@@ -123,11 +113,14 @@
 >>>>
 <<<< Arc
         val earlyMdbListRatings = if (isServerItem) null else cachedMdbListRatings(meta)
-        publishMetaToUi(meta, earlyMdbListRatings)
 ==== ours
         val earlyMdbListRatings = if (isServerItem) null else cachedMdbListRatings(meta)
         modPrepareFirstFrame(meta) // Nuvio Mod: the episode to land on and the ratings in memory, before the row first shows
-        publishMetaToUi(meta, earlyMdbListRatings)
+>>>>
+<<<< Arc
+        publishMetaToUi(firstMeta, earlyMdbListRatings)
+==== ours
+        publishMetaToUi(firstMeta, earlyMdbListRatings)
         if (!isServerItem) loadEpisodeRatingsAsync(meta) // Nuvio Mod: asked with the first pass (was after the second, ~1 s later)
 >>>>
 <<<< Arc
@@ -170,21 +163,12 @@
                                 meta = if (true) with(com.nuvio.tv.core.metadata.ModMetaMerge) { current.withTmdbHero(hero, settings) } else current.copy( // Nuvio Mod: the shared merge (core/metadata); Arc's is off
 >>>>
 <<<< Arc
-        if (enrichment != null && settings.useArtwork) {
+
+        return if (enrichment == null) meta else mergeEnrichment(meta, enrichment, settings, isSeries)
 ==== ours
+
         if (enrichment != null) com.nuvio.tv.core.metadata.ModMetaRouting.remember(enrichment.language, itemId, meta.id, meta.imdbId) // Nuvio Mod: routes this title from now on
-        if (enrichment != null) updated = with(com.nuvio.tv.core.metadata.ModMetaMerge) { updated.withTmdb(enrichment, settings) } // Nuvio Mod: the shared merge (core/metadata); Arc's below is off
-        if (enrichment != null && false && settings.useArtwork) {
->>>>
-<<<< Arc
-        if (enrichment != null && settings.useBasicInfo) {
-==== ours
-        if (enrichment != null && false && settings.useBasicInfo) {
->>>>
-<<<< Arc
-        if (enrichment != null && settings.useDetails) {
-==== ours
-        if (enrichment != null && false && settings.useDetails) {
+        return if (enrichment == null) meta else mergeEnrichment(meta, enrichment, settings, isSeries)
 >>>>
 <<<< Arc
         val ep = key?.let { episodeMap[it] }
@@ -192,4 +176,24 @@
         val ep = key?.let { episodeMap[it] }
         // Nuvio Mod: the shared merge (core/metadata; release dates as Arc's below); Arc's own is off.
         if (true) with(com.nuvio.tv.core.metadata.ModMetaMerge) { video.withTmdb(ep, settings, com.nuvio.tv.core.metadata.ModMetaRouting.addonFor(settings, itemId) != null) }.copy(released = selectEpisodeReleaseValue(addonReleased = video.released, tmdbAirDate = ep?.airDate, useTmdbReleaseDates = false)) else
+>>>>
+<<<< Arc
+    var updated = meta
+==== ours
+    var updated = with(com.nuvio.tv.core.metadata.ModMetaMerge) { meta.withTmdb(enrichment, settings) } // Nuvio Mod: the shared merge (core/metadata); Arc's three below are off
+>>>>
+<<<< Arc
+    if (settings.useArtwork) {
+==== ours
+    if (false && settings.useArtwork) {
+>>>>
+<<<< Arc
+    if (settings.useBasicInfo) {
+==== ours
+    if (false && settings.useBasicInfo) {
+>>>>
+<<<< Arc
+    if (settings.useDetails) {
+==== ours
+    if (false && settings.useDetails) {
 >>>>

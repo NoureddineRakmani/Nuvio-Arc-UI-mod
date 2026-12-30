@@ -8,7 +8,7 @@
                         },
 ==== ours
                             this.selected = selected
-                        }).modFocusHighlight(shape, fill = false),
+                        }),
 >>>>
 <<<< Arc
                                 border = NuvioTheme.focusRing.border(NuvioTheme.spacing.hairline),

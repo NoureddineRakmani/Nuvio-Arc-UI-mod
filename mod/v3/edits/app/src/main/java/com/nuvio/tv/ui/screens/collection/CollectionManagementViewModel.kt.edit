@@ -1,0 +1,6 @@
+<<<< Arc
+    private val _uiState = MutableStateFlow(CollectionManagementUiState())
+==== ours
+    // Nuvio Mod: the collections Home already holds (ModSearchCollections), so the page shows them on its first frame (as the search page)
+    private val _uiState = MutableStateFlow(com.nuvio.tv.ui.screens.search.ModSearchCollections.last.let { CollectionManagementUiState(collections = it ?: emptyList(), isLoading = it == null) })
+>>>>

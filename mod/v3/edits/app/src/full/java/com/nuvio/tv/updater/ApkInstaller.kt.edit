@@ -1,9 +1,23 @@
 <<<< Arc
-    ) {
+    ) = synchronized(installLock) {
+        installInTurn(context, apkFile, background, withDexMetadata)
+    }
+
+    private val installLock = Any()
+
+    private fun installInTurn(context: Context, apkFile: File, background: Boolean, withDexMetadata: Boolean) {
 ==== ours
     ) {
         // Nuvio Mod: one install at a time (ModUpdateInstallGuard): a second one waits for the next press or check.
         if (!ModUpdateInstallGuard.begin(context, afterFailure = !withDexMetadata)) { UpdateInstallLog.note(context, "skipped: an install is already under way"); return }
+        synchronized(installLock) {
+            installInTurn(context, apkFile, background, withDexMetadata)
+        }
+    }
+
+    private val installLock = Any()
+
+    private fun installInTurn(context: Context, apkFile: File, background: Boolean, withDexMetadata: Boolean) {
 >>>>
 <<<< Arc
             if (background && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

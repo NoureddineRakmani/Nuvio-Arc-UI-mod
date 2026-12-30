@@ -1,0 +1,25 @@
+<<<< Arc
+                SettingsCategory.ACCOUNT,
+                SettingsCategory.APPEARANCE,
+                SettingsCategory.LAYOUT,
+                SettingsCategory.CONTENT_DISCOVERY,
+                SettingsCategory.PLAYBACK,
+                SettingsCategory.SOUND,
+                SettingsCategory.SUBTITLES,
+                SettingsCategory.PICTURE,
+                SettingsCategory.TRACKING,
+                SettingsCategory.HELP,
+                SettingsCategory.DEBUG
+==== ours
+                // Nuvio Mod: no Account, no Tracking (hidden in PG Prime: SettingsCatalog edit); Backup its own entry
+                SettingsCategory.APPEARANCE,
+                SettingsCategory.LAYOUT,
+                SettingsCategory.CONTENT_DISCOVERY,
+                SettingsCategory.PLAYBACK,
+                SettingsCategory.SOUND,
+                SettingsCategory.SUBTITLES,
+                SettingsCategory.PICTURE,
+                SettingsCategory.BACKUP, // Nuvio Mod: its own entry, as before
+                SettingsCategory.HELP,
+                SettingsCategory.DEBUG
+>>>>

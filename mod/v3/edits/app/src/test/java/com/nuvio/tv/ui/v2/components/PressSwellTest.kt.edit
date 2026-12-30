@@ -1,0 +1,24 @@
+<<<< Arc
+    fun `the swell rides on Arc's focus decoration, reads OK without taking it, and never re-lays out`() {
+==== ours
+    @org.junit.Ignore("Nuvio Mod: reads Arc's own code in NuvioFocusSurface.kt, which PG Prime draws its own way (no press swell, its own highlight); Arc's change waits in caught-up")
+    fun `the swell rides on Arc's focus decoration, reads OK without taking it, and never re-lays out`() {
+>>>>
+<<<< Arc
+    fun `the swell brings no layer of its own, so nothing comes or goes with the focus`() {
+==== ours
+    @org.junit.Ignore("Nuvio Mod: reads Arc's own code in NuvioFocusSurface.kt, which PG Prime draws its own way (no press swell, its own highlight); Arc's change waits in caught-up")
+    fun `the swell brings no layer of its own, so nothing comes or goes with the focus`() {
+>>>>
+<<<< Arc
+    fun `an avatar that can wear a hat keeps the same layers with and without the focus`() {
+==== ours
+    @org.junit.Ignore("Nuvio Mod: reads Arc's own code in NuvioFocusSurface.kt, which PG Prime draws its own way (no press swell, its own highlight); Arc's change waits in caught-up")
+    fun `an avatar that can wear a hat keeps the same layers with and without the focus`() {
+>>>>
+<<<< Arc
+    fun `Original Liquid Glass posters take the same soft light, from the shared press component`() {
+==== ours
+    @org.junit.Ignore("Nuvio Mod: reads Arc's own code in NuvioFocusSurface.kt, which PG Prime draws its own way (no press swell, its own highlight); Arc's change waits in caught-up")
+    fun `Original Liquid Glass posters take the same soft light, from the shared press component`() {
+>>>>
